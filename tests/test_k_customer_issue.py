@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K53 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1208,6 +1208,34 @@ K36-K40、K42、K45-K53 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   式（共 5 请求）。请求体自拟：短 user 消息；model 环境注入；
   temperature 未指定不注入。chat 单协议。KimiK31（用户指定）。
   无新增数据文件。（不进 smoke 集：新用例首跑观察期；5 请求）
+- K54: 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×
+  非流式/流式四组，AGDC2-68） [P0]
+  客户问题（工单 AGDC2-68）：执行「5m 长文本冷写入」用例时接口
+  返回 HTTP 200，但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，
+  用例判定「写入检查失败，已跳过回读」；连续执行两次结果完全一
+  致（非偶发）。开发方案（修复中）：SGLang 推理侧 usage 返回
+  cache_write_tokens/cache_write_ttl_s（PD 分离部署由 decode 侧
+  带回 prefill 结果——实际写入量仅引擎可知，缓存按 64 token 一
+  页存）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头
+  （Chat/Messages 两端点）。按客户用例设计意图（用户确认
+  2026-11-30）：仅测 5m——cache_control={"type":"ephemeral",
+  "ttl":"5m"} 挂长文本块（双协议同构）；正文开头随机 10 大写
+  字母（每组独立——防历史/跨组缓存命中）+约 27k 字符中文填充
+  （≈15.9k tokens，对齐 probe prompt≈15710 规模，远超 1024 最
+  小可缓存）；写入断言 HTTP 200+响应头写入量存在且正整数（缺
+  失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体
+  usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正
+  整数且与响应头一致——响应头为写入量基准）；不请求、不校验
+  1h；写入通过后等 10 秒相同端点/鉴权/请求体回读——回读命中
+  usage.cache_read_input_tokens 须等于写入量；写入失败不回读；
+  验证短时可读性不验证完整 TTL。Chat 响应体字段镜像 Messages
+  同名（用户确认）；max_tokens=512（自拟——判据不依赖输出，K3
+  口径）；流式 Chat 附 stream_options.include_usage（协议必需）；
+  四组软收集末尾汇总断言（任一断言失败即 FAIL）；预期当前
+  FAIL（响应头缺失——缺陷复现），修复部署后转 PASS。KimiK3
+  （开发方案实证于 kimi-k3 SGLang usage 返回）。无新增数据文
+  件。（不进 smoke 集：新用例首跑观察期；8 请求+4×10s 回读等
+  待）
 """
 
 import base64
@@ -15727,4 +15755,425 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: PDF base64 与文本混合 content 被接"
             "受并正常应答（接口不支持缺陷未复现）"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p0
+    def test_cache_cold_write_ttl5m_header_agdc2_68(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K54 [P0]: 客户问题 - 5m 长文本冷写入响应头写入量核验
+        （响应头缺失缺陷，chat+anthropic 双协议×非流式/流式四组，
+        AGDC2-68）
+
+        客户问题（工单 AGDC2-68）：执行「5m 长文本冷写入」用例时
+        接口返回 HTTP 200，但响应头缺失 Msh-Usage-Cache-Write-
+        Tokens-5m，用例判定「写入检查失败，已跳过回读」；连续执行
+        两次结果完全一致（非偶发）。开发方案（修复中）：SGLang 推
+        理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（流式
+        非流式均返回，PD 分离部署由 decode 侧带回 prefill 结果）；
+        nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头
+        （Chat/Messages 两端点；流式响应头在第一数据块前发出）。
+        本用例按客户用例设计意图核验：仅测 5m 长文本冷写入——正文
+        开头随机生成 10 个大写字母（每组独立随机，保证各组冷写入
+        互不命中历史/跨组缓存）；写入要求 HTTP 200 且响应头写入量
+        存在且为正整数；响应体 usage.cache_creation.ephemeral_5m_
+        input_tokens 为可选字段（存在时须为正整数且与响应头一
+        致）；不请求、不校验 1h；写入校验通过后从响应结束起等待
+        10 秒，用相同端点、鉴权和请求体回读一次——响应头为写入量
+        基准，回读命中 Token 须等于写入量；写入失败时不回读。本用
+        例验证短时可读性，不验证完整 TTL 存活时长。
+
+        请求构造（用户确认 2026-11-30）：双协议（Chat
+        /v1/chat/completions + Anthropic /anthropic/v1/messages）
+        ×非流式/流式四组；长文本=随机 10 大写字母+约 27k 字符中文
+        填充（≈15.9k tokens——按中文保守 1.7 字符/token 折算，对
+        齐开发实测 probe prompt≈15710 规模，远超 1024 最小可缓存
+        长度）；5m 指定=cache_control={"type":"ephemeral",
+        "ttl":"5m"} 挂长文本块（用户确认双协议同构——Anthropic 挂
+        system 块、Chat 消息 content 块数组同构挂载）；Chat 响应体
+        字段镜像 Messages 同名（usage.cache_creation.ephemeral_5m_
+        input_tokens / usage.cache_read_input_tokens——用户确认）；
+        max_tokens=512（自拟——判据不依赖输出内容，沿用 K3 口径）；
+        流式 Chat 附 stream_options.include_usage=true（协议必需——
+        流式读取 usage 的唯一通道，非行为参数）；模型名环境注入
+        （kimi-k3——开发方案实证于 kimi-k3 SGLang usage 返回）；超时
+        沿用全局（15.9k prefill 远小于 K3 的 11 万 tokens 规模，
+        无需加护）。
+
+        每组断言（四组软收集，用户确认 2026-11-30：任一组失败不中
+        止后续组，全部执行后末尾汇总断言——任一断言失败即用例
+        FAIL）：
+        1. 断言1：写入 HTTP 200
+        2. 断言2（核心）：响应头 Msh-Usage-Cache-Write-Tokens-5m
+           存在且为正整数——缺失或非正整数=写入检查失败，跳过该组
+           回读（客户判定口径「写入检查失败，已跳过回读」——当前
+           缺陷形态即此，缺陷复现）
+        3. 断言3（可选）：响应体 usage.cache_creation.ephemeral_
+           5m_input_tokens 存在时须为正整数且与响应头一致（响应
+           头为写入量基准）；不存在仅观察不判
+        4. 断言4（回读）：回读 HTTP 200 且 usage.cache_read_
+           input_tokens == 写入量（响应头基准）
+        观察（不计判据）：各组 usage 全文、写入/回读时长留证。
+        预期当前 FAIL（响应头缺失——缺陷复现），nexus/SGLang 修
+        复部署后转 PASS。（不进 smoke 集：新用例首跑观察期；8 请
+        求+4×10s 回读等待）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 5m 长文本冷写入响应头写入量"
+            "核验（工单 AGDC2-68：HTTP 200 但响应头缺失 Msh-Usage-"
+            "Cache-Write-Tokens-5m，连续两次一致非偶发；双协议×双"
+            "模式四组冷写入+回读，软收集末尾汇总断言）==="
+        )
+
+        # K54: 客户规格常量
+        K54_WRITE_HEADER = "Msh-Usage-Cache-Write-Tokens-5m"
+        K54_ANTHROPIC_VERSION = "2023-06-01"  # K3/K22 同口径 GA 版本
+        K54_MAX_TOKENS = 512
+        K54_WAIT_SECONDS = 10
+        K54_USER_MESSAGE = "请回复：收到。"
+        # 长文本填充：中文保守 1.7 字符/token——27k 字符 ≈15.9k
+        # tokens，对齐开发实测 probe prompt≈15710 规模（远超 1024
+        # 最小可缓存长度）
+        K54_FILLER_UNIT = (
+            "本批次长文本用于验证五分钟缓存冷写入计量链路，内容涵"
+            "盖缓存写入量、回读命中与响应头一致性核验要点。"
+        )
+        K54_TARGET_CHARS = 27000
+        K54_FILLER = K54_FILLER_UNIT * (
+            K54_TARGET_CHARS // len(K54_FILLER_UNIT) + 1
+        )
+
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        messages_url = f"{api_client.base_url}/anthropic/v1/messages"
+        k54_failures: List[str] = []
+
+        def _k54_uppercase_prefix() -> str:
+            # 客户规格：正文开头随机生成 10 个大写字母（冷写入防历
+            # 史缓存命中；每组独立——防跨组互命中）；uuid 字节派生
+            # 大写字母（不新增模块导入）
+            return "".join(
+                chr(65 + b % 26) for b in uuid.uuid4().bytes[:10]
+            )
+
+        def _k54_parse_chat_stream_usage(response) -> Dict[str, Any]:
+            # Chat SSE：include_usage 下 usage 在末帧（usage-only
+            # 帧）；合并各帧 usage（后者覆盖）
+            usage: Dict[str, Any] = {}
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = (
+                    raw.decode("utf-8")
+                    if isinstance(raw, bytes)
+                    else raw
+                ).strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[len("data:"):].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    frame = json.loads(data)
+                except ValueError:
+                    continue
+                if frame.get("usage"):
+                    usage.update(frame["usage"])
+            return usage
+
+        def _k54_parse_anthropic_stream_usage(
+            response,
+        ) -> Dict[str, Any]:
+            # Anthropic SSE：message_start（message.usage）与
+            # message_delta（usage）合并（后者覆盖——K3 先例）
+            usage: Dict[str, Any] = {}
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = (
+                    raw.decode("utf-8")
+                    if isinstance(raw, bytes)
+                    else raw
+                )
+                if not line.startswith("data: "):
+                    continue
+                data = line[6:]
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except ValueError:
+                    continue
+                evt_usage = None
+                if event.get("type") == "message_start":
+                    evt_usage = (event.get("message") or {}).get("usage")
+                elif event.get("type") == "message_delta":
+                    evt_usage = event.get("usage")
+                if evt_usage:
+                    usage.update(evt_usage)
+            return usage
+
+        def _k54_send(
+            protocol: str, stream: bool, payload: Dict[str, Any]
+        ):
+            # 双协议统一发送：chat 经 _post_with_retry；anthropic 经
+            # session 直发（x-api-key + anthropic-version 头——K3/K22
+            # 先例）
+            if protocol == "chat":
+                return api_client._post_with_retry(
+                    chat_url, payload, stream=stream
+                )
+            headers = {"anthropic-version": K54_ANTHROPIC_VERSION}
+            if api_client.api_key:
+                headers["x-api-key"] = api_client.api_key
+            return api_client.session.post(
+                messages_url,
+                json=payload,
+                headers=headers,
+                timeout=api_client.timeout,
+                stream=True,
+            )
+
+        def _k54_extract_usage(
+            protocol: str, stream: bool, response
+        ) -> Dict[str, Any]:
+            if stream:
+                if protocol == "chat":
+                    return _k54_parse_chat_stream_usage(response)
+                return _k54_parse_anthropic_stream_usage(response)
+            try:
+                data = response.json()
+            except ValueError:
+                return {}
+            return data.get("usage") or {}
+
+        def _k54_run_group(
+            tag: str, protocol: str, stream: bool
+        ) -> None:
+            """单组：冷写入→写入校验（失败跳过回读）→等 10s→相同请
+            求体回读→回读校验；失败软收集不中止后续组。"""
+            prefix = _k54_uppercase_prefix()
+            long_text = prefix + "\n" + K54_FILLER
+            cache_breakpoint = {"type": "ephemeral", "ttl": "5m"}
+            if protocol == "chat":
+                payload: Dict[str, Any] = {
+                    "model": api_client.model_name,
+                    "max_tokens": K54_MAX_TOKENS,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": long_text,
+                                    "cache_control": cache_breakpoint,
+                                }
+                            ],
+                        },
+                        {"role": "user", "content": K54_USER_MESSAGE},
+                    ],
+                    "stream": stream,
+                }
+                if stream:
+                    payload["stream_options"] = {"include_usage": True}
+            else:
+                payload = {
+                    "model": api_client.model_name,
+                    "max_tokens": K54_MAX_TOKENS,
+                    "system": [
+                        {
+                            "type": "text",
+                            "text": long_text,
+                            "cache_control": cache_breakpoint,
+                        }
+                    ],
+                    "messages": [
+                        {"role": "user", "content": K54_USER_MESSAGE}
+                    ],
+                    "stream": stream,
+                }
+
+            TestLogger.log_request(
+                test_logger,
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            f"随机前缀 {prefix}（10 大写字母）+长文本"
+                            f"填充（共 {len(long_text)} 字符，cache_"
+                            "control 5m 挂点）"
+                        ),
+                    },
+                    {"role": "user", "content": K54_USER_MESSAGE},
+                ],
+                {
+                    "endpoint": (
+                        "/v1/chat/completions"
+                        if protocol == "chat"
+                        else "/anthropic/v1/messages"
+                    ),
+                    "stream": stream,
+                    "max_tokens": K54_MAX_TOKENS,
+                    "cache_control": (
+                        '{"type":"ephemeral","ttl":"5m"}（仅 5m——不请'
+                        "求/不校验 1h）"
+                    ),
+                    "随机前缀": f"{prefix}（每组独立生成）",
+                },
+            )
+
+            # ---- 写入 ----
+            start_time = time.time()
+            try:
+                response = _k54_send(protocol, stream, payload)
+            except Exception as e:
+                k54_failures.append(
+                    f"[{tag}] 断言1失败: 写入请求发送异常: {e}"
+                )
+                return
+            elapsed = time.time() - start_time
+
+            # 断言1：写入 HTTP 200
+            if response.status_code != 200:
+                k54_failures.append(
+                    f"[{tag}] 断言1失败: 写入请求失败 HTTP "
+                    f"{response.status_code}，elapsed={elapsed:.1f}s, "
+                    f"响应体: {response.text[:1000]}"
+                )
+                return
+
+            write_usage = _k54_extract_usage(protocol, stream, response)
+            test_logger.info(
+                f"[{tag}] 写入 HTTP 200, elapsed={elapsed:.1f}s, "
+                f"usage={write_usage!r}"
+            )
+
+            # 断言2（核心）：响应头写入量存在且为正整数
+            header_raw = response.headers.get(K54_WRITE_HEADER)
+            if header_raw is None:
+                k54_failures.append(
+                    f"[{tag}] 断言2失败（核心）: 写入检查失败——响应头"
+                    f"缺失 {K54_WRITE_HEADER}（已跳过回读——缺陷复现"
+                    f"形态：HTTP 200 但响应头无写入量），"
+                    f"usage={write_usage!r}"
+                )
+                return
+            write_amount = None
+            try:
+                write_amount = int(str(header_raw).strip())
+            except (TypeError, ValueError):
+                write_amount = None
+            if not (isinstance(write_amount, int) and write_amount > 0):
+                k54_failures.append(
+                    f"[{tag}] 断言2失败（核心）: 写入检查失败——响应头 "
+                    f"{K54_WRITE_HEADER}={header_raw!r} 非正整数（已跳"
+                    f"过回读），usage={write_usage!r}"
+                )
+                return
+            test_logger.info(
+                f"[{tag}] 写入校验通过: {K54_WRITE_HEADER}="
+                f"{write_amount}"
+            )
+
+            # 断言3（可选）：响应体写入计量存在时须为正整数且与响应
+            # 头一致（响应头为写入量基准）
+            body_write = None
+            cache_creation = write_usage.get("cache_creation")
+            if isinstance(cache_creation, dict):
+                body_write = cache_creation.get(
+                    "ephemeral_5m_input_tokens"
+                )
+            if body_write is not None:
+                if not (isinstance(body_write, int) and body_write > 0):
+                    k54_failures.append(
+                        f"[{tag}] 断言3失败: 响应体 usage.cache_"
+                        f"creation.ephemeral_5m_input_tokens="
+                        f"{body_write!r} 非正整数"
+                    )
+                elif body_write != write_amount:
+                    k54_failures.append(
+                        f"[{tag}] 断言3失败: 响应体写入计量 "
+                        f"{body_write} != 响应头写入量 {write_amount}"
+                        f"（响应体有写入计量时须与响应头一致）"
+                    )
+            else:
+                test_logger.info(
+                    f"[{tag}] 响应体写入计量字段不存在（可选字段——"
+                    f"观察不判）"
+                )
+
+            # ---- 回读（从响应结束起等待 10 秒，相同端点/鉴权/请求
+            # 体）----
+            time.sleep(K54_WAIT_SECONDS)
+            start_time = time.time()
+            try:
+                read_response = _k54_send(protocol, stream, payload)
+            except Exception as e:
+                k54_failures.append(
+                    f"[{tag}] 断言4失败: 回读请求发送异常: {e}"
+                )
+                return
+            read_elapsed = time.time() - start_time
+            if read_response.status_code != 200:
+                k54_failures.append(
+                    f"[{tag}] 断言4失败: 回读请求失败 HTTP "
+                    f"{read_response.status_code}，"
+                    f"elapsed={read_elapsed:.1f}s, 响应体: "
+                    f"{read_response.text[:1000]}"
+                )
+                return
+            read_usage = _k54_extract_usage(
+                protocol, stream, read_response
+            )
+            test_logger.info(
+                f"[{tag}] 回读 HTTP 200, elapsed={read_elapsed:.1f}s, "
+                f"usage={read_usage!r}"
+            )
+
+            # 断言4（回读）：命中 Token 须等于写入量（响应头基准）
+            hit = read_usage.get("cache_read_input_tokens")
+            if not (isinstance(hit, int) and hit > 0):
+                k54_failures.append(
+                    f"[{tag}] 断言4失败: 回读命中字段缺失或非正整数"
+                    f"——usage.cache_read_input_tokens={hit!r}（写入量"
+                    f"基准 {write_amount}），usage={read_usage!r}"
+                )
+                return
+            if hit != write_amount:
+                k54_failures.append(
+                    f"[{tag}] 断言4失败: 回读命中 {hit} != 写入量 "
+                    f"{write_amount}（回读命中 Token 须等于写入量）"
+                )
+                return
+            test_logger.info(
+                f"[{tag}] 回读校验通过: 命中 {hit} == 写入量 "
+                f"{write_amount}"
+            )
+
+        # 四组（chat/anthropic × 非流式/流式）——软收集，任一组失
+        # 败不中止后续组
+        _k54_run_group("G1 chat 非流式", "chat", False)
+        _k54_run_group("G2 chat 流式", "chat", True)
+        _k54_run_group("G3 anthropic 非流式", "anthropic", False)
+        _k54_run_group("G4 anthropic 流式", "anthropic", True)
+
+        # 末尾汇总断言（用户确认 2026-11-30）：任一断言失败即用例
+        # FAIL；无失败输出验证通过日志
+        if k54_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k54_failures)
+            )
+            for failure in k54_failures:
+                test_logger.info("  - %s", failure)
+        assert not k54_failures, (
+            f"K54 汇总断言失败: 共 {len(k54_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k54_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 四组（chat/anthropic×非流式/流式）"
+            "5m 冷写入响应头写入量均存在且为正整数，响应体计量与响应"
+            "头一致，回读命中==写入量——短时可读性验证通过"
         )

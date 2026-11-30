@@ -2045,6 +2045,39 @@ TEST_CATEGORIES = {
                 "P0",
                 "max_completion_tokens 边界值 1048576/1048575/1048577（输入+输出预算超模型上下文窗口）应前置返回 400 明确错误（而非 5xx 内部异常），覆盖流式与非流式",
             ),
+            (
+                "K54",
+                "5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议，覆盖流式与非流式，AGDC2-68）",
+                "客户问题（工单 AGDC2-68）：执行「5m 长文本冷写入」用例时接口返回 "
+                "HTTP 200，但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，用例判定"
+                "「写入检查失败，已跳过回读」；连续执行两次结果完全一致（非偶发）。"
+                "开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/"
+                "cache_write_ttl_s（流式非流式均返回，PD 分离部署由 decode 侧带回 "
+                "prefill 结果——实际写入量仅引擎可知，缓存按 64 token 一页存）；nexus "
+                "新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端"
+                "点；流式响应头在第一数据块前发出）。本用例按客户用例设计意图核验"
+                "（用户确认 2026-11-30）：仅测 5m 长文本冷写入——双协议（Chat /v1/"
+                "chat/completions + Anthropic /anthropic/v1/messages）×非流式/流式四"
+                "组，正文开头随机 10 大写字母（每组独立，防历史/跨组缓存命中）+约 "
+                "27k 字符中文填充（≈15.9k tokens，对齐开发实测 probe prompt≈15710 规"
+                "模，远超 1024 最小可缓存）；5m 指定=cache_control={\"type\":"
+                "\"ephemeral\",\"ttl\":\"5m\"} 挂长文本块（用户确认双协议同构）；写入"
+                "断言 HTTP 200+响应头写入量存在且为正整数（缺失/非正整数=写入检查失"
+                "败，跳过该组回读——缺陷复现）；响应体 usage.cache_creation."
+                "ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致——响应"
+                "头为写入量基准）；不请求、不校验 1h；写入通过后等 10 秒相同端点/鉴"
+                "权/请求体回读——回读命中 usage.cache_read_input_tokens 须等于写入"
+                "量；写入失败不回读；验证短时可读性不验证完整 TTL 存活。Chat 响应体"
+                "字段镜像 Messages 同名（用户确认）；max_tokens=512（自拟——判据不"
+                "依赖输出，K3 口径）；流式 Chat 附 stream_options.include_usage=true"
+                "（协议必需）；模型名环境注入（kimi-k3——开发方案实证于 kimi-k3 "
+                "SGLang usage 返回）；四组软收集末尾汇总断言（任一断言失败即 "
+                "FAIL）；预期当前 FAIL（响应头缺失——缺陷复现），修复部署后转 "
+                "PASS。KimiK3 单标记。无新增数据文件",
+                "cache_cold_write_ttl5m_header_agdc2_68",
+                "P0",
+                "5m 长文本冷写入应返回写入量响应头（存在且为正整数），写入量与响应体计量一致，相同请求回读命中应等于写入量",
+            ),
         ],
     },
 }

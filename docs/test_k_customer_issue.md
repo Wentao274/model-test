@@ -99,6 +99,7 @@
 | K51 | PDF base64 与文本混合 content 应支持（chat 单协议） | 客户问题（2026-11-20 反馈）：user 消息 content 数组同时携带 text 块与 file 块（PDF base64 Data URL），渠道返回 400——消息被 schema 校验错配到 generic 分支（role 枚举不含 'user'、content 必须字符串），报 decode_worker_failed_to_start——预期接口应支持 PDF base64 与文本混合输入 | 单发 chat 非流式（自拟请求体：text 块文档提问+file 块 data:application/pdf;base64 内置最小合法 PDF 含 xref 表；model 环境注入；max_tokens/stream 未指定不注入）：断言1（核心）HTTP 200（400 校验错误=缺陷复现——接口不支持 text+file 混合输入）；断言2 choices 非空+content 非空；无模型分组标记（模型无关接口 schema 能力，K3 先例）；无新增数据文件 | P0 |
 | K52 | image_url 空值应 400 而非 5xx（chat 单协议） | 客户问题（工单 AGDC2-77，2026-11-23）：user 消息 content 数组携带 image_url 块但 image_url.url 为空字符串（声明图片输入但无图片数据），服务端未对空值前置校验，透传至图片处理层抛出内部异常，对外返回 HTTP 500——预期接入层前置参数校验，image_url 空值直接返回 400 明确错误 | 单发 chat 非流式（自拟请求体：text 块图片描述请求+image_url 块 url="" 空值；model 环境注入；max_tokens/stream 未指定不注入）：断言1（核心）HTTP 400（5xx=缺陷复现、200/其他=未按预期拒绝，均 FAIL）；断言2 400 错误体含明确错误信息（error 外层或 message 非空）；KimiK3（image_url 空值校验按 kimi 模型域归组，用户指定 2026-11-23）；无新增数据文件 | P0 |
 | K53 | max_completion_tokens 边界值应 400 而非 5xx（chat 单协议，覆盖流式与非流式） | 客户问题（工单 AGDC2-78，2026-11-23）：kimi-k3.1 请求 max_completion_tokens 超上限返回 HTTP 500——预期输入+输出预算超过模型上下文窗口的请求返回 HTTP 400（kimi-k3.1 窗口 1M，输出预算上限即窗口本身） | 三组值（用户确认 2026-11-23 调整；自拟请求体：短 user 消息；model 环境注入；temperature 未指定不注入）：S1 max_completion_tokens=1048576 上限边界值（原 1048577 调整）、S2 max_completion_tokens=1048575（同样需要响应 400）、S3 max_completion_tokens=1048577 超上限值（仅非流式，断言与 S1 相同）——非空输入下输入+输出预算均超 1M 窗口；同口径断言 HTTP 400（5xx=缺陷复现、200=官方自动调低口径差异、其他=未按预期）+400 错误体含明确错误信息；S1/S2 覆盖非流式与流式、S3 仅非流式（共 5 请求）；KimiK31（用户指定）；无新增数据文件 | P0 |
+| K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 
 
 ## 运行方式
@@ -4567,4 +4568,60 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 - `max_completion_tokens` 为 Kimi 现行参数名（`max_tokens` 已弃
   用）；本用例按反馈形态使用 `max_completion_tokens`，不覆盖旧名
 - 与 K49/K52 同属「未前置校验 → 内部异常 → 500 外泄」缺陷族
+- 不进 smoke 集：新用例首跑观察期
+
+### test_cache_cold_write_ttl5m_header_agdc2_68 (K54)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_cache_cold_write_ttl5m_header_agdc2_68`
+- **优先级**：P0（用户确认 2026-11-30）
+- **marker**：`k_customer_issue` / `KimiK3` / `p0`
+- **协议**：Chat /v1/chat/completions + Anthropic /anthropic/v1/messages 双协议（用户确认双协议都测）
+- **工单号**：AGDC2-68（拼接于方法名——用户指定「为快速验证在用例名称里拼接工单号」；Python 标识符禁用连字符，AGDC2-68 → `agdc2_68`）
+
+**背景**（工单 AGDC2-68，状态修复中）：客户执行「5m 长文本冷写入」用例时接口返回 HTTP 200，但响应头缺失 `Msh-Usage-Cache-Write-Tokens-5m`，用例判定「写入检查失败，已跳过回读」；连续执行两次结果完全一致（非偶发）。开发方案：SGLang 推理侧 usage 返回 `cache_write_tokens`/`cache_write_ttl_s`（流式非流式均返回，PD 分离部署由 decode 侧带回 prefill 结果——实际写入量仅引擎可知：缓存按 64 token 一页存，最后不满一页不缓存，"prompt−命中" 估算过不了「回读命中必须等于写入量」）；nexus 新增 `Msh-Usage-Cache-Write-Tokens-5m/1h` 响应头（Chat/Messages 两端点；流式响应头在第一数据块前发出）。
+
+**客户用例设计意图**（判据来源——test_k 独立性规则）：
+- 仅测试 5m 长文本冷写入；正文开头随机生成 10 个大写字母
+- 写入要求 HTTP 200 且响应头 `Msh-Usage-Cache-Write-Tokens-5m` 必须存在并为正整数
+- 响应体 `usage.cache_creation.ephemeral_5m_input_tokens` 为可选字段，存在时须为正整数
+- 不请求、不校验 1h
+- 写入校验通过后，从响应结束起等待 10 秒，用相同端点、鉴权和请求体回读一次
+- 响应头为写入量基准；响应体有写入计量时须与响应头一致；回读命中 Token 须等于写入量；写入失败时不回读
+- 验证短时可读性，不验证完整 TTL 存活时长
+
+**请求构造**（用户确认 2026-11-30，四组：双协议×非流式/流式）：
+- 长文本：随机 10 大写字母前缀（**每组独立生成**——防历史运行遗留缓存与跨组互命中，uuid 字节派生）+ 约 27k 字符中文填充（≈15.9k tokens——按中文保守 1.7 字符/token 折算，对齐开发实测 probe prompt≈15710 规模，远超 1024 最小可缓存长度）
+- 5m 指定：`cache_control={"type":"ephemeral","ttl":"5m"}` 挂长文本块——Anthropic 挂 `system` 块数组、Chat 挂 `messages[0]`（system 角色）content 块数组（用户确认双协议同构挂载）；user 消息为短句 "请回复：收到。"（判据不依赖输出）
+- Chat 响应体字段镜像 Messages 同名（用户确认）：写入计量 `usage.cache_creation.ephemeral_5m_input_tokens`、回读命中 `usage.cache_read_input_tokens`
+- `max_tokens=512`（自拟——判据不依赖输出内容，沿用 K3 口径）；流式 Chat 附 `stream_options.include_usage=true`（协议必需——流式读取 usage 的唯一通道，非行为参数）；Anthropic 流式 usage 取 message_start/message_delta 合并（K3 先例）
+- 模型名环境注入（kimi-k3——开发方案实证于 kimi-k3 SGLang usage 返回）；超时沿用全局（15.9k prefill 远小于 K3 的 11 万 tokens，无需加护）
+
+**断言**（每组四断言；四组软收集——任一组失败不中止后续组，末尾汇总断言，任一断言失败即用例 FAIL）：
+1. 写入 HTTP 200
+2. **核心**：响应头 `Msh-Usage-Cache-Write-Tokens-5m` 存在且为正整数——缺失或非正整数=写入检查失败，跳过该组回读（客户判定口径「写入检查失败，已跳过回读」——当前缺陷形态即此）
+3. 可选：响应体 `usage.cache_creation.ephemeral_5m_input_tokens` 存在时须为正整数且与响应头一致；不存在仅观察不判
+4. 回读 HTTP 200 且 `usage.cache_read_input_tokens` == 写入量（响应头基准）
+
+**判定矩阵**：
+- 写入 HTTP 非 200 → FAIL（请求层异常）
+- 响应头缺失/非正整数 → FAIL（**缺陷复现——当前形态**，跳过该组回读）
+- 响应体写入计量存在但非正整数或与响应头不一致 → FAIL
+- 回读 HTTP 非 200 / 命中字段缺失 / 命中 != 写入量 → FAIL
+- 四组全部通过 → PASS（修复部署后预期）
+
+**设计决策记录**：
+- **双协议双模式四组**（用户确认 2026-11-30）：Chat+Anthropic × 非流式/流式——开发方案两端点都加头，流式响应头在第一数据块前发出（可直接校验）
+- **每组独立随机前缀**：防历史运行遗留缓存与跨组互命中——各组写入均保证冷写入语义
+- **长文本规模对齐 probe**：27k 字符 ≈15.9k tokens（开发实测 prompt≈15710）——缓存写入为规模相关路径，过短可能不触发（K3 先例）
+- **镜像字段名**（用户确认）：Chat 响应体 cache_creation/cache_read 字段与 Messages 同名——两协议断言同构
+- **include_usage 仅流式 Chat 附加**：协议必需（无之则流式无 usage 可读），非模型行为参数
+- **软收集四组**：一次运行产出全部 4 组证据（K46 先例）；写入失败跳过回读为客户判定口径
+- **不校验 1h / 不验证完整 TTL**：客户规格限定——仅 5m 短时可读性
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复部署前预期 FAIL（响应头缺失——写入检查失败跳过回读），nexus/SGLang 修复部署后转 PASS
+- 回读间隔 10 秒×4 组+8 请求：总时长约 1-2 分钟，超时沿用全局
+- 响应头名大小写不敏感（requests CaseInsensitiveDict）
+- 与 K3（cache_control 不落实）/K22（messages 缓存命中率）同属缓存链路但缺陷层不同：本案为网关响应头/计量下发层
 - 不进 smoke 集：新用例首跑观察期
