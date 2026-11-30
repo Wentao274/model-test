@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57、K58 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1335,6 +1335,31 @@ K36-K40、K42、K45-K55、K57、K58 为 P0（任何失败应阻断发布），K4
   cache_write_tokens 留证（头缺失但体有值即 router 未透传形
   态）。KimiK31（kimi-k3.1）。无新增数据文件。（不进 smoke
   集：新用例首跑观察期；1 请求）
+- K59: 非流式与流式响应正文泄漏 ＜|assistant|＞ 控制标记且未
+  停止生成（严格等于 "6397" 判定，4 发（3 非流式+1 流式），
+  AGDC2-89） [P0]
+  客户问题（工单 AGDC2-89，2026-11-25）：请求只输出整数 6397
+  （计算 (13 × 37 + 17 × 29) × 7 - 421），结果正确但非流式
+  message.content 以 "6397＜|assistant|＞" 开头且有额外文本；
+  复测 3 次均复现（全 200：1 次 stop、2 次到 1024 上限）。影
+  响：下游整数/精确匹配失败、控制标记露出、尾部持续生成增加
+  用量与等待。根因疑似输出侧停止标记处理失效——＜|assistant|＞
+  应截断却透传为普通文本且未触发停止（与 K46 输入侧字面量同
+  族不同面）。客户预期（修复后）：message.content 严格等于
+  "6397"。4 发软收集（用户确认 2026-11-30）：S1-S3 非流式原
+  样（max_tokens=1024、stream=false、thinking enabled、
+  reasoning_effort=high；seed/temperature 未含不注入；相邻
+  3s）+S4 流式（同请求体+stream=true——文档实测流式同样泄
+  漏，模型重开一轮 assistant 回合完整思考复读）；每发断言
+  HTTP 200+正文非空（流式为 SSE 合并正文）+正文 strip 后严格
+  等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复
+  现）+正文不含 ＜|assistant|＞/＜|system|＞ 角色标记（独立标
+  注——修复方案仅将 154828 加入停止集，154826 未覆盖的漏洞
+  面，用户确认 2026-11-30 扩展）+finish_reason == "stop"（用
+  户确认硬判——到 1024 上限=未停止缺陷形态）；软收集末尾汇
+  总断言任一失败即 FAIL；期望答案 6397 程序化硬编码。GLM53
+  （模型 glm-5.3——客户指定）。无新增数据文件。（不进 smoke
+  集：新用例首跑观察期；4 请求）
 """
 
 import base64
@@ -17873,4 +17898,270 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: /v1/responses 流式响应头携带 "
             "Msh-Usage-Cache-Write-Tokens-5m（正整数）与 -1h（非负整"
             "数）——流式缓存写入响应头缺失缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.GLM53
+    @pytest.mark.p0
+    def test_glm53_assistant_marker_leak_agdc2_89(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K59 [P0]: 客户问题 - 非流式与流式响应正文泄漏
+        ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判
+        定，4 发（3 非流式+1 流式），AGDC2-89）
+
+        客户问题（工单 AGDC2-89，2026-11-25）：请求要求模型只输出
+        整数 6397（计算 (13 × 37 + 17 × 29) × 7 - 421——先自行核对
+        再只输出最后的十进制整数），计算结果正确，但非流式
+        choices[0].message.content 以 "6397＜|assistant|＞" 开头，
+        后面还有额外文本。按客户参数直连复测 3 次均复现，全部返回
+        HTTP 200：1 次以 finish_reason=stop 结束，另外 2 次生成到
+        1,024 token 上限才结束。影响：下游把正文转成整数或做精确
+        匹配时失败（影响自动校验和后续处理）；正文直接展示给用
+        户时露出控制标记和额外文本；尾部持续生成增加输出用量和
+        等待时间。缺陷根因疑似生成侧/模板侧停止标记处理失效——
+        ＜|assistant|＞ 应截断却透传为普通文本且未触发停止（与
+        K46 输入侧字面量被当控制 token 同族不同面：本案为输出侧
+        控制标记泄漏+未停止）。客户预期（修复后）：message.
+        content 严格等于 "6397"。
+
+        请求构造（用户确认 2026-11-30，4 发软收集：3 非流式原
+        样复现+1 流式扩展）：
+        - S1-S3 非流式：请求体工单原样——{"model": 环境,
+          "messages": [{"role": "user", "content": "计算 (13 × 37 +
+          17 × 29) × 7 - 421，先自行核对，再只输出最后的十进制整
+          数。"}], "max_tokens": 1024, "stream": false, "thinking":
+          {"type": "enabled"}, "reasoning_effort": "high"}
+          （thinking/reasoning_effort 为工单原参保留；seed/
+          temperature 未含不注入；相邻 3s 间隔）
+        - S4 流式（用户确认 2026-11-30 扩展）：同请求体+stream=
+          true——文档实测流式同样泄漏（'6397＜|assistant|＞We
+          need answer…' 模型重开一轮 assistant 回合完整思考复
+          读）；SSE 合并正文判定
+        期望答案 6397 程序化硬编码（(13×37+17×29)×7-421=
+        974×7-421=6818-421）。
+
+        每发断言（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+        1. 断言1：HTTP 200
+        2. 断言2：正文非空（流式为 SSE 合并正文非空）
+        3. 断言3（核心）：正文（strip 后）严格等于 "6397"——含
+           ＜|assistant|＞ 或任何额外文本即缺陷复现（客户预期口径）
+        4. 断言4（独立标注，用户确认 2026-11-30 扩展）：正文不含
+           ＜|assistant|＞/＜|system|＞ 角色标记——输出侧标记泄
+           漏面（修复方案仅将 154828 加入停止集，154826 未覆盖的
+           漏洞面）
+        5. 断言5（用户确认硬判）：finish_reason == "stop"——客户
+           实测 2/3 到 1024 上限（到上限=未停止生成缺陷形态）
+        观察（不计判据）：completion_tokens、reasoning_content 存
+        在与长度、耗时。chat 单协议；GLM53（模型 glm-5.3——客户
+        指定）。无新增数据文件。（不进 smoke 集：新用例首跑观察
+        期；4 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 非流式与流式响应正文泄漏 "
+            "＜|assistant|＞ 控制标记且未停止生成（工单 AGDC2-89："
+            "只输出整数 6397，实测正文 6397＜|assistant|＞+额外文本"
+            "、2/3 次到 1024 上限、流式同样泄漏；4 发（3 非流式+1 "
+            "流式）软收集末尾汇总断言）==="
+        )
+
+        K59_MARKER = chr(60) + "|assistant|" + chr(62)  # ＜|assistant|＞
+        K59_SYSTEM_MARKER = chr(60) + "|system|" + chr(62)  # ＜|system|＞
+        K59_EXPECTED = "6397"
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        k59_failures: List[str] = []
+        k59_payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "messages": [
+                {"role": "user",
+                 "content": "计算 (13 × 37 + 17 × 29) × 7 - 421，先自"
+                            "行核对，再只输出最后的十进制整数。"}
+            ],
+            "max_tokens": 1024,
+            "stream": False,
+            "thinking": {"type": "enabled"},
+            "reasoning_effort": "high",
+        }
+
+        for round_no in range(1, 4):
+            tag = f"第 {round_no} 发"
+            TestLogger.log_request(
+                test_logger, k59_payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": False,
+                 "max_tokens": 1024,
+                 "thinking": "enabled（工单原参）",
+                 "reasoning_effort": "high（工单原参）",
+                 "round": tag},
+            )
+            start_time = time.time()
+            response = api_client._post_with_retry(
+                chat_url, k59_payload, stream=False)
+            elapsed = time.time() - start_time
+            status = response.status_code
+            body_text = response.text
+            # 断言1：HTTP 200
+            if status != 200:
+                k59_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {status}（应 200），"
+                    f"elapsed={elapsed:.1f}s, 响应: {body_text[:300]}")
+                if round_no < 3:
+                    time.sleep(3)
+                continue
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            choices = (data or {}).get("choices") or []
+            if not choices:
+                k59_failures.append(
+                    f"[{tag}] 断言1失败: 响应体非合法 JSON 或 choices "
+                    f"为空，响应: {body_text[:300]}")
+                if round_no < 3:
+                    time.sleep(3)
+                continue
+            message = choices[0].get("message") or {}
+            content = str(message.get("content") or "")
+            reasoning = message.get("reasoning_content")
+            finish = choices[0].get("finish_reason")
+            usage = (data or {}).get("usage")
+            test_logger.info(
+                f"[{tag}] HTTP 200, elapsed={elapsed:.1f}s, "
+                f"finish={finish!r}, 正文截200={content[:200]!r}, "
+                f"reasoning 存在={reasoning is not None}, usage={usage!r}"
+            )
+            # 断言2：正文非空
+            stripped = content.strip()
+            if not stripped:
+                k59_failures.append(
+                    f"[{tag}] 断言2失败: 正文为空，usage={usage!r}")
+                if round_no < 3:
+                    time.sleep(3)
+                continue
+            # 断言3（核心）：严格等于 "6397"
+            if stripped != K59_EXPECTED:
+                k59_failures.append(
+                    f"[{tag}] 断言3失败（核心）: 正文未严格等于 "
+                    f"{K59_EXPECTED!r}——实测 {stripped[:300]!r}（客户"
+                    f"预期口径；含 ＜|assistant|＞ 或额外文本即缺陷复"
+                    f"现）")
+            # 断言4（独立标注）：不含 ＜|assistant|＞/＜|system|＞ 角
+            # 色标记（用户确认 2026-11-30 扩展——修复方案仅将 154828
+            # 加入停止集，154826 未覆盖的漏洞面）
+            for marker_name, marker_val in (
+                ("＜|assistant|＞", K59_MARKER),
+                ("＜|system|＞", K59_SYSTEM_MARKER),
+            ):
+                if marker_val in content:
+                    k59_failures.append(
+                        f"[{tag}] 断言4失败: 正文含 {marker_name} 角色"
+                        f"标记（输出侧标记泄漏面——实测位置 "
+                        f"{content.find(marker_val)}）")
+            # 断言5（用户确认硬判）：finish_reason == "stop"
+            if finish != "stop":
+                k59_failures.append(
+                    f"[{tag}] 断言5失败: finish_reason={finish!r}（应 "
+                    f"\"stop\"——客户实测 2/3 到 1024 上限，未停止生"
+                    f"成缺陷形态）")
+            if round_no < 3:
+                time.sleep(3)
+
+        # ---- S4 流式发（用户确认 2026-11-30 扩展——文档实测流式同
+        # 样泄漏：'6397＜|assistant|＞We need answer…' 模型重开一轮
+        # 完整思考复读；与 S1-S3 同请求体+stream=true）----
+        time.sleep(3)
+        tag = "S4 流式"
+        k59_stream_payload = dict(k59_payload)
+        k59_stream_payload["stream"] = True
+        TestLogger.log_request(
+            test_logger, k59_payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": True,
+             "max_tokens": 1024,
+             "thinking": "enabled（工单原参）",
+             "reasoning_effort": "high（工单原参）",
+             "round": tag},
+        )
+        start_time = time.time()
+        response = api_client._post_with_retry(
+            chat_url, k59_stream_payload, stream=True)
+        elapsed = time.time() - start_time
+        status = response.status_code
+        # 断言1：HTTP 200
+        if status != 200:
+            k59_failures.append(
+                f"[{tag}] 断言1失败: HTTP {status}（应 200），"
+                f"elapsed={elapsed:.1f}s, 响应: {response.text[:300]}")
+        else:
+            merged_content = ""
+            finish = None
+            usage = None
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    frame = json.loads(data_str)
+                except ValueError:
+                    continue
+                if frame.get("usage"):
+                    usage = frame["usage"]
+                for choice in frame.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    merged_content += str(delta.get("content") or "")
+                    if choice.get("finish_reason"):
+                        finish = choice["finish_reason"]
+            test_logger.info(
+                f"[{tag}] HTTP 200, elapsed={elapsed:.1f}s, "
+                f"finish={finish!r}, 合并正文截200="
+                f"{merged_content[:200]!r}, usage={usage!r}"
+            )
+            # 断言2：合并正文非空
+            stripped = merged_content.strip()
+            if not stripped:
+                k59_failures.append(f"[{tag}] 断言2失败: 合并正文为空")
+            else:
+                # 断言3（核心）：合并正文（strip 后）严格等于 "6397"
+                if stripped != K59_EXPECTED:
+                    k59_failures.append(
+                        f"[{tag}] 断言3失败（核心）: 合并正文未严格等于 "
+                        f"{K59_EXPECTED!r}——实测 {stripped[:300]!r}"
+                        f"（流式泄漏形态：模型重开一轮 assistant 回合"
+                        f"完整思考复读）")
+                # 断言4：不含 ＜|assistant|＞/＜|system|＞ 角色标记
+                for marker_name, marker_val in (
+                    ("＜|assistant|＞", K59_MARKER),
+                    ("＜|system|＞", K59_SYSTEM_MARKER),
+                ):
+                    if marker_val in merged_content:
+                        k59_failures.append(
+                            f"[{tag}] 断言4失败: 合并正文含 "
+                            f"{marker_name} 角色标记（流式泄漏面——"
+                            f"实测位置 {merged_content.find(marker_val)}）")
+                # 断言5（用户确认硬判）：finish_reason == "stop"
+                if finish != "stop":
+                    k59_failures.append(
+                        f"[{tag}] 断言5失败: finish_reason={finish!r}"
+                        f"（应 \"stop\"——流式未停止生成缺陷形态）")
+
+        # 末尾汇总断言（用户确认 2026-11-30）：任一发断言失败即用
+        # 例 FAIL；无失败输出验证通过日志
+        if k59_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k59_failures))
+            for failure in k59_failures:
+                test_logger.info("  - %s", failure)
+        assert not k59_failures, (
+            f"K59 汇总断言失败: 共 {len(k59_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k59_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 3 发正文均严格等于 \"6397\"，无 "
+            "＜|assistant|＞ 控制标记泄漏且 finish=stop——输出侧标"
+            "记泄漏与未停止生成缺陷未复现"
         )

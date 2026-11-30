@@ -103,6 +103,7 @@
 | K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 客户问题（工单 AGDC2-80 D2 项 P1）：非流式 /v1/messages 响应丢掉思考块——20 例采样仅 1 例带 thinking（流式），其余 19 例 content=[text]；usage 无 output_tokens_details.thinking_tokens；流式同题 content=[thinking, text] 正常（模型确实在思考）。期望流式非流式同构：thinking 块入 content 数组且 usage 带 thinking_tokens 正整数 | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 含 thinking 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言聚合 content 含 thinking 块（当前已正确，缺失则流式回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；KimiK3 | P1 |
 | K57 | Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages 非流式请求思考实际发生（响应含 thinking 块），但 usage 无任何思考 Token 统计字段（缺 output_tokens_details.thinking_tokens）。判定标准：未明确关闭思考时 usage 思考 Token 必须 > 0；字段缺失也判不通过。开发约定（nexus 已通/router 未通）：非流式最终 JSON 须返回累计思考 token；流式最终 usage 帧同；reasoning 为 completion 子集；无思考返回整数 0 不得假 0/不得按文本估算 | 5 场景软收集（用户确认 2026-11-30）：S1 工单原样非流式（max_tokens=2048+「只回复：协议兼容测试通过」——缺陷复现点）；S2 关闭思考（thinking disabled——约定 4 应返回整数 0 且 content 无 thinking 块）；S3 输出长度截断（max_tokens=256——约定 3 子集 0≤thinking_tokens≤output_tokens）；S4 单工具强制调用（工具轮次思考计数 > 0）；S5 流式正常思考（最终 usage 帧 thinking_tokens > 0——约定 2 同构「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+thinking_tokens 存在为整数+语义分场景；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed/temperature 未指定不注入；KimiK31（kimi-k3.1） | P0 |
 | K58 | /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项 2） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：/v1/responses 流式 TTL 写入实际成功（流末 response.completed usage.input_tokens_details.cache_write_tokens=6720+ttl_5m_tokens 明细），但响应头未输出 Msh-Usage-Cache-Write-Tokens-5m/1h——判定标准要求从头读取，按标准判不通过（router 未透传形态） | 单发流式（用户确认 2026-11-30）：payload 照报告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。）+max_output_tokens=256+stream=true+store=false+instructions="请简洁回答。"+prompt_cache_options={"mode":"implicit","ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数+1h 存在且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 usage cache_write_tokens 留证（头缺失但体有值即 router 未透传形态）；model 环境注入；KimiK31（kimi-k3.1） | P0 |
+| K59 | 非流式响应正文泄漏 ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判定，3 发，AGDC2-89） | 客户问题（工单 AGDC2-89，2026-11-25）：请求只输出整数 6397（计算 (13 × 37 + 17 × 29) × 7 - 421），结果正确但非流式 message.content 以 "6397＜|assistant|＞" 开头且有额外文本；复测 3 次均复现（全 200：1 次 stop、2 次到 1024 上限）。影响：下游整数/精确匹配失败、控制标记露出、尾部持续生成增加用量与等待。客户预期（修复后）：message.content 严格等于 "6397" | 3 发原样软收集（用户确认 2026-11-30）：请求体工单原样（max_tokens=1024、stream=false、thinking enabled、reasoning_effort=high；seed/temperature 未含不注入；相邻 3s）；每发断言 HTTP 200+正文非空+正文 strip 后严格等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复现）+正文不含 ＜|assistant|＞ 控制标记（独立标注）+finish_reason == "stop"（用户确认硬判——到 1024 上限=未停止缺陷形态）；期望答案 6397 程序化硬编码；GLM53（glm-5.3） | P0 |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 
 
@@ -4831,4 +4832,50 @@ model 环境注入；seed/temperature 未指定不注入。
 **注意事项**：
 - 本用例为缺陷复现用例：修复部署前预期 FAIL（响应头缺失），nexus/router 打通后转 PASS
 - 与 K54（AGDC2-68 chat/completions 流式头缺失）同族不同端点：本案为 /v1/responses 流式——router 透传头在两条协议腿需各自验证
+- 不进 smoke 集：新用例首跑观察期
+
+### test_glm53_assistant_marker_leak_agdc2_89 (K59)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_glm53_assistant_marker_leak_agdc2_89`
+- **优先级**：P0（用户确认 2026-11-30）
+- **marker**：`k_customer_issue` / `GLM53` / `p0`
+- **协议**：chat 单协议
+- **工单号**：AGDC2-89（拼接于方法名）
+
+**背景**（工单 AGDC2-89，2026-11-25）：请求要求模型只输出整数 `6397`（计算 (13 × 37 + 17 × 29) × 7 - 421，先自行核对，再只输出最后的十进制整数），计算结果正确，但非流式 `choices[0].message.content` 以 `6397＜|assistant|＞` 开头，后面还有额外文本。按客户参数直连复测 3 次均复现，全部返回 HTTP 200：1 次以 finish_reason=stop 结束，另外 2 次生成到 1,024 token 上限才结束。影响：下游直接把正文转成整数或做精确匹配时会失败（影响自动校验和后续处理）；正文直接展示给用户时会露出控制标记和额外文本；尾部持续生成还会增加输出用量和等待时间。根因疑似生成侧/模板侧停止标记处理失效——`＜|assistant|＞` 应截断却透传为普通文本且未触发停止（与 K46 输入侧字面量被当控制 token 同族不同面：本案为输出侧控制标记泄漏+未停止）。客户预期（修复后）：`message.content` 严格等于 `6397`。
+
+**请求构造**（用户确认 2026-11-30，4 发软收集：3 非流式原样复现+1 流式扩展）：
+- **S1-S3 非流式**：请求体工单原样——`{"model": 环境, "messages": [{"role": "user", "content": "计算 (13 × 37 + 17 × 29) × 7 - 421，先自行核对，再只输出最后的十进制整数。"}], "max_tokens": 1024, "stream": false, "thinking": {"type": "enabled"}, "reasoning_effort": "high"}`（thinking/reasoning_effort 为工单原参保留；seed/temperature 未含不注入；相邻 3s 间隔）
+- **S4 流式**（用户确认 2026-11-30 扩展）：同请求体+`stream=true`——文档实测流式同样泄漏（'6397＜|assistant|＞We need answer…' 模型重开一轮 assistant 回合完整思考复读）；SSE 合并正文判定
+- 期望答案 6397 程序化硬编码（(13×37+17×29)×7-421=974×7-421=6818-421）
+
+**断言**（每发五断言；软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+1. 断言1：HTTP 200
+2. 断言2：正文非空（流式为 SSE 合并正文非空）
+3. 断言3（核心）：正文（strip 后）严格等于 `"6397"`——含 `＜|assistant|＞` 或任何额外文本即缺陷复现（客户预期口径）
+4. 断言4（独立标注，用户确认 2026-11-30 扩展）：正文不含 `＜|assistant|＞`/`＜|system|＞` 角色标记——输出侧标记泄漏面（修复方案仅将 154828 加入停止集，154826 未覆盖的漏洞面）
+5. 断言5（用户确认硬判）：finish_reason == "stop"——客户实测 2/3 到 1024 上限（到上限=未停止生成缺陷形态）
+
+**判定矩阵**：
+- HTTP 非 200 → FAIL（请求层异常）
+- 正文为空 → FAIL（响应结构不完整）
+- 正文 != "6397"（含标记/额外文本/算错）→ FAIL（**缺陷复现——客户预期严格等于**）
+- 正文含 `＜|assistant|＞` → FAIL（独立标注——控制标记泄漏）
+- finish_reason != "stop" → FAIL（未停止生成缺陷形态——用户确认硬判）
+- 全部通过 → PASS（修复部署后预期）
+
+**设计决策记录**：
+- **3 发软收集**（用户确认）：客户口径「复测 3 次均复现」——每发独立断言，任一发含标记/非 stop 即 FAIL；一次运行产出全部 3 发证据（K46 先例）
+- **S4 流式扩展**（用户确认 2026-11-30）：文档实测流式同样泄漏（模型重开一轮 assistant 回合完整思考复读）——同请求体+stream=true 补第二条泄漏通路，SSE 合并正文同判据
+- **断言4 角色标记扩展**（用户确认 2026-11-30）：除 154828（`＜|assistant|＞`）外同查 154826（`＜|system|＞`）——修复方案（worker eos 追加 154828）未覆盖的漏洞面；同为角色标记、同不在原停止集，泄漏链路同构可复现
+- **严格等于口径**（客户预期）：正文 strip 后 == "6397"——生成层空白差异仅 strip 处理，标记/额外文本零容忍
+- **断言4 独立标注**：标记泄漏与严格相等多数同发但非完全等价（无标记的额外文本场景）——独立列出便于定位泄漏面
+- **finish_reason 硬判**（用户确认）：「尾部持续生成」在影响中明确提及——修复应同时解决停止行为；到 1024 上限=缺陷形态
+- **期望答案硬编码**：6397 程序化验证（974×7-421=6818-421）——不依赖模型计算正确性
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复部署前预期 FAIL（正文含 `＜|assistant|＞`+额外文本/或到上限），停止标记处理修复后转 PASS
+- 与 K46（输入侧控制词字面量被当控制 token）同族不同面：K46 判输入侧转义，本案判输出侧标记停止行为
+- 观察 reasoning_content 存在与长度（思考过程是否正常留证，不计判据）
 - 不进 smoke 集：新用例首跑观察期
