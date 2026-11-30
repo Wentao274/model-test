@@ -103,7 +103,8 @@
 | K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 客户问题（工单 AGDC2-80 D2 项 P1）：非流式 /v1/messages 响应丢掉思考块——20 例采样仅 1 例带 thinking（流式），其余 19 例 content=[text]；usage 无 output_tokens_details.thinking_tokens；流式同题 content=[thinking, text] 正常（模型确实在思考）。期望流式非流式同构：thinking 块入 content 数组且 usage 带 thinking_tokens 正整数 | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 含 thinking 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言聚合 content 含 thinking 块（当前已正确，缺失则流式回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；KimiK3 | P1 |
 | K57 | Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages 非流式请求思考实际发生（响应含 thinking 块），但 usage 无任何思考 Token 统计字段（缺 output_tokens_details.thinking_tokens）。判定标准：未明确关闭思考时 usage 思考 Token 必须 > 0；字段缺失也判不通过。开发约定（nexus 已通/router 未通）：非流式最终 JSON 须返回累计思考 token；流式最终 usage 帧同；reasoning 为 completion 子集；无思考返回整数 0 不得假 0/不得按文本估算 | 5 场景软收集（用户确认 2026-11-30）：S1 工单原样非流式（max_tokens=2048+「只回复：协议兼容测试通过」——缺陷复现点）；S2 关闭思考（thinking disabled——约定 4 应返回整数 0 且 content 无 thinking 块）；S3 输出长度截断（max_tokens=256——约定 3 子集 0≤thinking_tokens≤output_tokens）；S4 单工具强制调用（工具轮次思考计数 > 0）；S5 流式正常思考（最终 usage 帧 thinking_tokens > 0——约定 2 同构「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+thinking_tokens 存在为整数+语义分场景；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed/temperature 未指定不注入；KimiK31（kimi-k3.1） | P0 |
 | K58 | /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项 2） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：/v1/responses 流式 TTL 写入实际成功（流末 response.completed usage.input_tokens_details.cache_write_tokens=6720+ttl_5m_tokens 明细），但响应头未输出 Msh-Usage-Cache-Write-Tokens-5m/1h——判定标准要求从头读取，按标准判不通过（router 未透传形态） | 单发流式（用户确认 2026-11-30）：payload 照报告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。）+max_output_tokens=256+stream=true+store=false+instructions="请简洁回答。"+prompt_cache_options={"mode":"implicit","ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数+1h 存在且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 usage cache_write_tokens 留证（头缺失但体有值即 router 未透传形态）；model 环境注入；KimiK31（kimi-k3.1） | P0 |
-| K59 | 非流式响应正文泄漏 ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判定，3 发，AGDC2-89） | 客户问题（工单 AGDC2-89，2026-11-25）：请求只输出整数 6397（计算 (13 × 37 + 17 × 29) × 7 - 421），结果正确但非流式 message.content 以 "6397＜|assistant|＞" 开头且有额外文本；复测 3 次均复现（全 200：1 次 stop、2 次到 1024 上限）。影响：下游整数/精确匹配失败、控制标记露出、尾部持续生成增加用量与等待。客户预期（修复后）：message.content 严格等于 "6397" | 3 发原样软收集（用户确认 2026-11-30）：请求体工单原样（max_tokens=1024、stream=false、thinking enabled、reasoning_effort=high；seed/temperature 未含不注入；相邻 3s）；每发断言 HTTP 200+正文非空+正文 strip 后严格等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复现）+正文不含 ＜|assistant|＞ 控制标记（独立标注）+finish_reason == "stop"（用户确认硬判——到 1024 上限=未停止缺陷形态）；期望答案 6397 程序化硬编码；GLM53（glm-5.3） | P0 |
+| K59 | 非流式与流式响应正文泄漏 ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判定，4 发（3 非流式+1 流式），AGDC2-89） | 客户问题（工单 AGDC2-89，2026-11-25）：请求只输出整数 6397（计算 (13 × 37 + 17 × 29) × 7 - 421），结果正确但非流式 message.content 以 "6397＜|assistant|＞" 开头且有额外文本；复测 3 次均复现（全 200：1 次 stop、2 次到 1024 上限）。影响：下游整数/精确匹配失败、控制标记露出、尾部持续生成增加用量与等待。客户预期（修复后）：message.content 严格等于 "6397" | 4 发软收集（用户确认 2026-11-30）：S1-S3 非流式请求体工单原样（max_tokens=1024、stream=false、thinking enabled、reasoning_effort=high；seed/temperature 未含不注入；相邻 3s）；S4 流式（同请求体+stream=true——文档实测流式同样泄漏，模型重开一轮 assistant 回合完整思考复读）；每发断言 HTTP 200+正文非空（流式为 SSE 合并正文）+正文 strip 后严格等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复现）+正文不含 ＜|assistant|＞/＜|system|＞ 角色标记（独立标注——修复方案仅将 154828 加入停止集，154826 未覆盖的漏洞面，用户确认 2026-11-30 扩展）+finish_reason == "stop"（用户确认硬判——到 1024 上限=未停止缺陷形态）；期望答案 6397 程序化硬编码；GLM53（glm-5.3） | P0 |
+| K60 | presence_penalty 拒绝错误文案模型名应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90） | presence_penalty 非法值被拒（400）时错误文案应输出请求模型自身的正确名称（kimi-k3.1 不得误写为 kimi-k3），拒绝行为本身正确（allowed: 0） | 单发非流式（用户确认 2026-11-30）：自拟最小请求体（presence_penalty=-2+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）；断言 HTTP 400（拒绝行为正确——前置判据）+错误体可解析含错误信息+错误信息含请求模型自身正确名（核心——k3.1 校验文案应输出自身模型名）+不含独立模型名 "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配避免 kimi-k3.1 子串误判）；预期当前 FAIL（错误文案误写 kimi-k3——缺陷复现），文案更新后转 PASS；仅 KimiK31 | P1  |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 
 
@@ -4878,4 +4879,41 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为缺陷复现用例：修复部署前预期 FAIL（正文含 `＜|assistant|＞`+额外文本/或到上限），停止标记处理修复后转 PASS
 - 与 K46（输入侧控制词字面量被当控制 token）同族不同面：K46 判输入侧转义，本案判输出侧标记停止行为
 - 观察 reasoning_content 存在与长度（思考过程是否正常留证，不计判据）
+- 不进 smoke 集：新用例首跑观察期
+
+### test_presence_penalty_error_model_name_agdc2_90 (K60)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_presence_penalty_error_model_name_agdc2_90`
+- **优先级**：P1（用户确认 2026-11-30——400 拒绝行为本身正确，缺陷仅为错误文案模型名误写）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：chat 单协议
+- **工单号**：AGDC2-90（拼接于方法名）
+
+**背景**（工单 AGDC2-90，2026-11-24）：kimi-k3.1 请求带 `presence_penalty=-2` 被拒（HTTP 400，allowed: 0——拒绝行为正确），但错误文案输出 `"presence_penalty=-2 is not allowed for kimi-k3 (allowed: 0)"`（request id: 2026112421490499200154820754111）——模型名误写为 kimi-k3（k3.1 沿用 k3 校验文案未更新，应输出 kimi-k3.1）。多模型并存场景下错误模型名误导客户定位。
+
+**请求构造**（用户确认 2026-11-30，单发非流式）：自拟最小请求体（反馈仅含参数形态——`presence_penalty=-2`+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）。
+
+**断言**：
+1. 断言1：HTTP 400（presence_penalty=-2 被拒——allowed: 0 拒绝行为正确，前置判据）
+2. 断言2：错误体可解析 JSON 且错误信息非空（error 外层或顶层 message 非空）
+3. 断言3（核心）：错误信息含请求模型自身正确名（环境注入模型名——k3.1 校验文案应输出自身模型名）
+4. 断言4（核心）：错误信息不含独立模型名 "kimi-k3"（移除请求模型名后仍出现 "kimi-k3" 即误写——精确匹配避免 kimi-k3.1 子串误判）
+
+**判定矩阵**：
+- HTTP 非 400 → FAIL（拒绝行为异常——-2 应被拒）
+- 400 但错误体无错误信息 → FAIL
+- 错误信息不含请求模型名 → FAIL（**缺陷复现——校验文案模型名误写**）
+- 错误信息含独立 "kimi-k3"（移除请求模型名后仍有）→ FAIL（缺陷复现——k3 文案沿用）
+- 全部通过 → PASS（文案更新后预期）
+
+**设计决策记录**：
+- **仅 -2 单发**（用户确认）：缺陷场景精确复现——拒绝+文案判据自足；presence_penalty=0 对照不引入额外暴露面
+- **断言3 用环境注入模型名**：不硬编码 "kimi-k3.1"——模型名由环境注入，断言与实际请求模型一致
+- **断言4 移除后查找**：kimi-k3.1 含 kimi-k3 子串——先移除请求模型名再查 "kimi-k3"，避免子串误判
+- **P1**：400 拒绝行为本身正确——缺陷仅为错误文案模型名误写（诊断误导但不影响功能）
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：文案更新前预期 FAIL（错误信息含独立 kimi-k3/不含 kimi-k3.1），文案更新后转 PASS
+- 与 K44（reasoning_effort="none" 400 校验）同属入参校验文案域但判据不同：K44 判拒绝行为，本案判文案模型名正确性
 - 不进 smoke 集：新用例首跑观察期

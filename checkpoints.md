@@ -246,6 +246,7 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K57 | Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1） | Messages 协议在思考实际发生时 usage 必须上报思考 Token 计数（output_tokens_details.thinking_tokens 为整数，正常>0、关闭=0、截断不超 output_tokens、流式最终帧不缺） | 5 场景软收集（用户确认 2026-11-30）：S1 工单原样非流式（max_tokens=2048+「只回复：协议兼容测试通过」——缺陷复现点，断言 200+thinking 块存在+thinking_tokens 存在为整数>0+≤output_tokens）；S2 关闭思考（thinking disabled——约定 4 断言字段存在且==0 且 content 无 thinking 块）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤thinking_tokens≤output_tokens）；S4 单工具强制调用（断言 200+thinking_tokens>0）；S5 流式正常思考（断言最终 usage 帧 thinking_tokens>0——约定 2 同构「不能仅中间帧有值、最终帧丢失」）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed/temperature 未指定不注入；预期当前 FAIL（thinking_tokens 缺失——缺陷复现），nexus/router 打通后转 PASS；仅 KimiK3.1 | P0  |
 | K58 | /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项 2） | /v1/responses 流式响应应携带 Msh-Usage-Cache-Write-Tokens-5m（正整数）与 Msh-Usage-Cache-Write-Tokens-1h（非负整数）响应头，缓存写入量从头可读 | 单发流式（用户确认 2026-11-30）：payload 照报告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。——原样结构+程序填充）+max_output_tokens=256+stream=true+store=false+instructions="请简洁回答。"+prompt_cache_options={"mode":"implicit","ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数（缺失=缺陷复现——router 未透传形态）+1h 存在且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 response.completed usage.input_tokens_details.cache_write_tokens 留证（头缺失但体有值）；model 环境注入；预期当前 FAIL（响应头缺失），修复后转 PASS；仅 KimiK3.1 | P0  |
 | K59 | 非流式与流式响应正文泄漏 ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判定，4 发（3 非流式+1 流式），AGDC2-89） | 非流式与流式响应正文应严格等于用户要求的整数答案（不得含 ＜|assistant|＞/＜|system|＞ 角色标记或任何额外文本），且应在答案处正常停止（finish_reason=stop 而非生成到上限） | 4 发软收集（用户确认 2026-11-30）：S1-S3 非流式请求体工单原样——max_tokens=1024、stream=false、thinking enabled、reasoning_effort=high（工单原参保留；seed/temperature 未含不注入；相邻 3s）；S4 流式（同请求体+stream=true——文档实测流式同样泄漏，模型重开一轮 assistant 回合完整思考复读）；每发断言 HTTP 200+正文非空（流式为 SSE 合并正文）+正文 strip 后严格等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复现）+正文不含 ＜|assistant|＞/＜|system|＞ 角色标记（独立标注——修复方案仅将 154828 加入停止集，154826 未覆盖的漏洞面，用户确认 2026-11-30 扩展）+finish_reason == "stop"（用户确认硬判——到 1024 上限=未停止缺陷形态）；期望答案 6397 程序化硬编码（974×7-421=6818-421）；预期当前 FAIL（标记泄漏/到上限——缺陷复现），修复后转 PASS；仅 GLM53 | P0  |
+| K60 | presence_penalty 拒绝错误文案模型名应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90） | presence_penalty 非法值被拒（400）时错误文案应输出请求模型自身的正确名称（kimi-k3.1 不得误写为 kimi-k3），拒绝行为本身正确（allowed: 0） | 单发非流式（用户确认 2026-11-30）：自拟最小请求体（presence_penalty=-2+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）；断言 HTTP 400（拒绝行为正确——前置判据）+错误体可解析含错误信息+错误信息含请求模型自身正确名（核心——k3.1 校验文案应输出自身模型名）+不含独立模型名 "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配避免 kimi-k3.1 子串误判）；预期当前 FAIL（错误文案误写 kimi-k3——缺陷复现），文案更新后转 PASS；仅 KimiK31 | P1  |
 
 
 ---
@@ -283,7 +284,7 @@ K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 S2/S3/S4 历史被吞无从复述=多轮变体缺陷复现）；严格相等与
 reasoning_content 留观察。
 
-### P1（选测，58 项）
+### P1（选测，59 项）
 
 ```
 A6, A7, A9-A12              基础推理 6 项
@@ -294,7 +295,7 @@ E2, E5-E8                   稳定性 5 项
 F2, F5                      API 兼容 2 项
 G2, G3, G10, G11            Chat Completions API 质量评估 4 项
 H1, H2, H4, H5, H6, H7      clear_thinking 参数行为 6 项
-K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56   反馈问题验证 16 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察），按客户工单/经重要性重划 P1）
+K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60   反馈问题验证 17 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察），按客户工单/经重要性重划 P1）
 ```
 
 ### P2（低优，17 项）

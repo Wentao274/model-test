@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1360,6 +1360,21 @@ K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K
   总断言任一失败即 FAIL；期望答案 6397 程序化硬编码。GLM53
   （模型 glm-5.3——客户指定）。无新增数据文件。（不进 smoke
   集：新用例首跑观察期；4 请求）
+- K60: presence_penalty 拒绝错误文案模型名应输出请求模型自身
+  （kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90） [P1]
+  客户问题（工单 AGDC2-90，2026-11-24）：kimi-k3.1 请求带
+  presence_penalty=-2 被拒（HTTP 400，allowed: 0——拒绝行为正
+  确），但错误文案输出 "presence_penalty=-2 is not allowed for
+  kimi-k3 (allowed: 0)"——模型名误写为 kimi-k3（k3.1 沿用 k3
+  校验文案未更新，应输出 kimi-k3.1）。多模型并存场景下错误模
+  型名误导客户定位。单发非流式（用户确认 2026-11-30）：自拟最
+  小请求体（presence_penalty=-2+最小 user 消息「请回复：收
+  到。」；model 环境注入；max_tokens/stream 未指定不注入）；
+  断言 HTTP 400（拒绝行为正确——前置判据）+错误体可解析含错
+  误信息+错误信息含请求模型自身正确名（核心）+不含独立模型名
+  "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配
+  避免 kimi-k3.1 子串误判）。KimiK31（kimi-k3.1）。无新增数
+  据文件。（不进 smoke 集：新用例首跑观察期；1 请求）
 """
 
 import base64
@@ -18164,4 +18179,115 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: 3 发正文均严格等于 \"6397\"，无 "
             "＜|assistant|＞ 控制标记泄漏且 finish=stop——输出侧标"
             "记泄漏与未停止生成缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_presence_penalty_error_model_name_agdc2_90(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K60 [P1]: 客户问题 - presence_penalty 拒绝错误文案模型名
+        应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，
+        AGDC2-90）
+
+        客户问题（工单 AGDC2-90，2026-11-24）：kimi-k3.1 请求带
+        presence_penalty=-2 被拒（HTTP 400，allowed: 0——拒绝行为
+        正确），但错误文案输出 "presence_penalty=-2 is not allowed
+        for kimi-k3 (allowed: 0)"（request id:
+        2026112421490499200154820754111）——模型名误写为 kimi-k3
+        （k3.1 沿用 k3 校验文案未更新，应输出 kimi-k3.1）。多模型
+        并存场景下错误模型名误导客户定位。
+
+        请求构造（用户确认 2026-11-30）：自拟最小请求体（反馈仅
+        含参数形态——presence_penalty=-2+最小 user 消息「请回复：
+        收到。」；model 环境注入；max_tokens/stream 未指定不注
+        入），单发非流式。
+
+        断言：
+        1. 断言1：HTTP 400（presence_penalty=-2 被拒——allowed: 0
+           拒绝行为正确，前置判据）
+        2. 断言2：错误体可解析 JSON 且错误信息非空（error 外层或
+           顶层 message 非空）
+        3. 断言3（核心）：错误信息含请求模型自身正确名（环境注入
+           模型名——k3.1 校验文案应输出自身模型名）
+        4. 断言4（核心）：错误信息不含独立模型名 "kimi-k3"（移除
+           请求模型名后仍出现 "kimi-k3" 即误写——精确匹配避免
+           kimi-k3.1 子串误判）
+        观察（不计判据）：错误码、request id、耗时。chat 单协议；
+        KimiK31（模型 kimi-k3.1——用户指定）。无新增数据文件。
+        （不进 smoke 集：新用例首跑观察期；1 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - presence_penalty 拒绝错误文案"
+            "模型名应输出请求模型自身（工单 AGDC2-90：kimi-k3.1 请求"
+            " presence_penalty=-2 被拒 400 但错误文案误写 kimi-k3）==="
+        )
+
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "messages": [{"role": "user", "content": "请回复：收到。"}],
+            "presence_penalty": -2,
+        }
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": "(未指定——不注入)",
+             "presence_penalty": "-2（被拒形态——allowed: 0）",
+             "max_tokens": "(未指定——不注入)"},
+        )
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        start_time = time.time()
+        response = api_client.session.post(
+            chat_url, json=payload, headers=headers,
+            timeout=api_client.timeout,
+        )
+        elapsed = time.time() - start_time
+        status = response.status_code
+        body_text = response.text
+        test_logger.info(
+            f"[K60] HTTP {status}, elapsed={elapsed:.1f}s, "
+            f"响应: {body_text[:400]}"
+        )
+
+        # 断言1：HTTP 400（presence_penalty=-2 被拒——拒绝行为正确）
+        assert status == 400, (
+            f"K60: presence_penalty=-2 应返回 400（allowed: 0 拒绝），"
+            f"实测 HTTP {status}，elapsed={elapsed:.1f}s, "
+            f"响应: {body_text[:400]}"
+        )
+        # 断言2：错误体可解析 JSON 且错误信息非空
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        err = data.get("error") if isinstance(data, dict) else None
+        err_msg = ""
+        if isinstance(err, dict):
+            err_msg = str(err.get("message") or "").strip()
+        if not err_msg and isinstance(data, dict):
+            err_msg = str(data.get("message") or "").strip()
+        assert err_msg, (
+            f"K60: 400 错误体无可识别错误信息（error 外层或 message 均"
+            f"空），响应: {body_text[:400]}"
+        )
+        model_name = api_client.model_name
+        # 断言3（核心）：错误信息含请求模型自身正确名
+        assert model_name in err_msg, (
+            f"K60: 错误信息应含请求模型名 {model_name!r}（k3.1 校验文"
+            f"案应输出自身模型名），实测错误信息: {err_msg!r}"
+        )
+        # 断言4（核心）：不含独立模型名 "kimi-k3"（移除请求模型名
+        # 后仍出现即误写——避免 kimi-k3.1 子串误判）
+        residual = err_msg.replace(model_name, "\x00")
+        assert "kimi-k3" not in residual, (
+            f"K60: 错误信息含独立模型名 'kimi-k3'（k3.1 沿用 k3 校验"
+            f"文案未更新——缺陷复现），实测错误信息: {err_msg!r}"
+        )
+        test_logger.info(
+            "客户问题整改验证通过: presence_penalty=-2 被拒 400 且错"
+            "误文案输出请求模型自身正确名——校验文案模型名误写缺陷"
+            "未复现"
         )

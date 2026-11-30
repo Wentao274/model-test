@@ -2236,6 +2236,14 @@ TEST_CATEGORIES = {
                 "P0",
                 "非流式与流式响应正文应严格等于用户要求的整数答案（不得含 ＜|assistant|＞/＜|system|＞ 角色标记或任何额外文本），且应在答案处正常停止（finish_reason=stop 而非生成到上限）",
             ),
+            (
+                "K60",
+                "presence_penalty 拒绝错误文案模型名应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90）",
+                "客户问题（工单 AGDC2-90，2026-11-24）：kimi-k3.1 请求带 presence_penalty=-2 被拒（HTTP 400，allowed: 0——拒绝行为正确），但错误文案输出 \"presence_penalty=-2 is not allowed for kimi-k3 (allowed: 0)\"（request id: 2026112421490499200154820754111）——模型名误写为 kimi-k3（k3.1 沿用 k3 校验文案未更新，应输出 kimi-k3.1）。多模型并存场景下错误模型名误导客户定位。单发非流式（用户确认 2026-11-30）：自拟最小请求体（反馈仅含参数形态——presence_penalty=-2+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）；断言：HTTP 400（presence_penalty=-2 被拒——拒绝行为正确，前置判据）+错误体可解析 JSON 且错误信息非空+错误信息含请求模型自身正确名（核心——k3.1 校验文案应输出自身模型名）+不含独立模型名 \"kimi-k3\"（核心——移除请求模型名后仍出现即误写，精确匹配避免 kimi-k3.1 子串误判）；观察错误码、request id、耗时。chat 单协议；KimiK31（模型 kimi-k3.1——用户指定）。无新增数据文件",
+                "presence_penalty_error_model_name_agdc2_90",
+                "P1",
+                "presence_penalty 非法值被拒（400）时错误文案应输出请求模型自身的正确名称（kimi-k3.1 不得误写为 kimi-k3），拒绝行为本身正确（allowed: 0）",
+            ),
         ],
     },
 }
