@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57、K58 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1294,6 +1294,47 @@ K36-K40、K42、K45-K55 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   content 含 thinking 块；末尾汇总断言任一失败即 FAIL。model
   环境注入；其余未含不注入。KimiK3。无新增数据文件。（不进
   smoke 集：新用例首跑观察期；3 请求）
+- K57: Messages 协议 usage 思考 Token 计数上报核验（thinking
+  块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项
+  1） [P0]
+  客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：
+  Messages 非流式请求思考实际发生（响应含 thinking 块），但
+  usage 无任何思考 Token 统计字段（缺 output_tokens_details.
+  thinking_tokens）。判定标准：未明确关闭思考时 usage 思考
+  Token 必须 > 0；字段缺失也判不通过。开发约定（nexus 已通/
+  router 未通）：非流式最终 JSON 须返回累计思考 token；流式
+  最终 usage 帧同；reasoning 为 completion 子集；无思考返回
+  整数 0 不得假 0/不得按文本估算。Messages 腿按 Anthropic 字
+  段 output_tokens_details.thinking_tokens 落地验证。5 场景软
+  收集（用户确认 2026-11-30）：S1 工单原样非流式（只回复：
+  协议兼容测试通过，max_tokens=2048——缺陷复现点）；S2 关闭
+  思考（thinking disabled——约定 4 应返回整数 0）；S3 输出长
+  度截断（max_tokens=256——约定 3 子集 0≤tt≤output_tokens）；
+  S4 工具调用（单工具强制——工具轮次思考计数 > 0）；S5 流式
+  正常思考（最终 usage 帧 thinking_tokens > 0——约定 2 同构
+  「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+thinking_
+  tokens 存在为整数+语义分场景（正常/工具/流式 >0、关闭=0、
+  截断子集）；软收集末尾汇总断言任一失败即 FAIL。KimiK31
+  （kimi-k3.1）。无新增数据文件。（不进 smoke 集：新用例首
+  跑观察期；5 请求）
+- K58: /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺
+  失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项
+  2） [P0]
+  客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：/v1/
+  responses 流式 TTL 写入实际成功（流末 response.completed
+  usage.input_tokens_details.cache_write_tokens=6720+ttl_5m_
+  tokens 明细），但响应头未输出 Msh-Usage-Cache-Write-Tokens-
+  5m/1h（判定标准要求从头读取——按标准判不通过；router 未
+  透传形态）。单发流式（用户确认 2026-11-30）：payload 照报
+  告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：
+  流式缓存验证专用语料，编号核对与运输检查均已完成。）+
+  max_output_tokens=256+stream=true+store=false+instructions=
+  "请简洁回答。"+prompt_cache_options={"mode":"implicit",
+  "ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数+1h 存在
+  且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 usage
+  cache_write_tokens 留证（头缺失但体有值即 router 未透传形
+  态）。KimiK31（kimi-k3.1）。无新增数据文件。（不进 smoke
+  集：新用例首跑观察期；1 请求）
 """
 
 import base64
@@ -17308,4 +17349,528 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: 非流式 Messages 响应含 thinking "
             "块且 usage 带 thinking_tokens，流式对照同构——思考块"
             "渲染缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_messages_thinking_token_reported_agdc2_88(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K57 [P0]: 客户问题 - Messages 协议 usage 思考 Token 计数
+        上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，
+        正常/关闭/截断/工具/流式五场景，AGDC2-88 失败项 1）
+
+        客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages
+        协议（/anthropic/v1/messages）非流式请求思考实际发生（响应含
+        thinking 块），但 usage 中没有任何思考 Token 统计字段（缺
+        output_tokens_details.thinking_tokens 或等价字段）。判定标准：
+        未明确关闭思考时，usage 中思考 Token 必须 > 0；**字段缺失也判
+        不通过**。对照：该上游 Responses 协议正常上报
+        output_tokens_details.reasoning_tokens。影响用例：
+        protocol_messages_compat、Kimi · Messages 工具调用闭环（部分子
+        项）、Messages 思考开关兼容、Messages 思考强度兼容、Kimi ·
+        Messages 思考参数官号严格对齐。
+
+        开发约定（流式思考 token 明细，nexus 已通/router 未通）：
+        ① 非流式在最终 JSON 的 usage.completion_tokens_details.
+        reasoning_tokens 返回累计思考 token 数；② 流式 include_usage
+        时 [DONE] 前最终 usage 帧返回同样累计计数——不能仅中间帧有
+        值、最终帧丢失；③ reasoning_tokens 是 completion_tokens 的子
+        集（0 ≤ reasoning ≤ completion，不重复计费）；④ 已确认没有思
+        考 token 时返回整数 0；无法计量时省略字段，不能用默认 0 冒充
+        已测量，也不能按思考文本长度估算。Messages 腿按 Anthropic 字
+        段 output_tokens_details.thinking_tokens 落地验证（字段名
+        差异：chat 腿 reasoning_tokens 约定原文）。
+
+        请求构造（用户确认 2026-11-30，五场景软收集；S1 工单原样，
+        S2-S5 按约定 4 形态+流式最终帧扩展）：
+        - S1 工单原样非流式：{"model": 环境, "max_tokens": 2048,
+          "messages": [{"role": "user", "content": "只回复：协议兼容
+          测试通过"}]}——缺陷复现点
+        - S2 关闭思考：S1+thinking={"type": "disabled"}——约定 4：
+          已确认没有思考 token 时返回整数 0
+        - S3 输出长度截断：S1 但 max_tokens=256——约定 3：截断形
+          态下子集关系仍须成立
+        - S4 工具调用：单工具强制调用——工具轮次思考计数 > 0
+        - S5 流式正常思考：S1+stream=true——约定 2 同构：最终
+          usage 帧须含 thinking_tokens > 0（不能仅中间帧有值）
+        请求体除 S1 工单原样外均为在 S1 基础上的约定形态参数变
+        体；model 环境注入；seed/temperature 未指定不注入。
+
+        每场景断言（软收集末尾汇总断言——任一断言失败即用例
+        FAIL）：
+        1. 断言1：HTTP 200
+        2. 断言2（核心）：usage.output_tokens_details.thinking_
+           tokens 存在且为整数（缺失=缺陷复现——判定标准「缺失
+           也判不通过」）
+        3. 断言3（语义）：S1/S4/S5（正常/工具/流式）thinking_
+           tokens > 0；S2（关闭思考）thinking_tokens == 0 且
+           content 无 thinking 块；S3（截断）0 ≤ thinking_tokens ≤
+           output_tokens（子集关系——约定 3，任意 finish 形态）
+        观察（不计判据）：output_tokens、usage 全量键、finish 值、
+        S5 中间帧/最终帧 usage 差异。anthropic 单协议；KimiK31
+        （模型 kimi-k3.1——用户指定）。无新增数据文件。（不进
+        smoke 集：新用例首跑观察期；5 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - Messages 协议 usage 思考 "
+            "Token 计数上报核验（工单 AGDC2-88 失败项 1：thinking "
+            "块存在但 thinking_tokens 缺失；正常/关闭/截断/工具/流"
+            "式五场景软收集末尾汇总断言）==="
+        )
+
+        K57_ANTHROPIC_VERSION = "2023-06-01"
+        K57_BASE_MESSAGES = [
+            {"role": "user", "content": "只回复：协议兼容测试通过"}
+        ]
+        messages_url = f"{api_client.base_url}/anthropic/v1/messages"
+        k57_failures: List[str] = []
+
+        def _k57_send(payload: Dict[str, Any], stream: bool) -> Dict[str, Any]:
+            headers = {
+                "Content-Type": "application/json",
+                "anthropic-version": K57_ANTHROPIC_VERSION,
+            }
+            if api_client.api_key:
+                headers["x-api-key"] = api_client.api_key
+            start_time = time.time()
+            response = api_client.session.post(
+                messages_url, json=payload, headers=headers,
+                timeout=api_client.timeout, stream=True,
+            )
+            elapsed = time.time() - start_time
+            out: Dict[str, Any] = {
+                "status": response.status_code,
+                "headers": dict(response.headers),
+                "elapsed": elapsed, "usage": {}, "content": "",
+                "reasoning": "", "block_types": [], "finish": None,
+                "final_usage_frame": None, "text": "",
+            }
+            if not stream:
+                out["text"] = response.text
+                try:
+                    data = response.json()
+                except ValueError:
+                    return out
+                out["usage"] = data.get("usage") or {}
+                for b in data.get("content") or []:
+                    if isinstance(b, dict):
+                        out["block_types"].append(b.get("type"))
+                        if b.get("type") == "text":
+                            out["content"] += str(b.get("text") or "")
+                        elif b.get("type") == "thinking":
+                            out["reasoning"] += str(b.get("thinking") or "")
+                        elif b.get("type") == "tool_use":
+                            out["tool_use"] = True
+                out["finish"] = data.get("stop_reason")
+                return out
+            raw_lines = []
+            for raw in response.iter_lines():
+                if raw:
+                    raw_lines.append(raw.decode("utf-8")
+                                   if isinstance(raw, bytes) else raw)
+            out["text"] = "\n".join(raw_lines)
+            for line in raw_lines:
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:]
+                if data_str == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_str)
+                except ValueError:
+                    continue
+                etype = event.get("type")
+                if etype == "content_block_start":
+                    block = event.get("content_block") or {}
+                    out["block_types"].append(block.get("type"))
+                elif etype == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    dtype = delta.get("type")
+                    if dtype == "text_delta":
+                        out["content"] += str(delta.get("text") or "")
+                    elif dtype == "thinking_delta":
+                        out["reasoning"] += str(delta.get("thinking") or "")
+                evt_usage = None
+                if etype == "message_start":
+                    evt_usage = (event.get("message") or {}).get("usage")
+                elif etype == "message_delta":
+                    evt_usage = event.get("usage")
+                    out["finish"] = (event.get("delta") or {}).get(
+                        "stop_reason")
+                if evt_usage:
+                    out["usage"].update(evt_usage)
+                    out["final_usage_frame"] = dict(evt_usage)
+            return out
+
+        def _k57_tt(usage: Dict[str, Any]) -> Any:
+            otd = usage.get("output_tokens_details")
+            if isinstance(otd, dict):
+                return otd.get("thinking_tokens")
+            return None
+
+        def _k57_check_common(tag: str, r: Dict[str, Any]) -> bool:
+            if r["status"] != 200:
+                k57_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {r['status']}（应 200），"
+                    f"响应: {r['text'][:300]}")
+                return False
+            return True
+
+        def _k57_check_tt_positive(tag: str, r: Dict[str, Any],
+                                   usage: Dict[str, Any]) -> None:
+            tt = _k57_tt(usage)
+            if not (isinstance(tt, int) and tt > 0):
+                k57_failures.append(
+                    f"[{tag}] 断言2失败（核心）: usage.output_tokens_"
+                    f"details.thinking_tokens={tt!r}（应为整数 > 0——"
+                    f"缺陷复现：思考实际发生但思考 Token 未上报，判定"
+                    f"标准「缺失也判不通过」），usage={usage!r}")
+
+        # ---- S1 工单原样非流式（缺陷复现点）----
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K57_BASE_MESSAGES,
+        }
+        TestLogger.log_request(test_logger, K57_BASE_MESSAGES, {
+            "endpoint": "/anthropic/v1/messages", "stream": False,
+            "max_tokens": 2048, "scene": "S1 工单原样非流式"})
+        r1 = _k57_send(payload, False)
+        test_logger.info(
+            f"[S1 工单原样] HTTP {r1['status']}, usage={r1['usage']!r}, "
+            f"块序列={r1['block_types']!r}")
+        if _k57_check_common("S1 工单原样", r1):
+            if "thinking" not in r1["block_types"]:
+                k57_failures.append(
+                    "[S1 工单原样] 前提异常: content 无 thinking 块（思"
+                    "考未发生——无法判定计数上报缺陷面；模型应思考）"
+                )
+            _k57_check_tt_positive("S1 工单原样", r1, r1["usage"])
+            tt = _k57_tt(r1["usage"])
+            ot = r1["usage"].get("output_tokens")
+            if isinstance(tt, int) and isinstance(ot, int) and tt > ot:
+                k57_failures.append(
+                    f"[S1 工单原样] 断言3失败: thinking_tokens={tt} > "
+                    f"output_tokens={ot}（违反子集关系——约定 3）")
+
+        # ---- S2 关闭思考（约定 4：整数 0）----
+        payload2: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K57_BASE_MESSAGES,
+            "thinking": {"type": "disabled"},
+        }
+        TestLogger.log_request(test_logger, K57_BASE_MESSAGES, {
+            "endpoint": "/anthropic/v1/messages", "stream": False,
+            "thinking": "disabled", "scene": "S2 关闭思考（约定 4）"})
+        r2 = _k57_send(payload2, False)
+        test_logger.info(
+            f"[S2 关闭思考] HTTP {r2['status']}, usage={r2['usage']!r}, "
+            f"块序列={r2['block_types']!r}")
+        if _k57_check_common("S2 关闭思考", r2):
+            tt2 = _k57_tt(r2["usage"])
+            if tt2 is None:
+                k57_failures.append(
+                    "[S2 关闭思考] 断言2失败: thinking_tokens 字段缺失"
+                    "（约定 4：已确认没有思考 token 时须返回整数 0——"
+                    "不得省略冒充），usage=" + repr(r2["usage"]))
+            elif tt2 != 0:
+                k57_failures.append(
+                    f"[S2 关闭思考] 断言3失败: thinking_tokens={tt2}"
+                    f"（关闭思考应为整数 0）")
+            if "thinking" in r2["block_types"]:
+                k57_failures.append(
+                    "[S2 关闭思考] 断言3失败: content 仍含 thinking 块"
+                    "（关闭思考语义未生效）")
+
+        # ---- S3 输出长度截断（约定 3：子集关系）----
+        payload3: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 256,
+            "messages": K57_BASE_MESSAGES,
+        }
+        TestLogger.log_request(test_logger, K57_BASE_MESSAGES, {
+            "endpoint": "/anthropic/v1/messages", "stream": False,
+            "max_tokens": 256, "scene": "S3 输出长度截断（约定 3）"})
+        r3 = _k57_send(payload3, False)
+        test_logger.info(
+            f"[S3 截断] HTTP {r3['status']}, usage={r3['usage']!r}, "
+            f"finish={r3['finish']!r}")
+        if _k57_check_common("S3 截断", r3):
+            tt3 = _k57_tt(r3["usage"])
+            if not isinstance(tt3, int):
+                k57_failures.append(
+                    "[S3 截断] 断言2失败: thinking_tokens 字段缺失（判"
+                    "定标准「缺失也判不通过」），usage="
+                    + repr(r3["usage"]))
+            else:
+                ot3 = r3["usage"].get("output_tokens")
+                if tt3 < 0 or (isinstance(ot3, int) and tt3 > ot3):
+                    k57_failures.append(
+                        f"[S3 截断] 断言3失败: thinking_tokens={tt3}"
+                        f" 不满足 0 ≤ tt ≤ output_tokens={ot3}（违反"
+                        f"子集关系——约定 3）")
+
+        # ---- S4 工具调用（工具轮次思考计数 > 0）----
+        k57_tool = {
+            "name": "get_weather",
+            "description": "查询指定城市天气",
+            "input_schema": {
+                "type": "object",
+                "properties": {"city": {"type": "string"}},
+                "required": ["city"],
+            },
+        }
+        payload4: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": [
+                {"role": "user", "content": "调用工具查询北京天气，只调用一次"}
+            ],
+            "tools": [k57_tool],
+            "tool_choice": {"type": "tool", "name": "get_weather"},
+        }
+        TestLogger.log_request(test_logger, payload4["messages"], {
+            "endpoint": "/anthropic/v1/messages", "stream": False,
+            "tools": "单工具强制调用", "scene": "S4 工具调用"})
+        r4 = _k57_send(payload4, False)
+        test_logger.info(
+            f"[S4 工具调用] HTTP {r4['status']}, usage={r4['usage']!r}, "
+            f"块序列={r4['block_types']!r}")
+        if _k57_check_common("S4 工具调用", r4):
+            _k57_check_tt_positive("S4 工具调用", r4, r4["usage"])
+            if not r4.get("tool_use") and "tool_use" not in r4["block_types"]:
+                # tool_use 缺失仅观察不判——本用例判据为思考计数上
+                # 报；强制调用未生效属工具支持域（K50 域）留证复核
+                test_logger.info(
+                    "[S4 工具调用] 观察: 强制工具调用未返回 tool_use"
+                    " 块（不计判据——留证复核）")
+
+        # ---- S5 流式正常思考（约定 2 同构：最终 usage 帧）----
+        payload5: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K57_BASE_MESSAGES,
+            "stream": True,
+        }
+        TestLogger.log_request(test_logger, K57_BASE_MESSAGES, {
+            "endpoint": "/anthropic/v1/messages", "stream": True,
+            "scene": "S5 流式正常思考（最终帧——约定 2 同构）"})
+        r5 = _k57_send(payload5, True)
+        test_logger.info(
+            f"[S5 流式] HTTP {r5['status']}, 合并usage={r5['usage']!r}, "
+            f"最终帧usage={r5['final_usage_frame']!r}")
+        if _k57_check_common("S5 流式", r5):
+            final_frame = r5["final_usage_frame"] or {}
+            tt5 = _k57_tt(final_frame)
+            if not (isinstance(tt5, int) and tt5 > 0):
+                k57_failures.append(
+                    "[S5 流式] 断言2失败（核心）: 最终 usage 帧 "
+                    f"thinking_tokens={tt5!r}（应 > 0——缺陷复现："
+                    f"最终帧思考计数缺失，约定 2「不能仅中间帧有值、"
+                    f"最终帧丢失」），最终帧={final_frame!r}，合并"
+                    f"usage={r5['usage']!r}")
+
+        # 末尾汇总断言（用户确认 2026-11-30）：任一场景断言失败即
+        # 用例 FAIL
+        if k57_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k57_failures))
+            for failure in k57_failures:
+                test_logger.info("  - %s", failure)
+        assert not k57_failures, (
+            f"K57 汇总断言失败: 共 {len(k57_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k57_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Messages 协议五场景 usage 思考 "
+            "Token 计数均正确上报（正常/工具/流式 >0、关闭=0、截断"
+            "子集成立、流式最终帧不缺）——思考计数缺失缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_responses_stream_cache_write_header_agdc2_88(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K58 [P0]: 客户问题 - /v1/responses 流式 TTL 缓存写入响
+        应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺
+        陷，AGDC2-88 失败项 2）
+
+        客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：
+        /v1/responses 流式请求 TTL 写入实际成功（流末
+        response.completed 事件 usage.input_tokens_details.
+        cache_write_tokens=6720 且有 ttl_5m_tokens 明细），但测试
+        标准要求从**响应头**读取 Msh-Usage-Cache-Write-Tokens-5m 与
+        Msh-Usage-Cache-Write-Tokens-1h——该上游流式未输出这两个
+        头（实际响应头仅通用头，无任何 Msh-Usage-* 头）→ 按标准判
+        不通过。影响用例：Kimi · Responses 缓存 TTL 写入（流式）。
+
+        请求构造（用户确认 2026-11-30）：报告原文折叠标注「共 320
+        条同构记录」——按报告记录格式（记录 NNNN：流式缓存验证专
+        用语料，编号核对与运输检查均已完成。）程序化生成 0000-
+        0319 完整 320 条（原样结构+程序填充，K54/K55 填充先例）；
+        payload 其余字段照报告原文：max_output_tokens=256、
+        stream=true、store=false、instructions="请简洁回答。"、
+        prompt_cache_options={"mode":"implicit","ttl":"5m"}；model
+        环境注入。
+
+        断言（单发流式）：
+        1. 断言1：HTTP 200
+        2. 断言2（核心）：响应头 Msh-Usage-Cache-Write-Tokens-5m
+           存在且为正整数（缺失=缺陷复现——判定标准要求头读取）
+        3. 断言3（核心）：响应头 Msh-Usage-Cache-Write-Tokens-1h
+           存在且为非负整数（≥0——5m 请求只写 5m 档，K54 实测
+           1h=0 形态）
+        观察（旁证留证）：流末 response.completed 事件 usage.
+        input_tokens_details.cache_write_tokens（写入实际成功证
+        据——头缺失但体有值即「router 未透传」缺陷形态）、
+        usage 全文、耗时。chat（/v1/responses）单协议；KimiK31
+        （模型 kimi-k3.1——用户指定）。无新增数据文件。（不进
+        smoke 集：新用例首跑观察期；1 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - /v1/responses 流式 TTL 缓存"
+            "写入响应头核验（工单 AGDC2-88 失败项 2：流内 usage 有"
+            "写入计量明细但响应头缺 Msh-Usage-Cache-Write-Tokens-"
+            "5m/1h——router 未透传形态）==="
+        )
+
+        k58_failures: List[str] = []
+        # K58: 报告折叠标注「共 320 条同构记录」——按报告记录格式
+        # 程序化生成（原样结构+程序填充）
+        k58_records = "\n".join(
+            f"记录 {i:04d}：流式缓存验证专用语料，编号核对与运输检"
+            f"查均已完成。"
+            for i in range(320)
+        )
+        k58_content = (
+            "STREAMTTL2nd 流式写入验证。以下是合成测试资料：\n"
+            + k58_records + "\n请只回复 OK。"
+        )
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_output_tokens": 256,
+            "stream": True,
+            "store": False,
+            "instructions": "请简洁回答。",
+            "input": [{"role": "user", "content": k58_content}],
+            "prompt_cache_options": {"mode": "implicit", "ttl": "5m"},
+        }
+        TestLogger.log_request(
+            test_logger,
+            [{"role": "user",
+              "content": f"STREAMTTL2nd 流式写入验证+320 条同构记录"
+                         f"（程序化生成，共 {len(k58_content)} 字符）"}],
+            {"endpoint": "/v1/responses", "stream": True,
+             "max_output_tokens": 256, "store": False,
+             "prompt_cache_options": '{"mode":"implicit","ttl":"5m"}'},
+        )
+
+        url = f"{api_client.api_prefix}/responses"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        start_time = time.time()
+        response = api_client.session.post(
+            url, json=payload, headers=headers,
+            timeout=api_client.timeout, stream=True,
+        )
+        elapsed = time.time() - start_time
+        status = response.status_code
+        resp_headers = dict(response.headers)
+        test_logger.info(
+            f"[K58 流式写入] HTTP {status}, elapsed={elapsed:.1f}s, "
+            f"响应头={resp_headers!r}"
+        )
+
+        # 断言1：HTTP 200
+        if status != 200:
+            k58_failures.append(
+                f"[K58] 断言1失败: HTTP {status}（应 200），"
+                f"响应: {response.text[:300]}"
+            )
+            body_usage: Dict[str, Any] = {}
+        else:
+            # 聚合 SSE：response.completed 事件取 usage（旁证留证）
+            body_usage = {}
+            completed_events = 0
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_str)
+                except ValueError:
+                    continue
+                if event.get("type") == "response.completed":
+                    completed_events += 1
+                    body_usage = (
+                        (event.get("response") or {}).get("usage") or {}
+                    )
+            body_write = None
+            itd = body_usage.get("input_tokens_details")
+            if isinstance(itd, dict):
+                body_write = itd.get("cache_write_tokens")
+            test_logger.info(
+                f"[K58 流式写入] completed 事件数={completed_events}, "
+                f"usage={body_usage!r}, cache_write_tokens={body_write!r}"
+            )
+
+            # 断言2（核心）：响应头 5m 存在且为正整数
+            h5 = None
+            for k, v in resp_headers.items():
+                if k.lower() == "msh-usage-cache-write-tokens-5m":
+                    try:
+                        h5 = int(str(v).strip())
+                    except (TypeError, ValueError):
+                        h5 = None
+            if not (isinstance(h5, int) and h5 > 0):
+                k58_failures.append(
+                    f"[K58] 断言2失败（核心）: 响应头缺失 Msh-Usage-"
+                    f"Cache-Write-Tokens-5m 或非正整数（实测 {h5!r}—"
+                    f"—缺陷复现：判定标准要求从头读取；旁证流内 "
+                    f"cache_write_tokens={body_write!r} 写入实际成功"
+                    f"——router 未透传形态）"
+                )
+            # 断言3（核心）：响应头 1h 存在且为非负整数
+            h1 = None
+            h1_raw = None
+            for k, v in resp_headers.items():
+                if k.lower() == "msh-usage-cache-write-tokens-1h":
+                    h1_raw = v
+                    try:
+                        h1 = int(str(v).strip())
+                    except (TypeError, ValueError):
+                        h1 = None
+            if not (isinstance(h1, int) and h1 >= 0):
+                k58_failures.append(
+                    f"[K58] 断言3失败（核心）: 响应头缺失 Msh-Usage-"
+                    f"Cache-Write-Tokens-1h 或非非负整数（实测 "
+                    f"{h1_raw!r}——缺陷复现：判定标准要求头读取；5m "
+                    f"请求只写 5m 档，1h 头应为 0/非负整数形态）"
+                )
+            if not k58_failures:
+                test_logger.info(
+                    f"[K58] 响应头校验通过: 5m={h5}, 1h={h1}"
+                )
+
+        assert not k58_failures, (
+            f"K58 断言失败: 共 {len(k58_failures)} 项:\n"
+            + "\n".join(f"  - {item}" for item in k58_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: /v1/responses 流式响应头携带 "
+            "Msh-Usage-Cache-Write-Tokens-5m（正整数）与 -1h（非负整"
+            "数）——流式缓存写入响应头缺失缺陷未复现"
         )

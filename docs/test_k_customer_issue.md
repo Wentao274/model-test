@@ -101,6 +101,8 @@
 | K53 | max_completion_tokens 边界值应 400 而非 5xx（chat 单协议，覆盖流式与非流式） | 客户问题（工单 AGDC2-78，2026-11-23）：kimi-k3.1 请求 max_completion_tokens 超上限返回 HTTP 500——预期输入+输出预算超过模型上下文窗口的请求返回 HTTP 400（kimi-k3.1 窗口 1M，输出预算上限即窗口本身） | 三组值（用户确认 2026-11-23 调整；自拟请求体：短 user 消息；model 环境注入；temperature 未指定不注入）：S1 max_completion_tokens=1048576 上限边界值（原 1048577 调整）、S2 max_completion_tokens=1048575（同样需要响应 400）、S3 max_completion_tokens=1048577 超上限值（仅非流式，断言与 S1 相同）——非空输入下输入+输出预算均超 1M 窗口；同口径断言 HTTP 400（5xx=缺陷复现、200=官方自动调低口径差异、其他=未按预期）+400 错误体含明确错误信息；S1/S2 覆盖非流式与流式、S3 仅非流式（共 5 请求）；KimiK31（用户指定）；无新增数据文件 | P0 |
 | K55 | Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对照+图片对照，12 发，AGDC2-80 D1） | 客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯文本 k3 整改交接单 D1 项 P0）：视频/音频/文档/视频 URL 四类不支持附件块 Messages 腿共 5 发全 200、全剥离、正文全自述「没有收到」，input_tokens 与纯文本同量级（附件 0 token 进上下文）；同站点 chat 腿同载荷四发一律 400；Messages 腿图片类非法形态能正确 400。整改：能落地的块正常转发且 input_tokens 随附件体积增长（带附件与不带附件不得相同）；不支持块立即 400 与 chat 腿同款状态码与错误结构 | 12 发非流式软收集（用户确认 2026-11-30；报文结构照客户原文——含真值件单列 S1b，base64 自拟最小合法素材，图片 PIL 合成）：G0 纯文本基线、G1 图片 b64（应 200 且 input_tokens>基线——整改①验收）、G2 图片 URL（应 400）、S1/S1b-S4 视频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判据应 400+错误类型 invalid_request 族；200=缺陷复现——记录自述未收到+tokens 同量级证据）、C1-C4 chat 腿 video_url dataURL/file pdf/input_audio/video_url http（对照应 400）；末尾汇总断言任一失败即 FAIL；max_tokens=1024（客户原值）；model 环境注入；stream 未含不注入；KimiK3 | P0 |
 | K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 客户问题（工单 AGDC2-80 D2 项 P1）：非流式 /v1/messages 响应丢掉思考块——20 例采样仅 1 例带 thinking（流式），其余 19 例 content=[text]；usage 无 output_tokens_details.thinking_tokens；流式同题 content=[thinking, text] 正常（模型确实在思考）。期望流式非流式同构：thinking 块入 content 数组且 usage 带 thinking_tokens 正整数 | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 含 thinking 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言聚合 content 含 thinking 块（当前已正确，缺失则流式回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；KimiK3 | P1 |
+| K57 | Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages 非流式请求思考实际发生（响应含 thinking 块），但 usage 无任何思考 Token 统计字段（缺 output_tokens_details.thinking_tokens）。判定标准：未明确关闭思考时 usage 思考 Token 必须 > 0；字段缺失也判不通过。开发约定（nexus 已通/router 未通）：非流式最终 JSON 须返回累计思考 token；流式最终 usage 帧同；reasoning 为 completion 子集；无思考返回整数 0 不得假 0/不得按文本估算 | 5 场景软收集（用户确认 2026-11-30）：S1 工单原样非流式（max_tokens=2048+「只回复：协议兼容测试通过」——缺陷复现点）；S2 关闭思考（thinking disabled——约定 4 应返回整数 0 且 content 无 thinking 块）；S3 输出长度截断（max_tokens=256——约定 3 子集 0≤thinking_tokens≤output_tokens）；S4 单工具强制调用（工具轮次思考计数 > 0）；S5 流式正常思考（最终 usage 帧 thinking_tokens > 0——约定 2 同构「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+thinking_tokens 存在为整数+语义分场景；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed/temperature 未指定不注入；KimiK31（kimi-k3.1） | P0 |
+| K58 | /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项 2） | 客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：/v1/responses 流式 TTL 写入实际成功（流末 response.completed usage.input_tokens_details.cache_write_tokens=6720+ttl_5m_tokens 明细），但响应头未输出 Msh-Usage-Cache-Write-Tokens-5m/1h——判定标准要求从头读取，按标准判不通过（router 未透传形态） | 单发流式（用户确认 2026-11-30）：payload 照报告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。）+max_output_tokens=256+stream=true+store=false+instructions="请简洁回答。"+prompt_cache_options={"mode":"implicit","ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数+1h 存在且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 usage cache_write_tokens 留证（头缺失但体有值即 router 未透传形态）；model 环境注入；KimiK31（kimi-k3.1） | P0 |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 
 
@@ -4747,4 +4749,86 @@ model 环境注入；其余参数未含不注入。
 - 本用例为缺陷复现用例：整改部署前 S1/S2 预期 FAIL（content=[text] 且无 thinking_tokens），S3 对照当前即通过；渲染层补齐后三发全过转 PASS
 - 与 K47（chat 思考开关）同属思考链路但协议与缺陷层不同：本案为 Messages 非流式渲染层丢块
 - 流式 usage 是否带 thinking_tokens 不作判据（工单仅要求非流式补齐）
+- 不进 smoke 集：新用例首跑观察期
+
+### test_messages_thinking_token_reported_agdc2_88 (K57)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_thinking_token_reported_agdc2_88`
+- **优先级**：P0（用户确认 2026-11-30）
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：Anthropic /anthropic/v1/messages 单协议
+- **工单号**：AGDC2-88（拼接于方法名——失败项 1）
+
+**背景**（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages 协议非流式请求思考实际发生（响应含 thinking 块），但 usage 中没有任何思考 Token 统计字段（缺 `output_tokens_details.thinking_tokens` 或等价字段）。判定标准：未明确关闭思考时，usage 中思考 Token 必须 > 0；**字段缺失也判不通过**。对照：该上游 Responses 协议正常上报 `output_tokens_details.reasoning_tokens`。影响用例：protocol_messages_compat、Kimi · Messages 工具调用闭环（部分子项）、Messages 思考开关兼容、Messages 思考强度兼容、Kimi · Messages 思考参数官号严格对齐。
+
+**开发约定**（流式思考 token 明细，nexus 已通/router 未通）：① 非流式在最终 JSON 的 `usage.completion_tokens_details.reasoning_tokens` 返回累计思考 token 数；② 流式 include_usage 时 [DONE] 前最终 usage 帧返回同样累计计数——不能仅中间帧有值、最终帧丢失；③ reasoning_tokens 是 completion_tokens 的子集（0 ≤ reasoning ≤ completion，不重复计费）；④ 已确认没有思考 token 时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也不能按思考文本长度估算。Messages 腿按 Anthropic 字段 `output_tokens_details.thinking_tokens` 落地验证（字段名差异：chat 腿 reasoning_tokens 约定原文）。
+
+**请求构造**（用户确认 2026-11-30，五场景软收集；S1 工单原样，S2-S5 按约定 4 形态+流式最终帧扩展）：
+- **S1 工单原样非流式**：`{"model": 环境, "max_tokens": 2048, "messages": [{"role": "user", "content": "只回复：协议兼容测试通过"}]}`——缺陷复现点
+- **S2 关闭思考**：S1+`thinking={"type": "disabled"}`——约定 4：已确认没有思考 token 时返回整数 0
+- **S3 输出长度截断**：S1 但 max_tokens=256——约定 3：截断形态下子集关系仍须成立
+- **S4 工具调用**：单工具强制调用（get_weather+tool_choice 指定）——工具轮次思考计数 > 0
+- **S5 流式正常思考**：S1+stream=true——约定 2 同构：最终 usage 帧须含 thinking_tokens > 0
+model 环境注入；seed/temperature 未指定不注入。
+
+**断言**（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+1. 断言1：HTTP 200
+2. 断言2（核心）：`usage.output_tokens_details.thinking_tokens` 存在且为整数（缺失=缺陷复现——判定标准「缺失也判不通过」）
+3. 断言3（语义）：S1/S4/S5 thinking_tokens > 0；S2 thinking_tokens == 0 且 content 无 thinking 块；S3 0 ≤ thinking_tokens ≤ output_tokens（子集关系——约定 3，任意 finish 形态）
+
+**判定矩阵**：
+- HTTP 非 200 → FAIL（请求层异常）
+- S1 无 thinking 块 → FAIL（前提异常——思考未发生无法判定计数缺陷面）
+- thinking_tokens 字段缺失 → FAIL（**缺陷复现——判定标准「缺失也判不通过」**）
+- S1/S4/S5 thinking_tokens ≤ 0 → FAIL；S2 thinking_tokens != 0 → FAIL；S2 content 含 thinking 块 → FAIL
+- S3 thinking_tokens < 0 或 > output_tokens → FAIL（违反子集关系——约定 3）
+- 全部通过 → PASS（修复部署后预期）
+
+**设计决策记录**：
+- **五场景扩展**（用户确认 2026-11-30）：S1 工单原样精确复现失败项 1；S2-S5 按开发约定 4 形态（正常/关闭/截断/工具）+流式最终帧扩展——供 Nexus 端到端复验
+- **Messages 字段口径**：按 Anthropic 字段 `output_tokens_details.thinking_tokens` 落地（约定字段名 reasoning_tokens 为 chat 腿形态——方向一致字段分协议）
+- **关闭思考判 0 存在**：约定 4「已确认没有思考 token 时返回整数 0」——S2 断言字段存在且 == 0（省略字段=冒充未测量，判 FAIL）
+- **截断不强制发生**：S3 断言子集关系（0 ≤ tt ≤ output_tokens）而非 finish 形态——截断是否发生不影响子集必须成立
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复部署前 S1 预期 FAIL（thinking_tokens 缺失），nexus/router 打通后转 PASS
+- S5 流式校验最终 usage 帧（anthropic 协议 usage 于 message_start/message_delta 下发——最终帧 message_delta 必须含 thinking_tokens，「不能仅中间帧有值」）
+- 与 K56（Messages 非流式丢 thinking 块）同协议不同缺陷面：K56 判块存在性，本案判块存在时的计数上报
+- 不进 smoke 集：新用例首跑观察期
+
+### test_responses_stream_cache_write_header_agdc2_88 (K58)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_stream_cache_write_header_agdc2_88`
+- **优先级**：P0（用户确认 2026-11-30）
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：chat（/v1/responses）单协议
+- **工单号**：AGDC2-88（拼接于方法名——失败项 2）
+
+**背景**（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：/v1/responses 流式请求 TTL 写入实际成功（流末 `response.completed` 事件 `usage.input_tokens_details.cache_write_tokens=6720` 且有 `ttl_5m_tokens` 明细），但测试标准要求从**响应头**读取 `Msh-Usage-Cache-Write-Tokens-5m` 与 `Msh-Usage-Cache-Write-Tokens-1h`——该上游流式未输出这两个头（实际响应头仅通用头，无任何 Msh-Usage-* 头）→ 按标准判不通过（router 未透传形态）。影响用例：Kimi · Responses 缓存 TTL 写入（流式）。
+
+**请求构造**（用户确认 2026-11-30，单发流式）：
+- 320 条同构记录：报告折叠标注「共 320 条同构记录」——按报告记录格式（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。）程序化生成 0000-0319（原样结构+程序填充，K54/K55 填充先例）
+- payload 其余字段照报告原文：`max_output_tokens=256`、`stream=true`、`store=false`、`instructions="请简洁回答。"`、`prompt_cache_options={"mode":"implicit","ttl":"5m"}`；model 环境注入
+
+**断言**（单发流式）：
+1. 断言1：HTTP 200
+2. 断言2（核心）：响应头 `Msh-Usage-Cache-Write-Tokens-5m` 存在且为正整数（缺失=缺陷复现——判定标准要求头读取）
+3. 断言3（核心）：响应头 `Msh-Usage-Cache-Write-Tokens-1h` 存在且为非负整数（≥0——5m 请求只写 5m 档，K54 实测 1h=0 形态）
+
+**判定矩阵**：
+- HTTP 非 200 → FAIL（请求层异常）
+- 响应头 5m 缺失/非正整数 → FAIL（**缺陷复现——router 未透传**）
+- 响应头 1h 缺失/非非负整数 → FAIL（缺陷复现）
+- 全部通过 → PASS（修复部署后预期）
+
+**设计决策记录**：
+- **320 条程序化生成**（用户确认）：报告折叠标注「共 320 条同构记录」——按报告记录格式程序填充完整 320 条，视为原样结构（K54/K55 填充先例）
+- **1h 头非负口径**（用户确认）：5m 请求只写 5m 档——1h 头应为 0/非负整数（K54 实测形态），不硬判正整数
+- **体计量为旁证不单独判**：流末 usage cache_write_tokens 作「写入实际成功」证据留证——核心判据为响应头（判定标准口径）
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复部署前预期 FAIL（响应头缺失），nexus/router 打通后转 PASS
+- 与 K54（AGDC2-68 chat/completions 流式头缺失）同族不同端点：本案为 /v1/responses 流式——router 透传头在两条协议腿需各自验证
 - 不进 smoke 集：新用例首跑观察期

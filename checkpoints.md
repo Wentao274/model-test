@@ -243,13 +243,15 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 5m 长文本冷写入响应应携带写入量响应头（Msh-Usage-Cache-Write-Tokens-5m，存在且为正整数），响应体有写入计量时应与响应头一致，相同请求回读命中扣除前置命中后应等于写入量 | 双协议×非流式/流式四组（用户确认 2026-11-30）：cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构）；随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710，远超 1024 最小可缓存）；每组：写入→HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过回读——缺陷复现）+响应体可选计量（存在须正整数且与响应头一致）→等 10s→相同端点/鉴权/请求体回读→命中（chat=prompt_tokens_details.cached_tokens、anthropic=cache_read_input_tokens——2026-11-30 复测实测口径）−写入侧前置命中==写入量（响应头基准，开发实测语义——回读命中含前置公共前缀命中）；不请求/不校验 1h；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段按复测实测取原生 prompt_tokens_details（初版镜像字段实测不存在，用户确认 2026-11-30 调整）；max_tokens=512（自拟，K3 口径）；流式 Chat 附 stream_options.include_usage（协议必需）；模型名环境注入（kimi-k3）；超时沿用全局；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL（响应头缺失），修复部署后转 PASS；仅 KimiK3 | P0  |
 | K55 | Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对照+图片对照，12 发，AGDC2-80 D1） | Messages 协议对视频/音频/文档/视频 URL 等不支持附件块应立即返回 400（不得静默剥离后按纯文本继续推理），图片等可支持块应正常转发且 input_tokens 随附件体积增长 | 12 发非流式软收集（用户确认 2026-11-30；报文结构照客户原文——含真值件单列 S1b（文档 023.json 原文 text，素材自拟最小 mp4），base64 自拟最小合法素材——块类型语义不依赖素材内容，图片 PIL 合成）：G0 Messages 纯文本基线（同题去附件，捕获 input_tokens 基线）；G1 图片 b64（应 200+正文非空+input_tokens>基线——整改①验收）；G2 图片 URL（观察发降级不判——beidiaoniu 文档 400；token-bj11 下载路径差异留证，用户确认 2026-11-30）；S1/S1b-S4 视频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判据应 400+错误体可解析含错误信息+错误类型 invalid_request 族——与 chat 腿同款；200=缺陷复现：静默剥离，记录正文自述未收到+input_tokens 与基线同量级证据）；C1-C4 chat 腿 video_url dataURL/file pdf/input_audio/video_url http（对照应 400+错误体可解析——chat 错误结构留观察，invalid_request 族校验仅 Messages 主判据，2026-11-30 复测口径放宽）；末尾汇总断言任一失败即 FAIL；max_tokens=1024（客户原值）；model 环境注入；stream 未含不注入；预期 S1/S1b-S4 当前 FAIL（静默剥离），整改后转 PASS；仅 KimiK3 | P0  |
 | K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 非流式 /v1/messages 响应应将模型思考内容以 thinking 块返回，并在 usage 中给出 thinking_tokens 计数（与流式同构，不得静默丢弃思考块） | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 数组含 type=="thinking" 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言 HTTP 200+聚合 content 含 thinking 块（当前已正确，缺失则流式通路回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；预期 S1/S2 当前 FAIL（content=[text] 且无 thinking_tokens），渲染层补齐后转 PASS；仅 KimiK3 | P1  |
+| K57 | Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1） | Messages 协议在思考实际发生时 usage 必须上报思考 Token 计数（output_tokens_details.thinking_tokens 为整数，正常>0、关闭=0、截断不超 output_tokens、流式最终帧不缺） | 5 场景软收集（用户确认 2026-11-30）：S1 工单原样非流式（max_tokens=2048+「只回复：协议兼容测试通过」——缺陷复现点，断言 200+thinking 块存在+thinking_tokens 存在为整数>0+≤output_tokens）；S2 关闭思考（thinking disabled——约定 4 断言字段存在且==0 且 content 无 thinking 块）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤thinking_tokens≤output_tokens）；S4 单工具强制调用（断言 200+thinking_tokens>0）；S5 流式正常思考（断言最终 usage 帧 thinking_tokens>0——约定 2 同构「不能仅中间帧有值、最终帧丢失」）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed/temperature 未指定不注入；预期当前 FAIL（thinking_tokens 缺失——缺陷复现），nexus/router 打通后转 PASS；仅 KimiK3.1 | P0  |
+| K58 | /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项 2） | /v1/responses 流式响应应携带 Msh-Usage-Cache-Write-Tokens-5m（正整数）与 Msh-Usage-Cache-Write-Tokens-1h（非负整数）响应头，缓存写入量从头可读 | 单发流式（用户确认 2026-11-30）：payload 照报告原文——320 条同构记录按报告格式程序化生成（记录 NNNN：流式缓存验证专用语料，编号核对与运输检查均已完成。——原样结构+程序填充）+max_output_tokens=256+stream=true+store=false+instructions="请简洁回答。"+prompt_cache_options={"mode":"implicit","ttl":"5m"}；断言 HTTP 200+响应头 5m 存在且正整数（缺失=缺陷复现——router 未透传形态）+1h 存在且非负整数（≥0——5m 请求只写 5m 档）；旁证流末 response.completed usage.input_tokens_details.cache_write_tokens 留证（头缺失但体有值）；model 环境注入；预期当前 FAIL（响应头缺失），修复后转 PASS；仅 KimiK3.1 | P0  |
 
 
 ---
 
 ## 三、测试执行优先级建议
 
-### P0（上线必测，67 项）
+### P0（上线必测，69 项）
 
 ```
 A1-A5, A8        基础推理 6 项
@@ -261,10 +263,10 @@ E1, E4           稳定性 2 项（E1 空输入、E4 特殊字符注入；E2/E3/
 F1, F3, F4, F6, F7   API 兼容 5 项（F3 模型列表升至 P0，F7 Responses API 新增）
 G1, G4, G5, G6, G7, G8, G9, G12  Chat Completions API 质量评估 8 项（G2 降为 P1，G8 升至 P0）
                      clear_thinking 参数行为 0 项（H 类全部降为 P1/P2，仅做选测）
-K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55  反馈问题验证 38 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55 于 2026-11-30 追加）
+K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55, K57, K58  反馈问题验证 40 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55/K57/K58 于 2026-11-30 追加）
 ```
 
-总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 38 = 67 项。
+总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 40 = 69 项。
 
 K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 轮历史含聊天模版控制词转义核验——消息正文含 ＜think＞B＜/think＞ 字
