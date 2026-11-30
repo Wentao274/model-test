@@ -1181,18 +1181,27 @@ K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   式；chat 单协议。无模型分组标记（模型无关接口 schema 能力，K3
   先例）。无新增数据文件。（不进 smoke 集：新用例首跑观察期；1
   请求）
-- K52: image_url 空值应 400 而非 5xx（chat 单协议） [P0]
-  客户问题（工单 AGDC2-77，2026-11-23）：user 消息 content 数组携
-  带 image_url 块但 image_url.url 为空字符串（声明图片输入但无图
-  片数据），服务端未对空值前置校验，透传至图片处理层抛出内部异
-  常，对外返回 HTTP 500。客户预期接入层前置参数校验——image_url
-  空值直接返回 400 明确错误。断言：HTTP 400（5xx=缺陷复现、200/
-  其他=未按预期拒绝，均 FAIL）+ 400 错误体含明确错误信息。请求
-  体自拟：text 块图片描述请求 + image_url 块（url="" 空值）；model
-  环境注入；max_tokens/stream 未指定不注入。单发非流式；chat 单
-  协议。KimiK3（image_url 空值校验按 kimi 模型域归组，用户指定
-  2026-11-23）。无新增数据文件。（不进 smoke 集：新用例首跑观察
-  期；1 请求）
+- K52: image_url 缺 url/空 url 应 400 而非 5xx（对照缺整个对象
+  同分支，chat 单协议，3 发） [P0]
+  客户问题（工单 AGDC2-77，2026-11-23；补充实测 2026-11-30）：
+  入参校验层「应拒未拒」——image_url 缺 url 字段
+  （{"type":"image_url","image_url":{}}）挂 32 秒后 502 upstream_
+  error（带 request_id）；同族「缺整个对象」（{"type":"image_
+  url"}）0.6 秒 400 invalid_request。校验只看 image_url 键是否
+  存在、不看对象内 url 字段——空对象透传上游 32 秒后 5xx。客
+  户期望：url 缺失/为空与缺整个对象属同一类参数错误，都应网
+  关侧立即 400 invalid_request_error（同分支）；官方空 url 回
+  400（空值即拒）。video_url/input_audio 分支本单未采样——按
+  独立性规则不纳入。3 发软收集（用户确认 2026-11-30）：S1 对
+  照锚点缺整个对象（当前已 400——取错误类型为同族基准）、S2
+  url="" 空字符串、S3 image_url={} url 字段缺失（实测 502 形
+  态）；每发断言 HTTP 400+错误体含明确错误信息+错误类型与 S1
+  参照一致（invalid_request 同族、非 upstream_error；参照缺失
+  降级），末尾汇总断言任一失败即 FAIL。请求体自拟：text 块图
+  片描述请求+image_url 块（三形态）；model 环境注入；
+  max_tokens/stream 未指定不注入。chat 单协议。KimiK3（用户指
+  定 2026-11-23）。无新增数据文件。（不进 smoke 集：新用例首
+  跑观察期；3 请求）
 - K53: max_completion_tokens 边界值应 400 而非 5xx（chat 单协议，
   覆盖流式与非流式） [P0]
   客户问题（工单 AGDC2-78，2026-11-23）：kimi-k3.1 请求 max_
@@ -15378,101 +15387,239 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
     def test_image_url_empty_value_agdc2_77(
         self, api_client: ModelAPIClient, test_logger
     ):
-        """K52 [P0]: 客户问题 - image_url 空值应 400 而非 5xx
-        （chat 单协议）
+        """K52 [P0]: 客户问题 - image_url 缺 url/空 url 应 400 而非
+        5xx（对照缺整个对象同分支，chat 单协议，3 发）
 
-        客户问题（工单 AGDC2-77，2026-11-23）：user 消息 content 数
-        组携带 image_url 块但 image_url.url 为空字符串（声明图片输
-        入但无图片数据），服务端未对空值做前置校验，透传至图片处
-        理层抛出内部异常，对外返回 HTTP 500「An internal server
-        error occurred.」。客户预期接入层前置参数校验——image_url
-        空值直接返回 400 明确错误（调用方可区分调用方式问题与服
-        务故障，不再按 5xx 无效重试）。
-        请求体自拟（反馈仅含参数形态与错误状态）：messages=[user：
-        text 块图片描述请求 + image_url 块（url="" 空值）]；model
-        环境注入；max_tokens/stream 等未指定——不注入。
-        判定：
-        1. 断言1（核心）：HTTP 400——image_url 空值应前置 4xx 拒
-           绝；5xx 为缺陷复现（内部异常对外），200/其他为未按预
-           期拒绝，均 FAIL
-        2. 断言2：400 错误体可解析 JSON 且含明确错误信息（error 外
-           层或 message 非空——调用方需据此识别空 image_url）
-        观察（不计判据）：响应耗时、错误体全文、error.code 取值。
-        超时沿用全局。chat 单协议。KimiK3（image_url 空值校验按
-        kimi 模型域归组，用户指定 2026-11-23）。无新增数据文件。
-        （不进 smoke 集：新用例首跑观察期；1 请求）
+        客户问题（工单 AGDC2-77，2026-11-23；补充实测 2026-11-30）：
+        /v1/chat/completions 入参校验层「应拒未拒」——image_url 缺
+        url 字段（{"type":"image_url","image_url":{}}）挂 32 秒后返
+        回 502 upstream_error（错误体带 request_id：「服务处理失
+        败，请使用请求编号联系平台管理员。」）；同族「缺整个对象」
+        （{"type":"image_url"}）0.6 秒即 400 invalid_request。结
+        论：校验只看 image_url 键是否存在、不看对象内 url 字段—
+        —空对象被原样透传上游，32 秒后以 5xx 返回。客户期望：
+        image_url 对象存在但 url 缺失/为空与对象整体缺失属同一类
+        请求参数错误，都应在网关侧立即回 400 invalid_request_error
+        （与「缺整个对象」走同一分支）；官方对「空 url」回 400
+        Invalid request: unsupported image url:（空值即拒）。整改
+        建议：入参归一化层加字段级校验——image_url 存在时
+        image_url.url 必须为非空字符串（或 data: URL），否则立即
+        400；禁止空 url 透传上游。同构造的 video_url/input_audio
+        分支建议一并核对——本单未采样，按 test_k 独立性规则不纳
+        入。
+
+        请求构造（用户确认 2026-11-30，3 发非流式软收集）：
+        - S1 对照锚点：{"type":"image_url"} 缺整个对象——当前已
+          0.6s 400 invalid_request（正确分支参照；取其错误类型为
+          同族基准）
+        - S2 现有形态：image_url={"url": ""} 空字符串
+        - S3 实测 502 形态：image_url={} url 字段缺失
+        请求体自拟（反馈仅含参数形态）：user 消息 content 数组=
+        text 块图片描述请求+image_url 块（三形态）；model 环境注入；
+        max_tokens/stream 等未指定——不注入。
+
+        每发断言（软收集，末尾汇总断言——任一断言失败即用例
+        FAIL）：
+        1. 断言1（核心）：HTTP 400——image_url 缺 url/空 url 应前
+           置 4xx 拒绝；5xx 为缺陷复现（透传上游内部异常对外——
+           实测 32s 502 upstream_error），200/其他为未按预期拒绝
+        2. 断言2：400 错误体可解析 JSON 且含明确错误信息（error
+           外层或 message 非空）
+        3. 断言3（同分支）：错误类型与 S1 对照参照一致（invalid_
+           request 同族——S1 当前已正确，取其 error.type/code 为
+           基准）且非 upstream_error；S1 参照缺失时降级为「类型
+           非空且非 upstream_error」
+        观察（不计判据）：响应耗时（透传约 32s vs 网关直拒约
+        0.6s——量级差异留证）、错误体全文、error.code 取值。超时
+        沿用全局。chat 单协议。KimiK3（image_url 校验按 kimi 模
+        型域归组，用户指定 2026-11-23）。无新增数据文件。（不进
+        smoke 集：新用例首跑观察期；3 请求）
         """
-        payload: Dict[str, Any] = {
-            "model": api_client.model_name,
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "请描述这张图片的内容。"},
-                    {"type": "image_url", "image_url": {"url": ""}},
-                ],
-            }],
-        }
-
         test_logger.info(
-            "=== 测试开始: 客户问题 - image_url 空值应 400 而非 5xx"
-            "（image_url 块 url=\"\" 空值，非流式，model 环境注入）==="
+            "=== 测试开始: 客户问题 - image_url 缺 url/空 url 应 400"
+            " 而非 5xx（工单 AGDC2-77：缺 url 字段挂 32 秒 502 "
+            "upstream_error，同族缺整个对象 0.6 秒 400 invalid_"
+            "request——校验只看键存在不看 url 字段；3 发软收集末尾"
+            "汇总断言）==="
         )
+
         chat_url = f"{api_client.api_prefix}/chat/completions"
-        headers: Dict[str, Any] = {"Content-Type": "application/json"}
-        if api_client.api_key:
-            headers["Authorization"] = f"Bearer {api_client.api_key}"
-        start_time = time.time()
-        response = api_client.session.post(
-            chat_url, json=payload, headers=headers,
-            timeout=api_client.timeout,
+        k52_failures: List[str] = []
+        k52_ref_type: List[Any] = [None]  # S1 对照错误类型参照
+
+        def _k52_send_and_check(
+            tag: str, blocks: List[Dict[str, Any]], is_ref: bool
+        ) -> None:
+            """单发：HTTP 400+错误体可解析+错误信息非空；is_ref 捕
+            获错误类型为同族基准，非 ref 断言错误类型与基准一致
+            （同分支）且非 upstream_error；耗时观察留证。"""
+            payload: Dict[str, Any] = {
+                "model": api_client.model_name,
+                "messages": [{"role": "user", "content": blocks}],
+            }
+            TestLogger.log_request(
+                test_logger,
+                [{"role": "user", "content": blocks}],
+                {
+                    "endpoint": "/v1/chat/completions",
+                    "stream": "(反馈未含——不注入)",
+                    "max_tokens": "(反馈未含——不注入)",
+                },
+            )
+            headers: Dict[str, Any] = {"Content-Type": "application/json"}
+            if api_client.api_key:
+                headers["Authorization"] = f"Bearer {api_client.api_key}"
+            start_time = time.time()
+            try:
+                response = api_client.session.post(
+                    chat_url, json=payload, headers=headers,
+                    timeout=api_client.timeout,
+                )
+            except Exception as e:
+                k52_failures.append(
+                    f"[{tag}] 断言1失败: 请求发送异常: {e}"
+                )
+                return
+            elapsed = time.time() - start_time
+            status = response.status_code
+            body_text = response.text
+            test_logger.info(
+                f"[{tag}] HTTP {status}, elapsed={elapsed:.1f}s, "
+                f"响应: {body_text[:500]}"
+            )
+
+            # 断言1（核心）：HTTP 400——image_url 缺 url/空 url 应前
+            # 置 4xx 拒绝
+            if status != 400:
+                k52_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {status}（应 400 前置拒"
+                    "绝"
+                    + ("——缺陷复现：透传上游内部异常对外 5xx（实测形"
+                       "态 32s 502 upstream_error）"
+                       if status >= 500 else "")
+                    + ("——未按预期拒绝（缺 url 被放行）"
+                       if status == 200 else "")
+                    + f"），elapsed={elapsed:.1f}s, "
+                    f"响应: {body_text[:500]}"
+                )
+                return
+
+            # 断言2：400 错误体可解析 JSON 且含明确错误信息
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            err = data.get("error") if isinstance(data, dict) else None
+            has_err_msg = (
+                isinstance(err, dict)
+                and (str(err.get("message") or "").strip()
+                     or str(err.get("code") or "").strip())
+            ) or (
+                isinstance(data, dict)
+                and bool(str(data.get("message") or "").strip())
+            )
+            if not has_err_msg:
+                k52_failures.append(
+                    f"[{tag}] 断言2失败: 400 错误体无可识别错误信息"
+                    f"（error 外层或 message 均空），"
+                    f"响应: {body_text[:500]}"
+                )
+                return
+
+            # 错误类型提取（error.type 优先，fallback error.code /
+            # 顶层 type/code）
+            err_type = None
+            if isinstance(err, dict):
+                err_type = err.get("type") or err.get("code")
+            if err_type is None and isinstance(data, dict):
+                err_type = data.get("type") or data.get("code")
+
+            if is_ref:
+                k52_ref_type[0] = err_type
+                test_logger.info(
+                    f"[{tag}] 对照参照错误类型: {err_type!r}（S2/S3 同"
+                    f"族基准——缺整个对象已 0.6s 400 即时拒绝）"
+                )
+                if err_type is None:
+                    k52_failures.append(
+                        f"[{tag}] 断言3失败: 对照发错误类型字段缺失"
+                        f"（error.type/code 均空——同族基准无法建立）"
+                    )
+                return
+
+            # 断言3（同分支）：错误类型与 S1 参照一致且非
+            # upstream_error（5xx 族）
+            ref = k52_ref_type[0]
+            if err_type == "upstream_error":
+                k52_failures.append(
+                    f"[{tag}] 断言3失败: 错误类型 upstream_error 为 "
+                    f"5xx 族（应为 invalid_request 同族——同分支语义）"
+                )
+                return
+            if ref is not None and err_type != ref:
+                k52_failures.append(
+                    f"[{tag}] 断言3失败: 错误类型 {err_type!r} 与对照"
+                    f"参照 {ref!r} 不一致（缺 url/空 url 应与缺整个对"
+                    f"象走同一分支——invalid_request 同族）"
+                )
+                return
+            test_logger.info(
+                f"[{tag}] 错误类型同族通过: {err_type!r}"
+                + (f"（参照 {ref!r}）" if ref is not None
+                   else "（参照缺失——降级校验非 upstream_error）")
+            )
+
+        # S1 对照锚点：缺整个 image_url 对象（当前已 0.6s 400
+        # invalid_request——正确分支参照）
+        _k52_send_and_check(
+            "S1 对照锚点（缺整个 image_url 对象）",
+            [
+                {"type": "text", "text": "请描述这张图片的内容。"},
+                {"type": "image_url"},
+            ],
+            True,
         )
-        elapsed = time.time() - start_time
-        status = response.status_code
-        body_text = response.text
-        test_logger.info(
-            f"K52 请求 1 实测: HTTP {status}, elapsed={elapsed:.1f}s, "
-            f"响应: {body_text[:300]}"
+        time.sleep(3)
+
+        # S2 现有形态：image_url.url="" 空字符串
+        _k52_send_and_check(
+            "S2 image_url.url 空字符串",
+            [
+                {"type": "text", "text": "请描述这张图片的内容。"},
+                {"type": "image_url", "image_url": {"url": ""}},
+            ],
+            False,
+        )
+        time.sleep(3)
+
+        # S3 实测 502 形态：image_url={} url 字段缺失
+        _k52_send_and_check(
+            "S3 image_url 空对象（url 字段缺失——实测 32s 502 形态）",
+            [
+                {"type": "text", "text": "请描述这张图片的内容。"},
+                {"type": "image_url", "image_url": {}},
+            ],
+            False,
         )
 
-        # 断言1（核心）：HTTP 400——image_url 空值应前置 4xx 拒绝
-        assert status == 400, (
-            f"K52: image_url 空值应返回 400（参数前置校验拒绝），"
-            f"实测 HTTP {status}"
-            + ("——缺陷复现：内部异常对外 5xx（应前置校验返回 400 明"
-               "确错误，调用方无法区分调用问题与服务故障）"
-               if status >= 500 else "")
-            + ("——未按预期拒绝（空 image_url 被放行）"
-               if status == 200 else "")
-            + f"，elapsed={elapsed:.1f}s，响应: {body_text[:500]}"
-        )
-
-        # 断言2：400 错误体可解析 JSON 且含明确错误信息
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
-        err = data.get("error") if isinstance(data, dict) else None
-        has_err_msg = (
-            isinstance(err, dict)
-            and (str(err.get("message") or "").strip()
-                 or str(err.get("code") or "").strip())
-        ) or (
-            isinstance(data, dict)
-            and bool(str(data.get("message") or "").strip())
-        )
-        assert has_err_msg, (
-            f"K52: 400 错误体应含明确错误信息（error 外层或 message 非"
-            f"空——调用方需据此识别 image_url 空值），"
-            f"实测: {body_text[:500]}"
-        )
-        err_code = err.get("code") if isinstance(err, dict) else None
-        test_logger.info(
-            f"K52 400 错误体: error.code={err_code!r}（记录观察），"
-            f"error={err!r}"
+        # 末尾汇总断言（用户确认 2026-11-30）：任一断言失败即用例
+        # FAIL；无失败输出验证通过日志
+        if k52_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k52_failures)
+            )
+            for failure in k52_failures:
+                test_logger.info("  - %s", failure)
+        assert not k52_failures, (
+            f"K52 汇总断言失败: 共 {len(k52_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k52_failures)
         )
         test_logger.info(
-            "客户问题整改验证通过: image_url 空值返回 400 且错误信息"
-            "明确（参数前置校验已生效，内部异常对外 500 缺陷未复现）"
+            "客户问题整改验证通过: image_url 缺 url/空 url 与缺整个对"
+            "象同返回 400 且错误类型同族（invalid_request——同分支语"
+            "义），透传上游 5xx 缺陷未复现"
         )
 
     @pytest.mark.k_customer_issue
