@@ -4,7 +4,7 @@
 
 ---
 
-## 一、测试点总览（9 大类 × 134 个测试点）
+## 一、测试点总览（9 大类 × 136 个测试点）
 
 ### 分类概览
 
@@ -18,7 +18,7 @@
 | F. API 兼容性   | 7    | OpenAI 兼容（含 /v1/responses 新一代接口）、参数一致性     |
 | G. Chat Completions API 质量评估与回答相关性 | 13   | ChatCompletions API 生成质量、一致性、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | 11   | 多轮对话下历史思考的清除/保留、与 enable_thinking 的正交组合、reasoning_content 字段、多 assistant 边界、默认行为、行为级验证、last_user 边界、deployment 能力探测 |
-| K. 反馈问题验证 | 48   | 线上测试反馈的相关模型使用问题 |
+| K. 反馈问题验证 | 50   | 线上测试反馈的相关模型使用问题 |
 
 ---
 
@@ -237,17 +237,19 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K48 | chunk_include_usage 中间帧累计 usage 核验（chat 单协议） | 流式请求设置 stream_options.chunk_include_usage=true 后，SSE 各数据帧应携带累计 usage（prompt/completion/total tokens 及 details），中间帧缺失 usage 即未支持该智谱官方参数 | 单发 chat 流式（工单原样请求体仅 model 环境注入；max_tokens 未含不注入；temperature/top_p 原样保留豁免注入）：断言1 HTTP 200+SSE 数据帧非空+[DONE]；断言2（核心）含 delta 内容的每帧必带 usage——缺失即缺陷复现；断言3 usage 三项 tokens 非负整数且 completion_tokens 单调不减（累计语义）；断言4 finish_reason 非空；finish 帧 usage 留观察；超时沿用全局；GLM-5.3 专用 | P0  |
 | K49 | kimi 视频 base64 流式提交应 400 而非 5xx（chat 单协议） | 以 base64 方式提交视频并走流式，不支持的输入类型应前置返回 400 明确错误（而非 5xx 内部异常——接入层模态校验缺失致客户端无效重试） | 单发 chat 流式（自拟请求体：text+video_url 块 data:video/mp4;base64 内置最小合法 MP4 头；model 环境注入；max_tokens/thinking 未指定不注入；直接 session.post 直发观察首响）：断言1（核心）HTTP 400——5xx=缺陷复现、200/其他=未按预期拒绝，均 FAIL；断言2 400 错误体含明确错误信息（error.code 记录观察不硬断）；超时沿用全局；KimiK3+KimiK31 | P0  |
 | K50 | Kimi-K3 消息级动态工具声明核验（chat 单协议） | 消息级动态工具声明的官方合法挂点（system 消息不携带 content 挂 tools）应可正常调用（finish_reason=tool_calls）；user 挂点等非官方形态应显式 400 拒绝而非静默忽略 | 6 组对照（同提示词同工具定义；客户挂点未知，请求体自拟）：S1 官方合法挂点（system 无 content 挂 tools，核心——200+tool_calls，静默忽略=缺陷复现）、S2 顶层（对照前置，对照失败则判定不可归因）、S3 合法挂点流式、S4 4096 英文词+合法挂点（还原客户缓存场景，prompt_tokens 留观）、S5 user 挂点（应显式 400 且错误信息明确，200 静默忽略=入口一致性缺陷，200+tool_calls=提升支持）、S6 system 带非空 content 挂 tools（官方 400 守护）；model 环境注入；仅 KimiK3 | P0  |
-| K51 | PDF base64 与文本混合 content 应支持（chat 单协议） | user 消息 content 数组同时携带 text 块与 file 块（PDF base64）应被接口支持（200 正常应答），400 schema 校验失败即接口不支持缺陷 | 单发 chat 非流式（自拟请求体：text 块文档提问+file 块 data:application/pdf;base64 内置最小合法 PDF 含 xref 表；model 环境注入；max_tokens/stream 未指定不注入）：断言1（核心）HTTP 200——400 校验错误=缺陷复现；断言2 choices 非空+content 非空；无模型分组标记（模型无关接口 schema 能力，K3 先例） | P0  |
+| K51 | PDF base64 与文本混合 content 应支持（chat 单协议） | user 消息 content 数组同时携带 text 块与 file 块（PDF base64）应被接口支持（200 正常应答），400 schema 校验失败即接口不支持缺陷 | 单发 chat 非流式（自拟请求体：text 块文档提问+file 块 data:application/pdf;base64 内置最小合法 PDF 含 xref 表；model 环境注入；max_tokens/stream 未指定不注入）：断言1（核心）HTTP 200——400 校验错误=缺陷复现；断言2 choices 非空+content 非空；GLM53（用户指定 2026-11-30 按 GLM-5.3 模型域归组） | P0  |
 | K52 | image_url 缺 url/空 url 应 400 而非 5xx（对照缺整个对象同分支，chat 单协议，3 发） | image_url 缺 url 字段或 url 为空值（声明图片输入但无图片数据）应与缺整个 image_url 对象同前置返回 400 invalid_request 明确错误（而非透传上游 5xx——接入层字段级校验缺失致客户端无效重试） | 3 发 chat 非流式软收集（用户确认 2026-11-30）：S1 对照锚点 {"type":"image_url"} 缺整个对象（当前已 0.6s 400——取错误类型为同族基准）；S2 image_url.url="" 空字符串；S3 image_url={} url 字段缺失（实测挂 32s 后 502 upstream_error 形态——校验只看 image_url 键存在、不看对象内 url 字段，空对象透传上游）；每发断言 HTTP 400（5xx=缺陷复现、200/其他=未按预期拒绝）+400 错误体含明确错误信息+错误类型与 S1 参照一致（invalid_request 同族、非 upstream_error；参照缺失降级）；末尾汇总断言任一失败即 FAIL；video_url/input_audio 本单未采样不纳入；请求体自拟（text 块+image_url 块三形态）；model 环境注入；max_tokens/stream 未指定不注入；KimiK3（用户指定 2026-11-23） | P0  |
 | K53 | max_completion_tokens 边界值应 400 而非 5xx（chat 单协议，覆盖流式与非流式） | max_completion_tokens 边界值 1048576/1048575/1048577（输入+输出预算超模型上下文窗口）应前置返回 400 明确错误（而非 5xx 内部异常），覆盖流式与非流式 | 三组值（用户确认 2026-11-23 调整；自拟请求体：短 user 消息；model 环境注入；temperature 未指定不注入）：S1 max_completion_tokens=1048576 上限边界值（原 1048577 调整）、S2 max_completion_tokens=1048575（同样需要响应 400）、S3 max_completion_tokens=1048577 超上限值（仅非流式，断言与 S1 相同）——非空输入下输入+输出预算均超 1M 窗口；同口径断言 HTTP 400——5xx=缺陷复现、200=官方自动调低口径差异、其他=未按预期；断言2 400 错误体含明确错误信息；S1/S2 覆盖非流式与流式、S3 仅非流式（共 5 请求）；KimiK31（用户指定） | P0  |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 5m 长文本冷写入响应应携带写入量响应头（Msh-Usage-Cache-Write-Tokens-5m，存在且为正整数），响应体有写入计量时应与响应头一致，相同请求回读命中扣除前置命中后应等于写入量 | 双协议×非流式/流式四组（用户确认 2026-11-30）：cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构）；随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710，远超 1024 最小可缓存）；每组：写入→HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过回读——缺陷复现）+响应体可选计量（存在须正整数且与响应头一致）→等 10s→相同端点/鉴权/请求体回读→命中（chat=prompt_tokens_details.cached_tokens、anthropic=cache_read_input_tokens——2026-11-30 复测实测口径）−写入侧前置命中==写入量（响应头基准，开发实测语义——回读命中含前置公共前缀命中）；不请求/不校验 1h；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段按复测实测取原生 prompt_tokens_details（初版镜像字段实测不存在，用户确认 2026-11-30 调整）；max_tokens=512（自拟，K3 口径）；流式 Chat 附 stream_options.include_usage（协议必需）；模型名环境注入（kimi-k3）；超时沿用全局；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL（响应头缺失），修复部署后转 PASS；仅 KimiK3 | P0  |
+| K55 | Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对照+图片对照，12 发，AGDC2-80 D1） | Messages 协议对视频/音频/文档/视频 URL 等不支持附件块应立即返回 400（不得静默剥离后按纯文本继续推理），图片等可支持块应正常转发且 input_tokens 随附件体积增长 | 12 发非流式软收集（用户确认 2026-11-30；报文结构照客户原文——含真值件单列 S1b（文档 023.json 原文 text，素材自拟最小 mp4），base64 自拟最小合法素材——块类型语义不依赖素材内容，图片 PIL 合成）：G0 Messages 纯文本基线（同题去附件，捕获 input_tokens 基线）；G1 图片 b64（应 200+正文非空+input_tokens>基线——整改①验收）；G2 图片 URL（应 400——图片类非法形态对照）；S1/S1b-S4 视频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判据应 400+错误体可解析含错误信息+错误类型 invalid_request 族——与 chat 腿同款；200=缺陷复现：静默剥离，记录正文自述未收到+input_tokens 与基线同量级证据）；C1-C4 chat 腿 video_url dataURL/file pdf/input_audio/video_url http（对照应 400——当前已正确）；末尾汇总断言任一失败即 FAIL；max_tokens=1024（客户原值）；model 环境注入；stream 未含不注入；预期 S1/S1b-S4 当前 FAIL（静默剥离），整改后转 PASS；仅 KimiK3 | P0  |
+| K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 非流式 /v1/messages 响应应将模型思考内容以 thinking 块返回，并在 usage 中给出 thinking_tokens 计数（与流式同构，不得静默丢弃思考块） | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 数组含 type=="thinking" 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言 HTTP 200+聚合 content 含 thinking 块（当前已正确，缺失则流式通路回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；预期 S1/S2 当前 FAIL（content=[text] 且无 thinking_tokens），渲染层补齐后转 PASS；仅 KimiK3 | P1  |
 
 
 ---
 
 ## 三、测试执行优先级建议
 
-### P0（上线必测，65 项）
+### P0（上线必测，67 项）
 
 ```
 A1-A5, A8        基础推理 6 项
@@ -259,10 +261,10 @@ E1, E4           稳定性 2 项（E1 空输入、E4 特殊字符注入；E2/E3/
 F1, F3, F4, F6, F7   API 兼容 5 项（F3 模型列表升至 P0，F7 Responses API 新增）
 G1, G4, G5, G6, G7, G8, G9, G12  Chat Completions API 质量评估 8 项（G2 降为 P1，G8 升至 P0）
                      clear_thinking 参数行为 0 项（H 类全部降为 P1/P2，仅做选测）
-K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K54  反馈问题验证 37 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54 于 2026-11-30 追加）
+K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55  反馈问题验证 38 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55 于 2026-11-30 追加）
 ```
 
-总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 37 = 66 项。
+总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 38 = 67 项。
 
 K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 轮历史含聊天模版控制词转义核验——消息正文含 ＜think＞B＜/think＞ 字
@@ -278,7 +280,7 @@ K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 S2/S3/S4 历史被吞无从复述=多轮变体缺陷复现）；严格相等与
 reasoning_content 留观察。
 
-### P1（选测，57 项）
+### P1（选测，58 项）
 
 ```
 A6, A7, A9-A12              基础推理 6 项
@@ -289,7 +291,7 @@ E2, E5-E8                   稳定性 5 项
 F2, F5                      API 兼容 2 项
 G2, G3, G10, G11            Chat Completions API 质量评估 4 项
 H1, H2, H4, H5, H6, H7      clear_thinking 参数行为 6 项
-K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44   反馈问题验证 15 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察），按客户工单/经重要性重划 P1）
+K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56   反馈问题验证 16 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察），按客户工单/经重要性重划 P1）
 ```
 
 ### P2（低优，17 项）

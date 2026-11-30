@@ -1999,8 +1999,8 @@ TEST_CATEGORIES = {
                 "执）：text 块「这份文档讲了什么？请用一句话回答。」+ file 块 file_data="
                 "data:application/pdf;base64 内置最小合法 PDF（含 xref 表，程序构造避免"
                 "外网依赖）；model 环境注入；max_tokens/stream 等未指定不注入。单发非流"
-                "式；chat 单协议；无模型分组标记（PDF file 块混合输入为模型无关的接口 "
-                "schema 能力——工单未指定模型，K3 先例）。无新增数据文件",
+                "式；chat 单协议；GLM53（用户指定 2026-11-30 按 GLM-5.3 模型域归组——"
+                "PDF file 块混合输入校验按 GLM-5.3 域）。无新增数据文件",
                 "pdf_base64_text_mixed_content_support_agdc2_76",
                 "P0",
                 "user 消息 content 数组同时携带 text 块与 file 块（PDF base64）应被接口支持（200 正常应答），400 schema 校验失败即接口不支持缺陷",
@@ -2091,6 +2091,61 @@ TEST_CATEGORIES = {
                 "cache_cold_write_ttl5m_header_agdc2_68",
                 "P0",
                 "5m 长文本冷写入应返回写入量响应头（存在且为正整数），写入量与响应体计量一致，相同请求回读命中扣除前置命中后应等于写入量",
+            ),
+            (
+                "K55",
+                "Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对照+图片对照，11 发，AGDC2-80 D1）",
+                "客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯文本 k3 "
+                "整改交接单 D1 项 P0）：/v1/messages 块归一化层「应拒未拒（静默丢块）"
+                "」——视频/音频/文档/视频 URL 四类不支持附件块共 5 发全部 200、全部剥"
+                "离、正文全部自述「没有收到」，input_tokens 与纯文本同量级（附件 0 "
+                "token 进入上下文）。三层判据：① 不支持的块必须拒绝——应回 400 "
+                "invalid_request_error；② 同站点 /v1/chat/completions 对同样四类载荷四"
+                "发一律 400；③ Messages 腿对图片类非法形态也能正确 400。整改建议：能"
+                "落地的块（text、image.base64）正常转发且 input_tokens 随附件体积增长"
+                "（带附件与不带附件不得相同——验收断言）；不支持或字段不全的块立即 "
+                "400 与 chat 腿同款状态码与错误结构；删掉「剥离后按纯文本继续推理」分"
+                "支。真值件按文档原文单列（S1b——用户指示 2026-11-30 按文档请求示例"
+                "采用；素材自拟最小 mp4，真值语义不可复算仅类型判据）。12 发非流式软收"
+                "集（用户确认 2026-11-30；报文结构照客户原文，base64 载荷自拟最小合法"
+                "素材——块类型语义不依赖素材内容，图片 PIL 合成带文字图）：G0 Messages "
+                "纯文本基线（同题去附件）；G1 Messages 图片 base64（能落地的块对照——应 "
+                "200 且 input_tokens>基线）；G2 Messages 图片 URL（图片类非法形态对照——应 "
+                "400）；S1/S1b-S4 Messages 主判据：视频 b64/真值件视频 b64/音频 b64/视频 "
+                "URL/PDF 文档 b64（应 400+错误体可解析含错误信息+错误类型 "
+                "invalid_request 族；200="
+                "缺陷复现——静默剥离，记录正文自述未收到+input_tokens 与基线同量级证"
+                "据）；C1-C4 chat 腿对照（当前已正确——video_url data URL、file pdf、"
+                "input_audio、video_url http，应 400）；末尾汇总断言任一失败即 FAIL。"
+                "max_tokens=1024（客户报文原值）；model 环境注入；stream 未含不注入。"
+                "chat+anthropic 双协议；KimiK3。无新增数据文件",
+                "messages_unsupported_block_reject_agdc2_80",
+                "P0",
+                "Messages 协议对视频/音频/文档/视频 URL 等不支持附件块应立即返回 400（不得静默剥离后按纯文本继续推理），图片等可支持块应正常转发且 input_tokens 随附件体积增长",
+            ),
+            (
+                "K56",
+                "非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2）",
+                "客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯文本 k3 "
+                "整改交接单 D2 项 P1）：/v1/messages 响应渲染层「该给未给（思考块缺失）"
+                "」——非流式响应丢掉思考块：20 例采样仅 1 例带 thinking（流式），其余 "
+                "19 例 content=[text]；usage 无 output_tokens_details.thinking_tokens。"
+                "关键对照：流式同题 content=[thinking, text]（完整推理，模型确实在思"
+                "考）；非流式同题 content=[text]（官方同题含思考 475）。期望：流式与非"
+                "流式同构——思考内容以 {\"type\":\"thinking\"} 块出现在 content 数组，"
+                "并在 usage.output_tokens_details.thinking_tokens 给出思考 token 数。整"
+                "改建议：非流式渲染层补齐 thinking 块并补 thinking_tokens；拿不到则先流"
+                "式聚合再回填，不得静默省略。3 发软收集（用户确认 2026-11-30；客户原报"
+                "文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）、"
+                "S3 流式太阳系题（512，stream=true——采集件等价 curl 未录 stream 参数按"
+                "流式语义补注；当前已正确对照）；S1/S2 断言 HTTP 200+content 数组含 "
+                "thinking 块+usage.output_tokens_details.thinking_tokens 存在且正整数；"
+                "S3 断言 HTTP 200+聚合 content 含 thinking 块（缺失则流式通路回归）；末"
+                "尾汇总断言任一失败即 FAIL。model 环境注入；其余参数未含不注入。"
+                "anthropic 单协议；KimiK3。无新增数据文件",
+                "messages_thinking_block_returned_agdc2_80",
+                "P1",
+                "非流式 /v1/messages 响应应将模型思考内容以 thinking 块返回，并在 usage 中给出 thinking_tokens 计数（与流式同构，不得静默丢弃思考块）",
             ),
         ],
     },

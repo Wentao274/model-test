@@ -99,6 +99,8 @@
 | K51 | PDF base64 与文本混合 content 应支持（chat 单协议） | 客户问题（2026-11-20 反馈）：user 消息 content 数组同时携带 text 块与 file 块（PDF base64 Data URL），渠道返回 400——消息被 schema 校验错配到 generic 分支（role 枚举不含 'user'、content 必须字符串），报 decode_worker_failed_to_start——预期接口应支持 PDF base64 与文本混合输入 | 单发 chat 非流式（自拟请求体：text 块文档提问+file 块 data:application/pdf;base64 内置最小合法 PDF 含 xref 表；model 环境注入；max_tokens/stream 未指定不注入）：断言1（核心）HTTP 200（400 校验错误=缺陷复现——接口不支持 text+file 混合输入）；断言2 choices 非空+content 非空；无模型分组标记（模型无关接口 schema 能力，K3 先例）；无新增数据文件 | P0 |
 | K52 | image_url 缺 url/空 url 应 400 而非 5xx（对照缺整个对象同分支，chat 单协议，3 发） | 客户问题（工单 AGDC2-77，2026-11-23；补充实测 2026-11-30）：image_url 缺 url 字段（image_url={}）挂 32 秒后 502 upstream_error（带 request_id）；同族「缺整个对象」（{"type":"image_url"}）0.6 秒 400 invalid_request——校验只看 image_url 键存在、不看对象内 url 字段，空对象透传上游 32 秒后 5xx。客户期望：url 缺失/为空与缺整个对象属同一类参数错误，都应网关侧立即 400 invalid_request_error（同分支）；video_url/input_audio 本单未采样不纳入 | 3 发 chat 非流式软收集（用户确认 2026-11-30）：S1 对照锚点缺整个 image_url 对象（当前已 400——取错误类型为同族基准）、S2 image_url.url="" 空字符串、S3 image_url={} url 字段缺失（实测 502 形态）；每发断言 HTTP 400（5xx=缺陷复现、200/其他=未按预期拒绝）+400 错误体含明确错误信息+错误类型与 S1 参照一致（invalid_request 同族、非 upstream_error；参照缺失降级）；末尾汇总断言任一失败即 FAIL；请求体自拟（text 块+image_url 块三形态）；model 环境注入；max_tokens/stream 未指定不注入；KimiK3（用户指定 2026-11-23）；无新增数据文件 | P0 |
 | K53 | max_completion_tokens 边界值应 400 而非 5xx（chat 单协议，覆盖流式与非流式） | 客户问题（工单 AGDC2-78，2026-11-23）：kimi-k3.1 请求 max_completion_tokens 超上限返回 HTTP 500——预期输入+输出预算超过模型上下文窗口的请求返回 HTTP 400（kimi-k3.1 窗口 1M，输出预算上限即窗口本身） | 三组值（用户确认 2026-11-23 调整；自拟请求体：短 user 消息；model 环境注入；temperature 未指定不注入）：S1 max_completion_tokens=1048576 上限边界值（原 1048577 调整）、S2 max_completion_tokens=1048575（同样需要响应 400）、S3 max_completion_tokens=1048577 超上限值（仅非流式，断言与 S1 相同）——非空输入下输入+输出预算均超 1M 窗口；同口径断言 HTTP 400（5xx=缺陷复现、200=官方自动调低口径差异、其他=未按预期）+400 错误体含明确错误信息；S1/S2 覆盖非流式与流式、S3 仅非流式（共 5 请求）；KimiK31（用户指定）；无新增数据文件 | P0 |
+| K55 | Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对照+图片对照，12 发，AGDC2-80 D1） | 客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯文本 k3 整改交接单 D1 项 P0）：视频/音频/文档/视频 URL 四类不支持附件块 Messages 腿共 5 发全 200、全剥离、正文全自述「没有收到」，input_tokens 与纯文本同量级（附件 0 token 进上下文）；同站点 chat 腿同载荷四发一律 400；Messages 腿图片类非法形态能正确 400。整改：能落地的块正常转发且 input_tokens 随附件体积增长（带附件与不带附件不得相同）；不支持块立即 400 与 chat 腿同款状态码与错误结构 | 12 发非流式软收集（用户确认 2026-11-30；报文结构照客户原文——含真值件单列 S1b，base64 自拟最小合法素材，图片 PIL 合成）：G0 纯文本基线、G1 图片 b64（应 200 且 input_tokens>基线——整改①验收）、G2 图片 URL（应 400）、S1/S1b-S4 视频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判据应 400+错误类型 invalid_request 族；200=缺陷复现——记录自述未收到+tokens 同量级证据）、C1-C4 chat 腿 video_url dataURL/file pdf/input_audio/video_url http（对照应 400）；末尾汇总断言任一失败即 FAIL；max_tokens=1024（客户原值）；model 环境注入；stream 未含不注入；KimiK3 | P0 |
+| K56 | 非流式 /v1/messages 应返回思考块与 thinking_tokens（流式对照，3 发，AGDC2-80 D2） | 客户问题（工单 AGDC2-80 D2 项 P1）：非流式 /v1/messages 响应丢掉思考块——20 例采样仅 1 例带 thinking（流式），其余 19 例 content=[text]；usage 无 output_tokens_details.thinking_tokens；流式同题 content=[thinking, text] 正常（模型确实在思考）。期望流式非流式同构：thinking 块入 content 数组且 usage 带 thinking_tokens 正整数 | 3 发软收集（用户确认 2026-11-30；客户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非流式 say hi（256）——断言 HTTP 200+content 含 thinking 块+usage.output_tokens_details.thinking_tokens 存在且正整数（当前缺失=缺陷复现）；S3 流式太阳系题（512，stream=true 按流式语义补注）——断言聚合 content 含 thinking 块（当前已正确，缺失则流式回归）；末尾汇总断言任一失败即 FAIL；model 环境注入；其余未含不注入；KimiK3 | P1 |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 
 
@@ -4383,7 +4385,7 @@ S4 长输入为自然英文重复句精确 4096 词（`prompt_tokens` 留观—�
 
 - **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_pdf_base64_text_mixed_content_support_agdc2_76`
 - **优先级**：P0（2026-11-20 追加）
-- **marker**：`k_customer_issue` / `p0`（无模型分组标记——模型无关接口 schema 能力，K3 先例）
+- **marker**：`k_customer_issue` / `GLM53` / `p0`（GLM-5.3 模型域归组——用户指定 2026-11-30）
 - **协议**：chat 单协议（非流式）
 - **来源**：工单 AGDC2-76（2026-11-20，PDF base64 与文本混合 content 返回 400）
 
@@ -4430,8 +4432,9 @@ errors 细节、错误码、耗时。
   并给出应答
 - **内置最小合法 PDF**：含 xref 表的完整结构，任何严格 PDF 解析器
   均可解析；程序构造避免外网依赖与新增数据文件
-- **无模型分组标记**（K3 先例）：PDF file 块混合输入为模型无关的
-  接口 schema 能力，工单未指定模型；model 环境注入，部署什么测什么
+- **GLM53 分组标记**（用户指定 2026-11-30）：PDF file 块混合输入
+  校验按 GLM-5.3 模型域归组（原「无模型分组标记」口径调整）；
+  model 环境注入
 - **P0**：客户报障接口不支持（400 阻断调用）
 - **不进 smoke 集**：新用例首跑观察期
 
@@ -4651,4 +4654,93 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 - 回读间隔 10 秒×4 组+8 请求：总时长约 1-2 分钟，超时沿用全局
 - 响应头名大小写不敏感（requests CaseInsensitiveDict）
 - 与 K3（cache_control 不落实）/K22（messages 缓存命中率）同属缓存链路但缺陷层不同：本案为网关响应头/计量下发层
+- 不进 smoke 集：新用例首跑观察期
+
+### test_messages_unsupported_block_reject_agdc2_80 (K55)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_unsupported_block_reject_agdc2_80`
+- **优先级**：P0（工单 D1 项定级 P0——静默改变语义：请求成功、内容却未进模型）
+- **marker**：`k_customer_issue` / `KimiK3` / `p0`
+- **协议**：Chat /v1/chat/completions + Anthropic /anthropic/v1/messages 双协议（主判据在 Messages 腿，chat 腿为对照）
+- **工单号**：AGDC2-80（拼接于方法名——D1 场景）
+
+**背景**（工单 AGDC2-80 · 百度智能云「纯文本 k3 整改交接单」D1 项，2026-11-20 采集）：`/v1/messages` 块归一化层「应拒未拒（静默丢块）」——视频/音频/文档/视频 URL 四类不支持附件块共 5 发全部返回 200、全部剥离、正文全部自述「没有收到」（视频 b64 1.3MB 请求体 input_tokens=90、音频 b64=94、视频 URL=90、PDF 文档=93、双段真值视频=110 真值命中 0/2），input_tokens 与纯文本同量级（87-92）——附件 0 token 进入上下文。三层判据（本单报文可复算）：① 不支持的块必须拒绝不能静默丢——应回 `400 invalid_request_error`；② 同站点 `/v1/chat/completions` 对同样四类载荷四发一律 400（0.2-2.3 秒）；③ Messages 腿对图片类非法形态也能正确 400（适配层确有校验分支，只是对未知块类型走了丢弃）。整改建议：① 能落地的块（text、image.base64）正常转发且 input_tokens 随附件体积增长（带附件与不带附件不得相同——验收断言）；② 不支持或字段不全的块立即 400 与 chat 腿同款状态码与错误结构；③ 删掉「剥离后按纯文本继续推理」分支。真值件与普通视频 b64 同型合并为一发（真值语义注明：剥离则真值命中 0/2）。
+
+**请求构造**（用户确认 2026-11-30，12 发非流式软收集；报文结构照客户原文，base64 载荷自拟最小合法素材——块类型语义不依赖素材内容；图片 PIL 合成带文字图——aiyi 套件先例）：
+- **G0** Messages 纯文本基线（同题去附件——"图中的英文文字是什么?简答。" 单 text 块）：捕获 input_tokens 基线
+- **G1** Messages 图片 base64（能落地的块对照）：image.b64 + 同题 text
+- **G2** Messages 图片 URL（图片类非法形态对照）：image.url（picsum 原样）+ text
+- **S1-S4+S1b** Messages 主判据：视频 b64（video/base64 mp4）/真值件视频 b64（S1b——文档 023.json 原文真值问题 text，素材自拟最小 mp4，真值语义不可复算仅类型判据）/音频 b64（audio/base64 wav）/视频 URL（video/url 原样）/PDF 文档 b64（document/base64 pdf）
+- **C1-C4** chat 腿对照（当前已正确）：video_url data URL、file pdf、input_audio、video_url http（均照客户原文形态）
+`max_tokens=1024`（客户报文原值）；model 环境注入；stream 未含不注入；text 文案与 URL 照客户原文。
+
+**断言**（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+1. 主判据 S1-S4：HTTP 400 + 错误体可解析含错误信息 + 错误类型 invalid_request 族（与 chat 腿同款状态码与错误结构——整改②）；200=缺陷复现（静默剥离——记录正文自述未收到+input_tokens 与基线同量级证据）
+2. 对照 G1：HTTP 200 + content 非空 + input_tokens > 基线（整改①验收断言）
+3. 对照 G2/C1-C4：HTTP 400（当前已正确——回归则 FAIL）
+4. 基线 G0：HTTP 200 且 input_tokens 可捕获（否则 G1 增长断言无参照记失败）
+
+**判定矩阵**：
+- S1-S4 HTTP 200 → FAIL（**缺陷复现——静默剥离**，自述未收到+tokens 同量级留证）
+- S1-S4 HTTP 400 但错误体无信息/错误类型非 invalid_request 族 → FAIL
+- S1-S4 其他状态码 → FAIL（未按预期）
+- G1 非 200 / 正文空 / input_tokens ≤ 基线 → FAIL
+- G2/C1-C4 非 400 → FAIL（对照回归）
+- 全部通过 → PASS（整改部署后预期）
+
+**设计决策记录**：
+- **12 发全量**（用户确认 2026-11-30）：三层判据（主 5 发含真值件+chat 对照 4 发+图片对照 3 发含基线）全覆盖——对照发既是「同站点另一腿就是这么做的」锚点，也是回归守护
+- **自拟最小合法素材**（用户确认）：块类型语义不依赖素材内容（判据是该类块应 400）——mp4 ftyp/free 盒、wav 44 字节头、最小 pdf 结构；图片 PIL 合成（aiyi 先例）
+- **真值件单列 S1b**（用户指示 2026-11-30 按文档请求示例采用）：文档 023.json 原文真值问题 text 保留——素材自拟最小 mp4，真值语义（4173/8296）不可复算，仅作类型判据（与同型 S1 同断言）
+- **input_tokens 增长断言**（整改①验收点）：同题带附件与不带附件 input_tokens 不得相同——G0 基线先行捕获
+- **400 预期不走 _post_with_retry**：避免重试语义干扰（K52 先例）
+- **P0**：静默改变语义——请求成功、内容却未进模型，客户拿到答非所问的结果且无任何信号（工单定级）
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：整改部署前 S1-S4 预期 FAIL（Messages 腿 200 静默剥离），G1/G2/C1-C4 对照当前即通过；整改落地后 11 发全过转 PASS
+- 与 K3（cache_control 不落实）/K22（messages 缓存命中率）同属 Messages 协议链路但缺陷层不同：本案为块归一化层静默丢块
+- 视频/音频/PDF 为自拟最小素材——块类型判据与素材内容无关；若客户要求原素材回归，以 evidence 包原文替换 data 字段即可
+- 不进 smoke 集：新用例首跑观察期
+
+### test_messages_thinking_block_returned_agdc2_80 (K56)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_thinking_block_returned_agdc2_80`
+- **优先级**：P1（工单 D2 项定级 P1——该给未给，客户可从字段缺失察觉）
+- **marker**：`k_customer_issue` / `KimiK3` / `p1`
+- **协议**：Anthropic /anthropic/v1/messages 单协议
+- **工单号**：AGDC2-80（拼接于方法名——D2 场景）
+
+**背景**（工单 D2 项）：`/v1/messages` 响应渲染层「该给未给（思考块缺失）」——非流式响应丢掉思考块：20 例采样仅 1 例带 thinking（流式），其余 19 例 `content=[text]`；usage 只有 6 键、无 `output_tokens_details.thinking_tokens`。关键对照（同一模型）：流式同题 `content=[thinking, text]`（完整推理，output_tokens=387）——模型确实在思考；非流式同题 `content=[text]`（output_tokens=303，思考块被丢弃；官方同题 546 含思考 475）。期望：流式与非流式同构——思考内容以 `{"type":"thinking","thinking":…}` 块出现在 content 数组，并在 `usage.output_tokens_details.thinking_tokens` 给出思考 token 数。整改建议：非流式渲染层补齐 thinking 块（与流式同源）并补 thinking_tokens；拿不到则先流式聚合再回填，不得静默省略——至少标注未回传。
+
+**请求构造**（用户确认 2026-11-30，3 发软收集；客户原报文形态）：
+- **S1** 非流式：递归题 "用一句话解释什么是递归。"（max_tokens=1024——客户原题）
+- **S2** 非流式：say hi（max_tokens=256——客户原题；寒暄官方同例 [text, thinking]）
+- **S3** 流式对照：太阳系题 "用一句话介绍太阳系。"（max_tokens=512，stream=true——采集件等价 curl 未录 stream 参数，按流式语义补注；当前已正确——模型在思考的锚点）
+model 环境注入；其余参数未含不注入。
+
+**断言**（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+1. 断言1：HTTP 200
+2. 断言2（核心，S1/S2）：content 数组含 `type=="thinking"` 块（当前缺失——渲染层丢块=缺陷复现）
+3. 断言3（核心，S1/S2）：`usage.output_tokens_details.thinking_tokens` 存在且为正整数（当前缺失）
+4. 对照 S3：HTTP 200 + 聚合 content 含 thinking 块（当前已正确——缺失则流式通路回归）
+
+**判定矩阵**：
+- HTTP 非 200 → FAIL（请求层异常）
+- S1/S2 content 无 thinking 块 → FAIL（**缺陷复现——非流式丢思考块**）
+- S1/S2 无 thinking_tokens 正整数 → FAIL（缺陷复现——无思考计量）
+- S3 聚合 content 无 thinking 块 → FAIL（流式通路回归）
+- 全部通过 → PASS（整改部署后预期）
+
+**设计决策记录**：
+- **3 发原题原值**（用户确认 2026-11-30）：递归/say hi/太阳系三题与 max_tokens 均照客户报文——S1/S2 为主判据（当前缺陷形态），S3 为「模型在思考」的对照锚点
+- **流式 stream=true 自拟补注**：采集件等价 curl 未录 stream 参数，按用例名「stream」语义补注——协议必需参数非行为参数
+- **双核心断言独立**：thinking 块与 thinking_tokens 分别软收集——两者是期望的两个独立要素（同构响应+计量提示）
+- **P1**：该给未给，但客户可从字段缺失察觉（工单定级）
+- **不进 smoke 集**：新用例首跑观察期
+
+**注意事项**：
+- 本用例为缺陷复现用例：整改部署前 S1/S2 预期 FAIL（content=[text] 且无 thinking_tokens），S3 对照当前即通过；渲染层补齐后三发全过转 PASS
+- 与 K47（chat 思考开关）同属思考链路但协议与缺陷层不同：本案为 Messages 非流式渲染层丢块
+- 流式 usage 是否带 thinking_tokens 不作判据（工单仅要求非流式补齐）
 - 不进 smoke 集：新用例首跑观察期

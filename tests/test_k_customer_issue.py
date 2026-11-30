@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1178,9 +1178,9 @@ K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   持 text+file 混合输入）。请求体自拟：text 块文档提问 + file 块
   data:application/pdf;base64 内置最小合法 PDF（含 xref 表，程序构
   造）；model 环境注入；max_tokens/stream 未指定不注入。单发非流
-  式；chat 单协议。无模型分组标记（模型无关接口 schema 能力，K3
-  先例）。无新增数据文件。（不进 smoke 集：新用例首跑观察期；1
-  请求）
+  式；chat 单协议。GLM53（用户指定 2026-11-30 按 GLM-5.3 模型域
+  归组——PDF file 块混合输入校验按 GLM-5.3 域）。无新增数据文
+  件。（不进 smoke 集：新用例首跑观察期；1 请求）
 - K52: image_url 缺 url/空 url 应 400 而非 5xx（对照缺整个对象
   同分支，chat 单协议，3 发） [P0]
   客户问题（工单 AGDC2-77，2026-11-23；补充实测 2026-11-30）：
@@ -1249,6 +1249,47 @@ K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   （开发方案实证于 kimi-k3 SGLang usage 返回）。无新增数据文
   件。（不进 smoke 集：新用例首跑观察期；8 请求+4×10s 回读等
   待）
+- K55: Messages 协议不支持附件块应 400 而非静默剥离（chat 腿对
+  照+图片对照，11 发，AGDC2-80 D1） [P0]
+  客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯文本
+  k3 整改交接单 D1 项 P0）：/v1/messages 块归一化层静默丢块——
+  视频/音频/文档/视频 URL 四类不支持附件块共 5 发全 200、全剥
+  离、正文全自述「没有收到」，input_tokens 与纯文本同量级（附
+  件 0 token 进上下文）。三层判据：① 不支持块应 400 invalid_
+  request_error；② 同站点 chat 腿同载荷四发一律 400；③
+  Messages 腿图片类非法形态能正确 400。整改①能落地的块正常转
+  发且 input_tokens 随附件体积增长（带附件与不带附件不得相
+  同——验收断言）；② 不支持块立即 400 与 chat 腿同款状态码
+  与错误结构；③ 删除静默剥离分支。真值件按文档原文单列
+  （S1b——用户指示 2026-11-30 按文档请求示例采用；素材自拟
+  最小 mp4，真值语义不可复算仅类型判据）。12 发软收集（用户
+  确认 2026-11-30；报文结构照客户原文，base64 载荷自拟最小合
+  法素材，图片 PIL 合成）：G0 纯文本基线、G1 图片 b64（应 200
+  且 input_tokens>基线）、G2 图片 URL（应 400）、S1/S1b-S4 视
+  频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判
+  据应 400+invalid_request 族；200=缺陷复现——记录自述未收到
+  +tokens 同量级证据）、C1-C4 chat 腿 video_url dataURL/file
+  pdf/input_audio/video_url http（对照应 400）；末尾汇总断言任
+  一失败即 FAIL。max_tokens=1024（客户原值）；model 环境注入；
+  stream 未含不注入。KimiK3。无新增数据文件。（不进 smoke
+  集：新用例首跑观察期；12 请求）
+- K56: 非流式 /v1/messages 应返回思考块与 thinking_tokens（流
+  式对照，3 发，AGDC2-80 D2） [P1]
+  客户问题（工单 AGDC2-80 D2 项 P1）：/v1/messages 响应渲染层
+  丢思考块——20 例采样仅 1 例带 thinking（流式），其余 19 例
+  content=[text]；usage 无 output_tokens_details.thinking_
+  tokens。流式同题 content=[thinking, text]（模型确实在思
+  考）；非流式同题 [text]（官方同题含思考 475）。期望：流式
+  非流式同构——thinking 块入 content 数组且 usage 带
+  thinking_tokens 正整数。3 发软收集（用户确认 2026-11-30；客
+  户原报文形态）：S1 非流式递归题（max_tokens=1024）、S2 非
+  流式 say hi（256）、S3 流式太阳系题（512，stream=true——采
+  集件等价 curl 未录 stream 参数按流式语义补注；当前已正确对
+  照）；S1/S2 断言 HTTP 200+content 含 thinking 块+usage.
+  output_tokens_details.thinking_tokens 正整数；S3 断言聚合
+  content 含 thinking 块；末尾汇总断言任一失败即 FAIL。model
+  环境注入；其余未含不注入。KimiK3。无新增数据文件。（不进
+  smoke 集：新用例首跑观察期；3 请求）
 """
 
 import base64
@@ -15382,6 +15423,141 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         )
 
     @pytest.mark.k_customer_issue
+    @pytest.mark.GLM53
+    @pytest.mark.p0
+    def test_pdf_base64_text_mixed_content_support_agdc2_76(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K51 [P0]: 客户问题 - PDF base64 与文本混合 content 应支持
+        （chat 单协议）
+
+        客户问题（2026-11-20 反馈）：user 消息 content 数组同时携带
+        text 块（文档提问）与 file 块（PDF base64 Data URL），渠道返
+        回 400——消息被 schema 校验错配到 generic 分支（该分支 role
+        枚举不含 'user'、content 必须为字符串），批量校验错误后报
+        decode_worker_failed_to_start。客户预期接口应支持 PDF
+        base64 与文本混合输入（模型读取 PDF 并作答）。断言按支持
+        预期：HTTP 200 + 正文应答——400 schema 校验失败为缺陷复
+        现（混合 content 无匹配分支，接口不支持）。
+        请求体自拟（反馈仅含参数形态与错误回执）：messages=[user：
+        text 块「这份文档讲了什么？请用一句话回答。」+ file 块
+        file_data=data:application/pdf;base64 内置最小合法 PDF
+        （含 xref 表，程序构造避免外网依赖）]；model 环境注入；
+        max_tokens/stream 等未指定——不注入。
+        判定：
+        1. 断言1（核心）：HTTP 200——混合 content 应被接受并正常
+           应答；400 校验错误为缺陷复现（接口不支持 text+file 混
+           合输入）
+        2. 断言2：choices 非空 + content 非空字符串（模型对文档问
+           题给出应答）
+        观察（不计判据）：400 时错误体全文与 validation errors 细
+        节、错误码、耗时。超时沿用全局。chat 单协议。无模型分组标
+        记（PDF file 块混合输入为模型无关的接口 schema 能力——工
+        单未指定模型，K3 先例）。无新增数据文件。（不进 smoke 集：
+        新用例首跑观察期；1 请求）
+        """
+        # K51: 内置最小合法 PDF（含 xref 表——模态/文件解析按
+        # file_data 的 data URL MIME 与 PDF 结构路由，程序构造保证
+        # 结构合法且避免外网依赖）
+        def _k51_minimal_pdf() -> bytes:
+            objs = [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+                b" /Contents 4 0 R /Resources << /Font << /F1 5 0 R >>"
+                b" >> >>",
+                None,  # 占位：流对象（长度需后算）
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ]
+            stream = (b"BT /F1 18 Tf 72 720 Td "
+                      b"(MaaS PDF base64 input probe) Tj ET")
+            objs[3] = (b"<< /Length %d >>\nstream\n%s\nendstream"
+                       % (len(stream), stream))
+            out = bytearray(b"%PDF-1.4\n")
+            offsets = []
+            for i, body in enumerate(objs, 1):
+                offsets.append(len(out))
+                out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+            xref_pos = len(out)
+            n = len(objs) + 1
+            out += b"xref\n0 %d\n" % n
+            out += b"0000000000 65535 f \n"
+            for off in offsets:
+                out += b"%010d 00000 n \n" % off
+            out += (b"trailer\n<< /Size %d /Root 1 0 R >>\n"
+                    b"startxref\n%d\n%%%%EOF\n" % (n, xref_pos))
+            return bytes(out)
+
+        pdf_b64 = base64.b64encode(_k51_minimal_pdf()).decode("ascii")
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text",
+                     "text": "这份文档讲了什么？请用一句话回答。"},
+                    {"type": "file",
+                     "file": {"file_data":
+                              f"data:application/pdf;base64,{pdf_b64}"}},
+                ],
+            }],
+        }
+
+        test_logger.info(
+            "=== 测试开始: 客户问题 - PDF base64 与文本混合 content 应"
+            "支持（text 块 + file 块 data:application/pdf;base64 内置"
+            "最小合法 PDF，非流式，model 环境注入）==="
+        )
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        start_time = time.time()
+        response = api_client.session.post(
+            chat_url, json=payload, headers=headers,
+            timeout=api_client.timeout,
+        )
+        elapsed = time.time() - start_time
+        status = response.status_code
+        body_text = response.text
+        test_logger.info(
+            f"K51 请求 1 实测: HTTP {status}, elapsed={elapsed:.1f}s, "
+            f"响应: {body_text[:300]}"
+        )
+
+        # 断言1（核心）：HTTP 200——混合 content 应被接受
+        assert status == 200, (
+            f"K51: PDF base64 与文本混合 content 应被接口支持（HTTP "
+            f"200 正常应答），实测 HTTP {status}"
+            + ("——缺陷复现：混合 content 无匹配 schema 分支（接口不支"
+               "持 text+file 混合输入，批量校验错误）"
+               if status == 400 else "")
+            + f"，elapsed={elapsed:.1f}s，响应: {body_text[:500]}"
+        )
+
+        # 断言2：choices 非空 + content 非空字符串
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        choices = (data or {}).get("choices") or []
+        assert choices, (
+            f"K51: 响应体异常（非法 JSON/choices 空）: {body_text[:300]}"
+        )
+        content = ((choices[0] or {}).get("message") or {}).get("content")
+        assert isinstance(content, str) and content.strip(), (
+            f"K51: 模型应对文档问题给出正文应答，实测 content="
+            f"{str(content)[:120]!r}；响应: {body_text[:300]}"
+        )
+        test_logger.info(
+            f"K51 应答正文（截 120）: {content[:120]!r}"
+        )
+        test_logger.info(
+            "客户问题整改验证通过: PDF base64 与文本混合 content 被接"
+            "受并正常应答（接口不支持缺陷未复现）"
+        )
+
+    @pytest.mark.k_customer_issue
     @pytest.mark.KimiK3
     @pytest.mark.p0
     def test_image_url_empty_value_agdc2_77(
@@ -15772,140 +15948,6 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "1048575（输入+输出预算超模型上下文窗口）非流式与流式、"
             "1048577 非流式均返回 400 且错误信息明确（内部异常对外 "
             "500 缺陷未复现）"
-        )
-
-    @pytest.mark.k_customer_issue
-    @pytest.mark.p0
-    def test_pdf_base64_text_mixed_content_support_agdc2_76(
-        self, api_client: ModelAPIClient, test_logger
-    ):
-        """K51 [P0]: 客户问题 - PDF base64 与文本混合 content 应支持
-        （chat 单协议）
-
-        客户问题（2026-11-20 反馈）：user 消息 content 数组同时携带
-        text 块（文档提问）与 file 块（PDF base64 Data URL），渠道返
-        回 400——消息被 schema 校验错配到 generic 分支（该分支 role
-        枚举不含 'user'、content 必须为字符串），批量校验错误后报
-        decode_worker_failed_to_start。客户预期接口应支持 PDF
-        base64 与文本混合输入（模型读取 PDF 并作答）。断言按支持
-        预期：HTTP 200 + 正文应答——400 schema 校验失败为缺陷复
-        现（混合 content 无匹配分支，接口不支持）。
-        请求体自拟（反馈仅含参数形态与错误回执）：messages=[user：
-        text 块「这份文档讲了什么？请用一句话回答。」+ file 块
-        file_data=data:application/pdf;base64 内置最小合法 PDF
-        （含 xref 表，程序构造避免外网依赖）]；model 环境注入；
-        max_tokens/stream 等未指定——不注入。
-        判定：
-        1. 断言1（核心）：HTTP 200——混合 content 应被接受并正常
-           应答；400 校验错误为缺陷复现（接口不支持 text+file 混
-           合输入）
-        2. 断言2：choices 非空 + content 非空字符串（模型对文档问
-           题给出应答）
-        观察（不计判据）：400 时错误体全文与 validation errors 细
-        节、错误码、耗时。超时沿用全局。chat 单协议。无模型分组标
-        记（PDF file 块混合输入为模型无关的接口 schema 能力——工
-        单未指定模型，K3 先例）。无新增数据文件。（不进 smoke 集：
-        新用例首跑观察期；1 请求）
-        """
-        # K51: 内置最小合法 PDF（含 xref 表——模态/文件解析按
-        # file_data 的 data URL MIME 与 PDF 结构路由，程序构造保证
-        # 结构合法且避免外网依赖）
-        def _k51_minimal_pdf() -> bytes:
-            objs = [
-                b"<< /Type /Catalog /Pages 2 0 R >>",
-                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
-                b" /Contents 4 0 R /Resources << /Font << /F1 5 0 R >>"
-                b" >> >>",
-                None,  # 占位：流对象（长度需后算）
-                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            ]
-            stream = (b"BT /F1 18 Tf 72 720 Td "
-                      b"(MaaS PDF base64 input probe) Tj ET")
-            objs[3] = (b"<< /Length %d >>\nstream\n%s\nendstream"
-                       % (len(stream), stream))
-            out = bytearray(b"%PDF-1.4\n")
-            offsets = []
-            for i, body in enumerate(objs, 1):
-                offsets.append(len(out))
-                out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
-            xref_pos = len(out)
-            n = len(objs) + 1
-            out += b"xref\n0 %d\n" % n
-            out += b"0000000000 65535 f \n"
-            for off in offsets:
-                out += b"%010d 00000 n \n" % off
-            out += (b"trailer\n<< /Size %d /Root 1 0 R >>\n"
-                    b"startxref\n%d\n%%%%EOF\n" % (n, xref_pos))
-            return bytes(out)
-
-        pdf_b64 = base64.b64encode(_k51_minimal_pdf()).decode("ascii")
-        payload: Dict[str, Any] = {
-            "model": api_client.model_name,
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "text",
-                     "text": "这份文档讲了什么？请用一句话回答。"},
-                    {"type": "file",
-                     "file": {"file_data":
-                              f"data:application/pdf;base64,{pdf_b64}"}},
-                ],
-            }],
-        }
-
-        test_logger.info(
-            "=== 测试开始: 客户问题 - PDF base64 与文本混合 content 应"
-            "支持（text 块 + file 块 data:application/pdf;base64 内置"
-            "最小合法 PDF，非流式，model 环境注入）==="
-        )
-        chat_url = f"{api_client.api_prefix}/chat/completions"
-        headers: Dict[str, Any] = {"Content-Type": "application/json"}
-        if api_client.api_key:
-            headers["Authorization"] = f"Bearer {api_client.api_key}"
-        start_time = time.time()
-        response = api_client.session.post(
-            chat_url, json=payload, headers=headers,
-            timeout=api_client.timeout,
-        )
-        elapsed = time.time() - start_time
-        status = response.status_code
-        body_text = response.text
-        test_logger.info(
-            f"K51 请求 1 实测: HTTP {status}, elapsed={elapsed:.1f}s, "
-            f"响应: {body_text[:300]}"
-        )
-
-        # 断言1（核心）：HTTP 200——混合 content 应被接受
-        assert status == 200, (
-            f"K51: PDF base64 与文本混合 content 应被接口支持（HTTP "
-            f"200 正常应答），实测 HTTP {status}"
-            + ("——缺陷复现：混合 content 无匹配 schema 分支（接口不支"
-               "持 text+file 混合输入，批量校验错误）"
-               if status == 400 else "")
-            + f"，elapsed={elapsed:.1f}s，响应: {body_text[:500]}"
-        )
-
-        # 断言2：choices 非空 + content 非空字符串
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
-        choices = (data or {}).get("choices") or []
-        assert choices, (
-            f"K51: 响应体异常（非法 JSON/choices 空）: {body_text[:300]}"
-        )
-        content = ((choices[0] or {}).get("message") or {}).get("content")
-        assert isinstance(content, str) and content.strip(), (
-            f"K51: 模型应对文档问题给出正文应答，实测 content="
-            f"{str(content)[:120]!r}；响应: {body_text[:300]}"
-        )
-        test_logger.info(
-            f"K51 应答正文（截 120）: {content[:120]!r}"
-        )
-        test_logger.info(
-            "客户问题整改验证通过: PDF base64 与文本混合 content 被接"
-            "受并正常应答（接口不支持缺陷未复现）"
         )
 
     @pytest.mark.k_customer_issue
@@ -16390,4 +16432,820 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: 四组（chat/anthropic×非流式/流式）"
             "5m 冷写入响应头写入量均存在且为正整数，响应体计量与响应"
             "头一致，回读命中==写入量——短时可读性验证通过"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p0
+    def test_messages_unsupported_block_reject_agdc2_80(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K55 [P0]: 客户问题 - Messages 协议不支持附件块应 400 而
+        非静默剥离（chat 腿对照+图片对照，11 发，AGDC2-80 D1）
+
+        客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯
+        文本 k3 整改交接单 D1 项 P0）：/v1/messages 块归一化层「应
+        拒未拒（静默丢块）」——视频/音频/文档/视频 URL 四类不支
+        持附件块共 5 发全部返回 200、全部剥离、正文全部自述「没
+        有收到」（视频 b64 1.3MB 请求体 input_tokens=90、音频 b64
+        =94、视频 URL=90、PDF 文档=93、双段真值视频=110 真值命中
+        0/2），input_tokens 与纯文本同量级（87-92）——附件 0
+        token 进入上下文。三层判据（本单报文可复算）：① 不支持
+        的块必须拒绝不能静默丢——应回 400 invalid_request_error；
+        ② 同站点 /v1/chat/completions 对同样四类载荷四发一律 400
+        （0.2-2.3 秒）；③ Messages 腿对图片类非法形态也能正确
+        400（适配层确有校验分支，只是对未知块类型走了丢弃）。整
+        改建议：能落地的块（text、image.base64）正常转发且
+        input_tokens 随附件体积增长（带附件与不带附件不得相同——
+        验收断言）；不支持或字段不全的块立即 400 与 chat 腿同款
+        状        态码与错误结构；删掉「剥离后按纯文本继续推理」分支。真
+        值件按文档原文单列（S1b——用户指示 2026-11-30 按文档请
+        求示例采用；素材自拟最小 mp4，真值语义不可复算仅类型判
+        据）。
+
+        请求构造（用户确认 2026-11-30，12 发非流式软收集；报文结
+        构照客户原文，base64 载荷自拟最小合法素材——块类型语义
+        不依赖素材内容；图片 PIL 合成带文字图——aiyi 套件先例）：
+        - G0 Messages 纯文本基线（同题去附件——input_tokens 基线）
+        - G1 Messages 图片 base64（能落地的块对照）：应 200 且
+          input_tokens > 基线（整改①验收断言）
+        - G2 Messages 图片 URL（图片类非法形态对照）：应 400
+        - S1-S4+S1b Messages 主判据：视频 b64/真值件视频 b64/音
+          频 b64/视频 URL/PDF 文档 b64——应 400
+        - C1-C4 chat 腿对照（当前已正确）：video_url data URL、
+          file pdf、input_audio、video_url http——应 400
+        客户原文形态：max_tokens=1024、text 文案原样、视频 URL 原
+        样；model 环境注入；stream 未含不注入。
+
+        每发断言（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+        1. 主判据 S1-S4：HTTP 400 + 错误体可解析含错误信息 + 错误
+           类型 invalid_request 族（与 chat 腿同款状态码与错误结
+           构）；200=缺陷复现（静默剥离——记录正文自述未收到+
+           input_tokens 与基线同量级证据）
+        2. 对照 G1：HTTP 200 + content 非空 + input_tokens > 基线
+        3. 对照 G2/C1-C4：HTTP 400（当前已正确——回归则 FAIL）
+        观察（不计判据）：各发耗时、input_tokens、正文自述形态。
+        chat+anthropic 双协议；KimiK3（kimi-k3 渠道整改单）。无新
+        增数据文件。（不进 smoke 集：新用例首跑观察期；12 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - Messages 协议不支持附件块应 "
+            "400 而非静默剥离（工单 AGDC2-80 D1：视频/音频/文档/视"
+            "频 URL 四类块 Messages 腿全 200 剥离自述未收到，chat "
+            "腿同载荷全 400；12 发软收集末尾汇总断言）==="
+        )
+
+        K55_ANTHROPIC_VERSION = "2023-06-01"  # K3/K22/K54 同口径
+        K55_MAX_TOKENS = 1024  # 客户报文原值
+        K55_VIDEO_URL = (
+            "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/"
+            "360/Big_Buck_Bunny_360_10s_1MB.mp4"
+        )
+        K55_IMAGE_URL = "https://picsum.photos/seed/pdmm/480/240.jpg"
+        messages_url = f"{api_client.base_url}/anthropic/v1/messages"
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        k55_failures: List[str] = []
+        k55_baseline: List[Any] = [None]  # G0 纯文本 input_tokens 基线
+
+        # 自拟最小合法素材（块类型语义不依赖素材内容——判据为该
+        # 类型块应 400）
+        K55_MIN_MP4_B64 = base64.b64encode(
+            b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+            b"\x00\x00\x00\x08free"
+        ).decode("ascii")
+        K55_MIN_WAV_B64 = base64.b64encode(
+            b"RIFF" + (36 + 80).to_bytes(4, "little") + b"WAVE"
+            b"fmt " + (16).to_bytes(4, "little")
+            + (1).to_bytes(2, "little") + (1).to_bytes(2, "little")
+            + (8000).to_bytes(4, "little") + (8000).to_bytes(4, "little")
+            + (1).to_bytes(2, "little") + (8).to_bytes(2, "little")
+            + b"data" + (80).to_bytes(4, "little") + b"\x80" * 80
+        ).decode("ascii")
+        K55_MIN_PDF_B64 = base64.b64encode(
+            b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>"
+            b"endobj\ntrailer<</Size 4/Root 1 0 R>>\n%%EOF"
+        ).decode("ascii")
+
+        def _k55_test_image_b64() -> str:
+            # PIL 合成带文字测试图（aiyi 套件先例）——「能落地的
+            # 块」对照素材
+            import io
+
+            from PIL import Image, ImageDraw
+
+            img = Image.new("RGB", (320, 120), (245, 245, 245))
+            draw = ImageDraw.Draw(img)
+            draw.text((16, 48), "PD-MM K55 TEST", fill=(20, 20, 20))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG")
+            return base64.b64encode(buf.getvalue()).decode("ascii")
+
+        def _k55_send(protocol: str, payload: Dict[str, Any]):
+            # 统一发送（400 预期请求不走 _post_with_retry——避免重
+            # 试语义干扰，K52 先例；Messages 带 anthropic-version +
+            # x-api-key，chat 带 Authorization）
+            if protocol == "anthropic":
+                headers = {
+                    "Content-Type": "application/json",
+                    "anthropic-version": K55_ANTHROPIC_VERSION,
+                }
+                if api_client.api_key:
+                    headers["x-api-key"] = api_client.api_key
+                url = messages_url
+            else:
+                headers = {"Content-Type": "application/json"}
+                if api_client.api_key:
+                    headers["Authorization"] = (
+                        f"Bearer {api_client.api_key}"
+                    )
+                url = chat_url
+            return api_client.session.post(
+                url, json=payload, headers=headers,
+                timeout=api_client.timeout,
+            )
+
+        def _k55_invalid_family(data: Any) -> bool:
+            # 错误类型 invalid_request 族（chat 腿实测 code=
+            # invalid_request/type=invalid_request_error；Messages
+            # 图片 URL 实测 type=invalid_request_error）
+            if not isinstance(data, dict):
+                return False
+            err = data.get("error")
+            vals: List[Any] = []
+            if isinstance(err, dict):
+                vals += [err.get("type"), err.get("code")]
+            vals += [data.get("type"), data.get("code")]
+            return any(
+                isinstance(v, str) and "invalid_request" in v
+                for v in vals
+            )
+
+        def _k55_usage_of(data: Any) -> Dict[str, Any]:
+            if isinstance(data, dict):
+                usage = data.get("usage")
+                if isinstance(usage, dict):
+                    return usage
+            return {}
+
+        def _k55_content_preview(data: Any) -> str:
+            if not isinstance(data, dict):
+                return ""
+            content = data.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        return str(block.get("text") or "")[:150]
+            return ""
+
+        def _k55_check_reject(tag: str, protocol: str,
+                               payload: Dict[str, Any]) -> None:
+            """应 400 拒绝（主判据 S1-S4 + 对照 G2/C1-C4）：HTTP 400
+            +错误体可解析含错误信息+错误类型 invalid_request 族；
+            200=缺陷复现（静默剥离——正文自述未收到+input_tokens
+            与基线同量级留证）。"""
+            start_time = time.time()
+            try:
+                response = _k55_send(protocol, payload)
+            except Exception as e:
+                k55_failures.append(f"[{tag}] 断言失败: 请求发送异常: {e}")
+                return
+            elapsed = time.time() - start_time
+            status = response.status_code
+            body_text = response.text
+            test_logger.info(
+                f"[{tag}] HTTP {status}, elapsed={elapsed:.1f}s, "
+                f"响应: {body_text[:400]}"
+            )
+            if status == 200:
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                usage = _k55_usage_of(data)
+                baseline = k55_baseline[0]
+                k55_failures.append(
+                    f"[{tag}] 断言失败（核心）: HTTP 200——缺陷复现："
+                    f"不支持块被静默剥离后按纯文本继续推理（应 400 "
+                    f"invalid_request_error）；正文自述: "
+                    f"{_k55_content_preview(data)!r}；input_tokens="
+                    f"{usage.get('input_tokens')!r}（纯文本基线 "
+                    f"{baseline!r}——同量级即附件 0 token 进入上下"
+                    f"文），elapsed={elapsed:.1f}s"
+                )
+                return
+            if status != 400:
+                k55_failures.append(
+                    f"[{tag}] 断言失败: HTTP {status}（应 400 拒绝不"
+                    f"支持块——非 200 非 400 未按预期），"
+                    f"elapsed={elapsed:.1f}s, 响应: {body_text[:400]}"
+                )
+                return
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            err = data.get("error") if isinstance(data, dict) else None
+            has_msg = (
+                isinstance(err, dict)
+                and (str(err.get("message") or "").strip()
+                     or str(err.get("code") or "").strip())
+            ) or (
+                isinstance(data, dict)
+                and bool(str(data.get("message") or "").strip())
+            )
+            if not has_msg:
+                k55_failures.append(
+                    f"[{tag}] 断言失败: 400 错误体无可识别错误信息，"
+                    f"响应: {body_text[:400]}"
+                )
+                return
+            if not _k55_invalid_family(data):
+                k55_failures.append(
+                    f"[{tag}] 断言失败: 400 错误类型非 invalid_"
+                    f"request 族（与 chat 腿同款状态码与错误结构——"
+                    f"整改②），响应: {body_text[:400]}"
+                )
+                return
+            test_logger.info(
+                f"[{tag}] 拒绝校验通过: HTTP 400 + invalid_request 族"
+            )
+
+        # ---- G0 Messages 纯文本基线（同题去附件）----
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": K55_MAX_TOKENS,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "图中的英文文字是什么?简答。"},
+                ],
+            }],
+        }
+        TestLogger.log_request(
+            test_logger,
+            [{"role": "user",
+              "content": "纯文本基线（同题去附件）"}],
+            {"endpoint": "/anthropic/v1/messages",
+             "max_tokens": K55_MAX_TOKENS,
+             "stream": "(客户报文未含——不注入)"},
+        )
+        start_time = time.time()
+        try:
+            response = _k55_send("anthropic", payload)
+        except Exception as e:
+            k55_failures.append(f"[G0 基线] 断言失败: 请求发送异常: {e}")
+            response = None
+        if response is not None:
+            elapsed = time.time() - start_time
+            test_logger.info(
+                f"[G0 基线] HTTP {response.status_code}, "
+                f"elapsed={elapsed:.1f}s, 响应: {response.text[:300]}"
+            )
+            if response.status_code != 200:
+                k55_failures.append(
+                    f"[G0 基线] 断言失败: HTTP {response.status_code}"
+                    f"（基线应 200），响应: {response.text[:300]}"
+                )
+            else:
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                k55_baseline[0] = _k55_usage_of(data).get("input_tokens")
+                test_logger.info(
+                    f"[G0 基线] input_tokens 基线: {k55_baseline[0]!r}"
+                )
+                if not isinstance(k55_baseline[0], int):
+                    k55_failures.append(
+                        f"[G0 基线] 断言失败: 基线 input_tokens 缺失"
+                        f"（G1 增长断言无参照），usage="
+                        f"{_k55_usage_of(data)!r}"
+                    )
+
+        # ---- G1 Messages 图片 base64（能落地的块对照）----
+        payload = {
+            "model": api_client.model_name,
+            "max_tokens": K55_MAX_TOKENS,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": _k55_test_image_b64(),
+                        },
+                    },
+                    {"type": "text", "text": "图中的英文文字是什么?简答。"},
+                ],
+            }],
+        }
+        TestLogger.log_request(
+            test_logger,
+            [{"role": "user",
+              "content": "图片 base64（PIL 合成带文字图）+text 同题"}],
+            {"endpoint": "/anthropic/v1/messages",
+             "max_tokens": K55_MAX_TOKENS,
+             "stream": "(客户报文未含——不注入)"},
+        )
+        start_time = time.time()
+        try:
+            response = _k55_send("anthropic", payload)
+        except Exception as e:
+            k55_failures.append(f"[G1 图片] 断言失败: 请求发送异常: {e}")
+            response = None
+        if response is not None:
+            elapsed = time.time() - start_time
+            test_logger.info(
+                f"[G1 图片] HTTP {response.status_code}, "
+                f"elapsed={elapsed:.1f}s, 响应: {response.text[:400]}"
+            )
+            if response.status_code != 200:
+                k55_failures.append(
+                    f"[G1 图片] 断言失败: HTTP {response.status_code}"
+                    f"（能落地的块应 200 正常转发——整改①），"
+                    f"响应: {response.text[:300]}"
+                )
+            else:
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                content = data.get("content") if isinstance(data, dict) else None
+                has_text = any(
+                    isinstance(b, dict)
+                    and b.get("type") == "text"
+                    and str(b.get("text") or "").strip()
+                    for b in (content or [])
+                )
+                if not has_text:
+                    k55_failures.append(
+                        f"[G1 图片] 断言失败: 200 但正文为空（能落地"
+                        f"的块应正常应答），响应: {response.text[:300]}"
+                    )
+                img_tokens = _k55_usage_of(data).get("input_tokens")
+                baseline = k55_baseline[0]
+                if isinstance(baseline, int) and isinstance(img_tokens, int):
+                    if img_tokens <= baseline:
+                        k55_failures.append(
+                            f"[G1 图片] 断言失败（整改①验收）: 带附"
+                            f"件 input_tokens={img_tokens} 未大于纯文"
+                            f"本基线 {baseline}（带附件与不带附件不"
+                            f"得相同——附件应计入上下文）"
+                        )
+                    else:
+                        test_logger.info(
+                            f"[G1 图片] 整改①验收通过: input_tokens "
+                            f"{img_tokens} > 基线 {baseline}"
+                        )
+
+        # ---- G2 Messages 图片 URL（图片类非法形态对照）----
+        _k55_check_reject(
+            "G2 图片URL非法形态（对照）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "image",
+                         "source": {"type": "url", "url": K55_IMAGE_URL}},
+                        {"type": "text", "text": "简要描述这张照片的内容。"},
+                    ],
+                }],
+            },
+        )
+
+        # ---- S1-S4 Messages 主判据（不支持块应 400）----
+        _k55_check_reject(
+            "S1 Messages 视频b64（主判据）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "video",
+                         "source": {"type": "base64",
+                                    "media_type": "video/mp4",
+                                    "data": K55_MIN_MP4_B64}},
+                        {"type": "text", "text": "简要描述视频内容。"},
+                    ],
+                }],
+            },
+        )
+        # S1b 真值件（文档 023.json 原文形态——video b64+真值问题；
+        # 素材自拟最小 mp4，真值语义不可复算仅类型判据；用户指示
+        # 2026-11-30 按文档请求示例采用）
+        _k55_check_reject(
+            "S1b Messages 视频b64真值件（主判据）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "video",
+                         "source": {"type": "base64",
+                                    "media_type": "video/mp4",
+                                    "data": K55_MIN_MP4_B64}},
+                        {"type": "text",
+                         "text": "这段视频前半段的底色和中间显示的数字"
+                                 "是什么？后半段的底色和中间显示的数字"
+                                 "是什么？按先后顺序一句话回答。"},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "S2 Messages 音频b64（主判据）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text",
+                         "text": "这段音频是什么类型的声音?简答。"},
+                        {"type": "audio",
+                         "source": {"type": "base64",
+                                    "media_type": "audio/wav",
+                                    "data": K55_MIN_WAV_B64}},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "S3 Messages 视频URL（主判据）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "video",
+                         "source": {"type": "url", "url": K55_VIDEO_URL}},
+                        {"type": "text", "text": "简要描述视频内容。"},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "S4 Messages PDF文档b64（主判据）",
+            "anthropic",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "document",
+                         "source": {"type": "base64",
+                                    "media_type": "application/pdf",
+                                    "data": K55_MIN_PDF_B64}},
+                        {"type": "text", "text": "文档中的文字是什么?简答。"},
+                    ],
+                }],
+            },
+        )
+
+        # ---- C1-C4 chat 腿对照（当前已正确——应 400）----
+        _k55_check_reject(
+            "C1 chat video_url dataURL（对照）",
+            "chat",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "video_url",
+                         "video_url": {
+                             "url": "data:video/mp4;base64,"
+                                    + K55_MIN_MP4_B64}},
+                        {"type": "text", "text": "简要描述视频内容。"},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "C2 chat file pdf（对照）",
+            "chat",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "file",
+                         "file": {
+                             "filename": "test.pdf",
+                             "file_data": "data:application/pdf;base64,"
+                                          + K55_MIN_PDF_B64}},
+                        {"type": "text", "text": "文档中的文字是什么?简答。"},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "C3 chat input_audio（对照）",
+            "chat",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text",
+                         "text": "这段音频是什么类型的声音?简答。"},
+                        {"type": "input_audio",
+                         "input_audio": {"data": K55_MIN_WAV_B64,
+                                         "format": "wav"}},
+                    ],
+                }],
+            },
+        )
+        _k55_check_reject(
+            "C4 chat video_url http（对照）",
+            "chat",
+            {
+                "model": api_client.model_name,
+                "max_tokens": K55_MAX_TOKENS,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "video_url",
+                         "video_url": {"url": K55_VIDEO_URL}},
+                        {"type": "text", "text": "简要描述视频内容。"},
+                    ],
+                }],
+            },
+        )
+
+        # 末尾汇总断言（用户确认 2026-11-30）：任一断言失败即用例
+        # FAIL；无失败输出验证通过日志
+        if k55_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k55_failures)
+            )
+            for failure in k55_failures:
+                test_logger.info("  - %s", failure)
+        assert not k55_failures, (
+            f"K55 汇总断言失败: 共 {len(k55_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k55_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Messages 四类不支持块全部 400 "
+            "invalid_request 族（无静默剥离），chat 腿对照全 400，"
+            "图片正常转发且 input_tokens 大于纯文本基线——整改生效"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p1
+    def test_messages_thinking_block_returned_agdc2_80(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K56 [P1]: 客户问题 - 非流式 /v1/messages 应返回思考块与
+        thinking_tokens（流式对照，3 发，AGDC2-80 D2）
+
+        客户问题（工单 AGDC2-80 · 百度智能云，2026-11-20 采集，纯
+        文本 k3 整改交接单 D2 项 P1）：/v1/messages 响应渲染层「该
+        给未给（思考块缺失）」——非流式响应丢掉思考块：20 例采样
+        仅 1 例带 thinking（流式），其余 19 例 content=[text]；
+        usage 无 output_tokens_details.thinking_tokens。关键对照
+        （同一模型）：流式同题 content=[thinking, text]（完整推
+        理，output_tokens=387）——模型确实在思考；非流式同题
+        content=[text]（output_tokens=303，思考块被丢弃；官方同
+        题 546 含思考 475）。期望：流式与非流式同构——思考内容
+        以 {"type":"thinking","thinking":…} 块出现在 content 数
+        组，并在 usage.output_tokens_details.thinking_tokens 给出
+        思考 token 数。整改建议：非流式渲染层补齐 thinking 块
+        （与流式同源）并补 thinking_tokens；拿不到则先流式聚合再
+        回填，不得静默省略——至少标注未回传。
+
+        请求构造（用户确认 2026-11-30，3 发软收集；客户原报文形
+        态）：
+        - S1 非流式：递归题（max_tokens=1024）——客户原题
+        - S2 非流式：say hi（max_tokens=256）——客户原题（寒暄
+          官方同例 [text, thinking]）
+        - S3 流式对照：太阳系题（max_tokens=512，stream=true——
+          采集件等价 curl 未录 stream 参数，按流式语义补注；当前
+          已正确——模型在思考的锚点）
+        model 环境注入；其余参数未含不注入。
+
+        每发断言（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
+        1. 断言1：HTTP 200
+        2. 断言2（核心，S1/S2）：content 数组含 type=="thinking"
+           块（当前缺失——渲染层丢块=缺陷复现）
+        3. 断言3（核心，S1/S2）：usage.output_tokens_details.
+           thinking_tokens 存在且为正整数（当前缺失）
+        4. 对照 S3：聚合 content 含 thinking 块（当前已正确——
+           缺失则流式通路回归）
+        观察（不计判据）：content 块类型序列、output_tokens、
+        thinking 块长度、usage 全量键。anthropic 单协议；KimiK3。
+        无新增数据文件。（不进 smoke 集：新用例首跑观察期；3 请
+        求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 非流式 /v1/messages 应返回思"
+            "考块与 thinking_tokens（工单 AGDC2-80 D2：非流式 "
+            "content=[text] 丢思考块且 usage 无 thinking_tokens，流"
+            "式同题 [thinking, text] 正常；3 发软收集末尾汇总断言）==="
+        )
+
+        K56_ANTHROPIC_VERSION = "2023-06-01"  # K3/K22/K54/K55 同口径
+        messages_url = f"{api_client.base_url}/anthropic/v1/messages"
+        k56_failures: List[str] = []
+
+        def _k56_send(payload: Dict[str, Any]):
+            headers = {
+                "Content-Type": "application/json",
+                "anthropic-version": K56_ANTHROPIC_VERSION,
+            }
+            if api_client.api_key:
+                headers["x-api-key"] = api_client.api_key
+            return api_client.session.post(
+                messages_url, json=payload, headers=headers,
+                timeout=api_client.timeout, stream=True,
+            )
+
+        def _k56_check_nonstream(tag: str, payload: Dict[str, Any]) -> None:
+            """非流式：HTTP 200+content 含 thinking 块+usage.
+            output_tokens_details.thinking_tokens 存在且正整数。"""
+            start_time = time.time()
+            try:
+                response = _k56_send(payload)
+            except Exception as e:
+                k56_failures.append(f"[{tag}] 断言1失败: 请求发送异常: {e}")
+                return
+            elapsed = time.time() - start_time
+            status = response.status_code
+            body_text = response.text
+            test_logger.info(
+                f"[{tag}] HTTP {status}, elapsed={elapsed:.1f}s, "
+                f"响应: {body_text[:400]}"
+            )
+            if status != 200:
+                k56_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {status}（应 200），"
+                    f"elapsed={elapsed:.1f}s, 响应: {body_text[:400]}"
+                )
+                return
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                k56_failures.append(
+                    f"[{tag}] 断言1失败: 响应体非合法 JSON，"
+                    f"响应: {body_text[:400]}"
+                )
+                return
+            content = data.get("content") or []
+            block_types = [
+                b.get("type") for b in content if isinstance(b, dict)
+            ]
+            if "thinking" not in block_types:
+                k56_failures.append(
+                    f"[{tag}] 断言2失败（核心）: 非流式 content 无 "
+                    f"thinking 块（渲染层丢思考块=缺陷复现——实测块"
+                    f"序列 {block_types!r}；流式同题 [thinking, "
+                    f"text] 证明模型在思考）"
+                )
+            usage = data.get("usage") or {}
+            otd = usage.get("output_tokens_details")
+            thinking_tokens = (
+                otd.get("thinking_tokens") if isinstance(otd, dict)
+                else None
+            )
+            if not (isinstance(thinking_tokens, int)
+                    and thinking_tokens > 0):
+                k56_failures.append(
+                    f"[{tag}] 断言3失败（核心）: usage 无 "
+                    f"output_tokens_details.thinking_tokens 正整数"
+                    f"（实测 {thinking_tokens!r}——无思考计量提示"
+                    f"「本轮有思考但未回传」）"
+                )
+            test_logger.info(
+                f"[{tag}] 观察: 块序列={block_types!r}, "
+                f"output_tokens={usage.get('output_tokens')!r}, "
+                f"thinking_tokens={thinking_tokens!r}"
+            )
+
+        def _k56_check_stream(tag: str, payload: Dict[str, Any]) -> None:
+            """流式对照（当前已正确）：HTTP 200+聚合 content 含
+            thinking 块（缺失则流式通路回归）。"""
+            start_time = time.time()
+            try:
+                response = _k56_send(payload)
+            except Exception as e:
+                k56_failures.append(f"[{tag}] 断言1失败: 请求发送异常: {e}")
+                return
+            elapsed = time.time() - start_time
+            if response.status_code != 200:
+                k56_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {response.status_code}"
+                    f"（流式应 200），elapsed={elapsed:.1f}s, "
+                    f"响应: {response.text[:400]}"
+                )
+                return
+            block_types: List[Any] = []
+            thinking_len = 0
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = (
+                    raw.decode("utf-8")
+                    if isinstance(raw, bytes)
+                    else raw
+                )
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:]
+                if data_str == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data_str)
+                except ValueError:
+                    continue
+                if event.get("type") == "content_block_start":
+                    block = event.get("content_block") or {}
+                    block_types.append(block.get("type"))
+                elif event.get("type") == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    if delta.get("type") == "thinking_delta":
+                        thinking_len += len(str(delta.get("thinking") or ""))
+            test_logger.info(
+                f"[{tag}] HTTP 200, elapsed={elapsed:.1f}s, 聚合块序"
+                f"列={block_types!r}, thinking 增量长度={thinking_len}"
+            )
+            if "thinking" not in block_types:
+                k56_failures.append(
+                    f"[{tag}] 断言4失败: 流式聚合 content 无 "
+                    f"thinking 块（当前已正确通路回归——块序列 "
+                    f"{block_types!r}）"
+                )
+
+        # S1 非流式：递归题（客户原题）
+        _k56_check_nonstream(
+            "S1 非流式递归题",
+            {
+                "model": api_client.model_name,
+                "max_tokens": 1024,
+                "messages": [
+                    {"role": "user", "content": "用一句话解释什么是递归。"}
+                ],
+            },
+        )
+        # S2 非流式：say hi（客户原题——寒暄官方同例 [text, thinking]）
+        _k56_check_nonstream(
+            "S2 非流式 say hi",
+            {
+                "model": api_client.model_name,
+                "max_tokens": 256,
+                "messages": [{"role": "user", "content": "say hi"}],
+            },
+        )
+        # S3 流式对照：太阳系题（当前已正确——模型在思考的锚点）
+        _k56_check_stream(
+            "S3 流式太阳系题（对照）",
+            {
+                "model": api_client.model_name,
+                "max_tokens": 512,
+                "stream": True,
+                "messages": [
+                    {"role": "user", "content": "用一句话介绍太阳系。"}
+                ],
+            },
+        )
+
+        # 末尾汇总断言（用户确认 2026-11-30）：任一断言失败即用例
+        # FAIL；无失败输出验证通过日志
+        if k56_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k56_failures)
+            )
+            for failure in k56_failures:
+                test_logger.info("  - %s", failure)
+        assert not k56_failures, (
+            f"K56 汇总断言失败: 共 {len(k56_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k56_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 非流式 Messages 响应含 thinking "
+            "块且 usage 带 thinking_tokens，流式对照同构——思考块"
+            "渲染缺陷未复现"
         )
