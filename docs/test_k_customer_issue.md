@@ -4677,7 +4677,8 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 **断言**（软收集末尾汇总断言——任一断言失败即用例 FAIL）：
 1. 主判据 S1-S4：HTTP 400 + 错误体可解析含错误信息 + 错误类型 invalid_request 族（与 chat 腿同款状态码与错误结构——整改②）；200=缺陷复现（静默剥离——记录正文自述未收到+input_tokens 与基线同量级证据）
 2. 对照 G1：HTTP 200 + content 非空 + input_tokens > 基线（整改①验收断言）
-3. 对照 G2/C1-C4：HTTP 400（当前已正确——回归则 FAIL）
+3. 对照 G2（**观察发——降级不判**，用户确认 2026-11-30）：发送留证不计失败——beidiaoniu 校验层 400 invalid_request 为文档形态；token-bj11 走下载路径（picsum 不可达超时 500/可达 200 处理），行为差异记录
+4. 对照 C1-C4：HTTP 400 + 错误体可解析含错误信息（chat 腿错误结构留观察——本网关实测 Bad Request/decode_bad_request，与采集环境 invalid_request 族不同；invalid_request 族校验仅 Messages 主判据，2026-11-30 复测口径放宽，用户确认）
 4. 基线 G0：HTTP 200 且 input_tokens 可捕获（否则 G1 增长断言无参照记失败）
 
 **判定矩阵**：
@@ -4685,7 +4686,8 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 - S1-S4 HTTP 400 但错误体无信息/错误类型非 invalid_request 族 → FAIL
 - S1-S4 其他状态码 → FAIL（未按预期）
 - G1 非 200 / 正文空 / input_tokens ≤ 基线 → FAIL
-- G2/C1-C4 非 400 → FAIL（对照回归）
+- G2（观察发降级，用户确认 2026-11-30）：任意结果不判 FAIL——beidiaoniu 文档 400 为参照形态；token-bj11 下载路径差异（500 超时/200 处理）留证
+- C1-C4 非 400 / 错误体不可解析 → FAIL（对照回归；chat 错误结构留观察——invalid_request 族校验仅 Messages 主判据，2026-11-30 复测口径放宽，用户确认）
 - 全部通过 → PASS（整改部署后预期）
 
 **设计决策记录**：
@@ -4693,6 +4695,8 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 - **自拟最小合法素材**（用户确认）：块类型语义不依赖素材内容（判据是该类块应 400）——mp4 ftyp/free 盒、wav 44 字节头、最小 pdf 结构；图片 PIL 合成（aiyi 先例）
 - **真值件单列 S1b**（用户指示 2026-11-30 按文档请求示例采用）：文档 023.json 原文真值问题 text 保留——素材自拟最小 mp4，真值语义（4173/8296）不可复算，仅作类型判据（与同型 S1 同断言）
 - **input_tokens 增长断言**（整改①验收点）：同题带附件与不带附件 input_tokens 不得相同——G0 基线先行捕获
+- **chat 对照口径放宽**（用户确认 2026-11-30 复测）：C1-C4 断言为 400+错误体可解析——invalid_request 族校验仅 Messages 主判据（期望①明文 400 invalid_request_error）；本网关 chat 腿错误结构为 Bad Request/decode_bad_request/prefill_bad_request（与采集环境 invalid_request 族不同，非回归），留观察记录
+- **G2 降级为观察发**（用户确认 2026-11-30）：G2 不判 FAIL 仅留证——beidiaoniu 校验层 400 invalid_request 为文档形态；token-bj11 走下载路径（picsum 不可达超时 500/可达 200 处理）属环境行为差异；图片/视频 URL 保持 HTML 请求体原文，端点经 BASE_URL 环境注入（框架既有行为）
 - **400 预期不走 _post_with_retry**：避免重试语义干扰（K52 先例）
 - **P0**：静默改变语义——请求成功、内容却未进模型，客户拿到答非所问的结果且无任何信号（工单定级）
 - **不进 smoke 集**：新用例首跑观察期

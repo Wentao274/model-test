@@ -1265,11 +1265,15 @@ K36-K40、K42、K45-K55 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   最小 mp4，真值语义不可复算仅类型判据）。12 发软收集（用户
   确认 2026-11-30；报文结构照客户原文，base64 载荷自拟最小合
   法素材，图片 PIL 合成）：G0 纯文本基线、G1 图片 b64（应 200
-  且 input_tokens>基线）、G2 图片 URL（应 400）、S1/S1b-S4 视
+  且 input_tokens>基线）、G2 图片 URL（观察发降级不判——
+  beidiaoniu 文档 400；token-bj11 下载路径差异留证，用户确认
+  2026-11-30）、S1/S1b-S4 视
   频 b64/真值件视频 b64/音频 b64/视频 URL/PDF 文档 b64（主判
   据应 400+invalid_request 族；200=缺陷复现——记录自述未收到
   +tokens 同量级证据）、C1-C4 chat 腿 video_url dataURL/file
-  pdf/input_audio/video_url http（对照应 400）；末尾汇总断言任
+  pdf/input_audio/video_url http（对照应 400+错误体可解析——
+  chat 错误结构留观察，invalid_request 族校验仅 Messages 主判
+  据，2026-11-30 复测口径放宽）；末尾汇总断言任
   一失败即 FAIL。max_tokens=1024（客户原值）；model 环境注入；
   stream 未含不注入。KimiK3。无新增数据文件。（不进 smoke
   集：新用例首跑观察期；12 请求）
@@ -16469,7 +16473,10 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         - G0 Messages 纯文本基线（同题去附件——input_tokens 基线）
         - G1 Messages 图片 base64（能落地的块对照）：应 200 且
           input_tokens > 基线（整改①验收断言）
-        - G2 Messages 图片 URL（图片类非法形态对照）：应 400
+        - G2 Messages 图片 URL（图片类非法形态对照——观察发降级
+          不判，用户确认 2026-11-30：beidiaoniu 校验层 400 为文
+          档形态；token-bj11 走下载路径——不可达超时 500/可达
+          200 处理，行为差异留证）
         - S1-S4+S1b Messages 主判据：视频 b64/真值件视频 b64/音
           频 b64/视频 URL/PDF 文档 b64——应 400
         - C1-C4 chat 腿对照（当前已正确）：video_url data URL、
@@ -16483,7 +16490,15 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
            构）；200=缺陷复现（静默剥离——记录正文自述未收到+
            input_tokens 与基线同量级证据）
         2. 对照 G1：HTTP 200 + content 非空 + input_tokens > 基线
-        3. 对照 G2/C1-C4：HTTP 400（当前已正确——回归则 FAIL）
+        3. 对照 G2（观察发——降级不判，用户确认 2026-11-30）：
+           发送留证不计失败——beidiaoniu 校验层 400 invalid_
+           request 为文档形态；token-bj11 走下载路径（picsum 不
+           可达超时 500/可达 200 处理），行为差异记录
+        4. 对照 C1-C4：HTTP 400 + 错误体可解析含错误信息（chat 腿
+           错误结构留观察——本网关实测 Bad Request/decode_bad_
+           request，与采集环境 invalid_request 族不同；invalid_
+           request 族校验仅 Messages 主判据，2026-11-30 复测口径
+           放宽，用户确认）
         观察（不计判据）：各发耗时、input_tokens、正文自述形态。
         chat+anthropic 双协议；KimiK3（kimi-k3 渠道整改单）。无新
         增数据文件。（不进 smoke 集：新用例首跑观察期；12 请求）
@@ -16501,6 +16516,9 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/"
             "360/Big_Buck_Bunny_360_10s_1MB.mp4"
         )
+        # G2 图片 URL：保持 HTML 文档请求体原始 URL（用户确认
+        # 2026-11-30——图片/视频 URL 均按文档原文；端点经 BASE_URL
+        # 环境注入）
         K55_IMAGE_URL = "https://picsum.photos/seed/pdmm/480/240.jpg"
         messages_url = f"{api_client.base_url}/anthropic/v1/messages"
         chat_url = f"{api_client.api_prefix}/chat/completions"
@@ -16661,15 +16679,28 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                     f"响应: {body_text[:400]}"
                 )
                 return
-            if not _k55_invalid_family(data):
+            # invalid_request 族校验仅 Messages 主判据（期望①明文
+            # 400 invalid_request_error）；chat 腿对照仅要求 400+错
+            # 误体可解析——chat 错误结构为对照参照（本网关实测 Bad
+            # Request/decode_bad_request/prefill_bad_request，与采集
+            # 环境 invalid_request 族不同；2026-11-30 复测口径放
+            # 宽，用户确认），chat 错误结构留观察
+            if protocol == "anthropic" and not _k55_invalid_family(data):
                 k55_failures.append(
                     f"[{tag}] 断言失败: 400 错误类型非 invalid_"
                     f"request 族（与 chat 腿同款状态码与错误结构——"
                     f"整改②），响应: {body_text[:400]}"
                 )
                 return
+            if protocol == "chat":
+                test_logger.info(
+                    f"[{tag}] chat 对照错误结构观察: "
+                    f"{(err if isinstance(err, dict) else data)!r}"
+                )
             test_logger.info(
-                f"[{tag}] 拒绝校验通过: HTTP 400 + invalid_request 族"
+                f"[{tag}] 拒绝校验通过: HTTP 400"
+                + (" + invalid_request 族" if protocol == "anthropic"
+                   else "（chat 对照——错误结构观察）")
             )
 
         # ---- G0 Messages 纯文本基线（同题去附件）----
@@ -16802,23 +16833,52 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                             f"{img_tokens} > 基线 {baseline}"
                         )
 
-        # ---- G2 Messages 图片 URL（图片类非法形态对照）----
-        _k55_check_reject(
-            "G2 图片URL非法形态（对照）",
-            "anthropic",
-            {
-                "model": api_client.model_name,
-                "max_tokens": K55_MAX_TOKENS,
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "image",
-                         "source": {"type": "url", "url": K55_IMAGE_URL}},
-                        {"type": "text", "text": "简要描述这张照片的内容。"},
-                    ],
-                }],
-            },
+        # ---- G2 Messages 图片 URL（观察发——降级不判，用户确认
+        # 2026-11-30：beidiaoniu 校验层 400 invalid_request 为文档
+        # 形态；token-bj11 走下载路径——picsum 不可达超时 500、可达
+        # 则 200 处理，行为差异留证不计失败）----
+        TestLogger.log_request(
+            test_logger,
+            [{"role": "user",
+              "content": "图片 URL（picsum 原文——观察发降级）+text"}],
+            {"endpoint": "/anthropic/v1/messages",
+             "max_tokens": K55_MAX_TOKENS,
+             "stream": "(客户报文未含——不注入)"},
         )
+        try:
+            g2_start = time.time()
+            g2_response = _k55_send(
+                "anthropic",
+                {
+                    "model": api_client.model_name,
+                    "max_tokens": K55_MAX_TOKENS,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "image",
+                             "source": {"type": "url",
+                                        "url": K55_IMAGE_URL}},
+                            {"type": "text",
+                             "text": "简要描述这张照片的内容。"},
+                        ],
+                    }],
+                },
+            )
+            g2_elapsed = time.time() - g2_start
+            g2_usage: Dict[str, Any] = {}
+            try:
+                g2_usage = _k55_usage_of(g2_response.json())
+            except ValueError:
+                pass
+            test_logger.info(
+                f"[G2 图片URL（观察发）] HTTP {g2_response.status_code}, "
+                f"elapsed={g2_elapsed:.1f}s, usage={g2_usage!r}, "
+                f"响应: {g2_response.text[:400]}"
+            )
+        except Exception as e:
+            test_logger.info(
+                f"[G2 图片URL（观察发）] 请求发送异常（留观察不判）: {e}"
+            )
 
         # ---- S1-S4 Messages 主判据（不支持块应 400）----
         _k55_check_reject(
