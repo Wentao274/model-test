@@ -1226,10 +1226,14 @@ K36-K40、K42、K45-K54 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K
   失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体
   usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正
   整数且与响应头一致——响应头为写入量基准）；不请求、不校验
-  1h；写入通过后等 10 秒相同端点/鉴权/请求体回读——回读命中
-  usage.cache_read_input_tokens 须等于写入量；写入失败不回读；
-  验证短时可读性不验证完整 TTL。Chat 响应体字段镜像 Messages
-  同名（用户确认）；max_tokens=512（自拟——判据不依赖输出，K3
+  1h；写入通过后等 10 秒相同端点/鉴权/请求体回读——回读命中−
+  写入侧前置命中须等于写入量（命中字段 chat=prompt_tokens_
+  details.cached_tokens、anthropic=cache_read_input_tokens——
+  2026-11-30 复测实测口径）；写入失败不回读；
+  验证短时可读性不验证完整 TTL。Chat 响应体字段按复测实测取原
+  生字段（prompt_tokens_details.cache_write_tokens/cached_
+  tokens——初版镜像字段实测不存在，用户确认 2026-11-30 调
+  整）；max_tokens=512（自拟——判据不依赖输出，K3
   口径）；流式 Chat 附 stream_options.include_usage（协议必需）；
   四组软收集末尾汇总断言（任一断言失败即 FAIL）；预期当前
   FAIL（响应头缺失——缺陷复现），修复部署后转 PASS。KimiK3
@@ -15792,9 +15796,12 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         齐开发实测 probe prompt≈15710 规模，远超 1024 最小可缓存
         长度）；5m 指定=cache_control={"type":"ephemeral",
         "ttl":"5m"} 挂长文本块（用户确认双协议同构——Anthropic 挂
-        system 块、Chat 消息 content 块数组同构挂载）；Chat 响应体
-        字段镜像 Messages 同名（usage.cache_creation.ephemeral_5m_
-        input_tokens / usage.cache_read_input_tokens——用户确认）；
+        system 块、Chat 消息 content 块数组同构挂载）；响应体字段
+        按 2026-11-30 复测实测形态（chat 原生 prompt_tokens_
+        details.cache_write_tokens 写入计量/cached_tokens 回读命
+        中、anthropic cache_creation.ephemeral_5m_input_tokens/
+        cache_read_input_tokens——初版镜像 Messages 同名字段实测
+        不存在，用户确认 2026-11-30 调整）；
         max_tokens=512（自拟——判据不依赖输出内容，沿用 K3 口径）；
         流式 Chat 附 stream_options.include_usage=true（协议必需——
         流式读取 usage 的唯一通道，非行为参数）；模型名环境注入
@@ -15810,11 +15817,16 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
            存在且为正整数——缺失或非正整数=写入检查失败，跳过该组
            回读（客户判定口径「写入检查失败，已跳过回读」——当前
            缺陷形态即此，缺陷复现）
-        3. 断言3（可选）：响应体 usage.cache_creation.ephemeral_
-           5m_input_tokens 存在时须为正整数且与响应头一致（响应
-           头为写入量基准）；不存在仅观察不判
-        4. 断言4（回读）：回读 HTTP 200 且 usage.cache_read_
-           input_tokens == 写入量（响应头基准）
+        3. 断言3（可选）：响应体写入计量字段（chat=prompt_
+           tokens_details.cache_write_tokens、anthropic=cache_
+           creation.ephemeral_5m_input_tokens——2026-11-30 复测实
+           测形态）存在时须为正整数且与响应头一致（响应头为写入
+           量基准）；不存在仅观察不判
+        4. 断言4（回读）：回读 HTTP 200 且命中−写入侧前置命中
+           == 写入量（响应头基准；命中字段 chat=prompt_tokens_
+           details.cached_tokens、anthropic=cache_read_input_
+           tokens；口径=开发实测语义——回读命中含前置公共前缀
+           命中，15680−64=15616）
         观察（不计判据）：各组 usage 全文、写入/回读时长留证。
         预期当前 FAIL（响应头缺失——缺陷复现），nexus/SGLang 修
         复部署后转 PASS。（不进 smoke 集：新用例首跑观察期；8 请
@@ -16076,20 +16088,58 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 f"{write_amount}"
             )
 
+            # 写入侧前置命中（模板/系统公共前缀——2026-11-30 复测各组
+            # 实测均为 64）：回读命中−前置命中=真实新写入（开发实测
+            # 语义 15680−64=15616）；chat 取原生 prompt_tokens_
+            # details.cached_tokens、anthropic 取 cache_read_input_
+            # tokens；字段缺失按 0 计并留观察
+            if protocol == "chat":
+                write_details = write_usage.get("prompt_tokens_details")
+                pre_hit = (
+                    write_details.get("cached_tokens")
+                    if isinstance(write_details, dict)
+                    else None
+                )
+            else:
+                pre_hit = write_usage.get("cache_read_input_tokens")
+            if not isinstance(pre_hit, int) or pre_hit < 0:
+                test_logger.info(
+                    f"[{tag}] 写入侧前置命中字段缺失（按 0 计）: "
+                    f"raw={pre_hit!r}"
+                )
+                pre_hit = 0
+            else:
+                test_logger.info(f"[{tag}] 写入侧前置命中: {pre_hit}")
+
             # 断言3（可选）：响应体写入计量存在时须为正整数且与响应
-            # 头一致（响应头为写入量基准）
+            # 头一致（响应头为写入量基准）——chat 取原生
+            # prompt_tokens_details.cache_write_tokens（2026-11-30 复
+            # 测实测形态）；anthropic 取 cache_creation.ephemeral_5m_
+            # input_tokens
             body_write = None
-            cache_creation = write_usage.get("cache_creation")
-            if isinstance(cache_creation, dict):
-                body_write = cache_creation.get(
-                    "ephemeral_5m_input_tokens"
+            if protocol == "chat":
+                body_write = (
+                    write_details.get("cache_write_tokens")
+                    if isinstance(write_details, dict)
+                    else None
+                )
+                body_write_field = (
+                    "usage.prompt_tokens_details.cache_write_tokens"
+                )
+            else:
+                cache_creation = write_usage.get("cache_creation")
+                if isinstance(cache_creation, dict):
+                    body_write = cache_creation.get(
+                        "ephemeral_5m_input_tokens"
+                    )
+                body_write_field = (
+                    "usage.cache_creation.ephemeral_5m_input_tokens"
                 )
             if body_write is not None:
                 if not (isinstance(body_write, int) and body_write > 0):
                     k54_failures.append(
-                        f"[{tag}] 断言3失败: 响应体 usage.cache_"
-                        f"creation.ephemeral_5m_input_tokens="
-                        f"{body_write!r} 非正整数"
+                        f"[{tag}] 断言3失败: 响应体 {body_write_field}"
+                        f"={body_write!r} 非正整数"
                     )
                 elif body_write != write_amount:
                     k54_failures.append(
@@ -16131,24 +16181,41 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 f"usage={read_usage!r}"
             )
 
-            # 断言4（回读）：命中 Token 须等于写入量（响应头基准）
-            hit = read_usage.get("cache_read_input_tokens")
+            # 断言4（回读）：命中−写入侧前置命中须等于写入量（响应
+            # 头基准）——chat 取原生 prompt_tokens_details.cached_
+            # tokens、anthropic 取 cache_read_input_tokens（2026-11-30
+            # 复测实测形态）；口径=回读命中−前置命中==写入量（开发
+            # 实测语义：回读命中含前置公共前缀命中——15680−64=
+            # 15616）
+            if protocol == "chat":
+                read_details = read_usage.get("prompt_tokens_details")
+                hit = (
+                    read_details.get("cached_tokens")
+                    if isinstance(read_details, dict)
+                    else None
+                )
+                hit_field = "usage.prompt_tokens_details.cached_tokens"
+            else:
+                hit = read_usage.get("cache_read_input_tokens")
+                hit_field = "usage.cache_read_input_tokens"
             if not (isinstance(hit, int) and hit > 0):
                 k54_failures.append(
                     f"[{tag}] 断言4失败: 回读命中字段缺失或非正整数"
-                    f"——usage.cache_read_input_tokens={hit!r}（写入量"
-                    f"基准 {write_amount}），usage={read_usage!r}"
+                    f"——{hit_field}={hit!r}（写入量基准 "
+                    f"{write_amount}），usage={read_usage!r}"
                 )
                 return
-            if hit != write_amount:
+            net_hit = hit - pre_hit
+            if net_hit != write_amount:
                 k54_failures.append(
-                    f"[{tag}] 断言4失败: 回读命中 {hit} != 写入量 "
-                    f"{write_amount}（回读命中 Token 须等于写入量）"
+                    f"[{tag}] 断言4失败: 回读命中 {hit} − 前置命中 "
+                    f"{pre_hit} = {net_hit} != 写入量 {write_amount}"
+                    f"（口径：回读命中−写入侧前置命中须等于写入量）"
                 )
                 return
             test_logger.info(
-                f"[{tag}] 回读校验通过: 命中 {hit} == 写入量 "
-                f"{write_amount}"
+                f"[{tag}] 回读校验通过: 命中 {hit} − 前置命中 "
+                f"{pre_hit} = {net_hit} == 写入量 {write_amount}"
             )
 
         # 四组（chat/anthropic × 非流式/流式）——软收集，任一组失

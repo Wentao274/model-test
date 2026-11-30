@@ -2066,9 +2066,14 @@ TEST_CATEGORIES = {
                 "败，跳过该组回读——缺陷复现）；响应体 usage.cache_creation."
                 "ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致——响应"
                 "头为写入量基准）；不请求、不校验 1h；写入通过后等 10 秒相同端点/鉴"
-                "权/请求体回读——回读命中 usage.cache_read_input_tokens 须等于写入"
-                "量；写入失败不回读；验证短时可读性不验证完整 TTL 存活。Chat 响应体"
-                "字段镜像 Messages 同名（用户确认）；max_tokens=512（自拟——判据不"
+                "权/请求体回读——回读命中−写入侧前置命中须等于写入量（命中字段 "
+                "chat=prompt_tokens_details.cached_tokens、anthropic=cache_read_"
+                "input_tokens——2026-11-30 复测实测口径；前置命中=模板/系统公共前"
+                "缀，开发实测同语义 15680−64=15616）；写入失败不回读；验证短时可读"
+                "性不验证完整 TTL 存活。响应体字段按复测实测形态（chat 原生 "
+                "prompt_tokens_details.cache_write_tokens/cached_tokens、anthropic "
+                "cache_creation/cache_read——初版镜像 Messages 同名字段实测不存在，"
+                "用户确认 2026-11-30 调整）；max_tokens=512（自拟——判据不"
                 "依赖输出，K3 口径）；流式 Chat 附 stream_options.include_usage=true"
                 "（协议必需）；模型名环境注入（kimi-k3——开发方案实证于 kimi-k3 "
                 "SGLang usage 返回）；四组软收集末尾汇总断言（任一断言失败即 "
@@ -2076,7 +2081,7 @@ TEST_CATEGORIES = {
                 "PASS。KimiK3 单标记。无新增数据文件",
                 "cache_cold_write_ttl5m_header_agdc2_68",
                 "P0",
-                "5m 长文本冷写入应返回写入量响应头（存在且为正整数），写入量与响应体计量一致，相同请求回读命中应等于写入量",
+                "5m 长文本冷写入应返回写入量响应头（存在且为正整数），写入量与响应体计量一致，相同请求回读命中扣除前置命中后应等于写入量",
             ),
         ],
     },

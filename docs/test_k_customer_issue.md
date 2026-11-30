@@ -4592,28 +4592,28 @@ temperature 等未指定——不注入；**S1/S2 覆盖非流式与流式**（�
 **请求构造**（用户确认 2026-11-30，四组：双协议×非流式/流式）：
 - 长文本：随机 10 大写字母前缀（**每组独立生成**——防历史运行遗留缓存与跨组互命中，uuid 字节派生）+ 约 27k 字符中文填充（≈15.9k tokens——按中文保守 1.7 字符/token 折算，对齐开发实测 probe prompt≈15710 规模，远超 1024 最小可缓存长度）
 - 5m 指定：`cache_control={"type":"ephemeral","ttl":"5m"}` 挂长文本块——Anthropic 挂 `system` 块数组、Chat 挂 `messages[0]`（system 角色）content 块数组（用户确认双协议同构挂载）；user 消息为短句 "请回复：收到。"（判据不依赖输出）
-- Chat 响应体字段镜像 Messages 同名（用户确认）：写入计量 `usage.cache_creation.ephemeral_5m_input_tokens`、回读命中 `usage.cache_read_input_tokens`
+- 响应体字段按 2026-11-30 复测实测形态（初版镜像 Messages 同名字段实测不存在，用户确认 2026-11-30 调整）：Chat 取 OpenAI 原生字段——写入计量 `usage.prompt_tokens_details.cache_write_tokens`、回读命中 `usage.prompt_tokens_details.cached_tokens`；Anthropic 保持 `usage.cache_creation.ephemeral_5m_input_tokens` / `usage.cache_read_input_tokens`
 - `max_tokens=512`（自拟——判据不依赖输出内容，沿用 K3 口径）；流式 Chat 附 `stream_options.include_usage=true`（协议必需——流式读取 usage 的唯一通道，非行为参数）；Anthropic 流式 usage 取 message_start/message_delta 合并（K3 先例）
 - 模型名环境注入（kimi-k3——开发方案实证于 kimi-k3 SGLang usage 返回）；超时沿用全局（15.9k prefill 远小于 K3 的 11 万 tokens，无需加护）
 
 **断言**（每组四断言；四组软收集——任一组失败不中止后续组，末尾汇总断言，任一断言失败即用例 FAIL）：
 1. 写入 HTTP 200
 2. **核心**：响应头 `Msh-Usage-Cache-Write-Tokens-5m` 存在且为正整数——缺失或非正整数=写入检查失败，跳过该组回读（客户判定口径「写入检查失败，已跳过回读」——当前缺陷形态即此）
-3. 可选：响应体 `usage.cache_creation.ephemeral_5m_input_tokens` 存在时须为正整数且与响应头一致；不存在仅观察不判
-4. 回读 HTTP 200 且 `usage.cache_read_input_tokens` == 写入量（响应头基准）
+3. 可选：响应体写入计量字段（chat=`usage.prompt_tokens_details.cache_write_tokens`、anthropic=`usage.cache_creation.ephemeral_5m_input_tokens`）存在时须为正整数且与响应头一致；不存在仅观察不判
+4. 回读 HTTP 200 且 **命中−写入侧前置命中** == 写入量（响应头基准；命中字段 chat=`usage.prompt_tokens_details.cached_tokens`、anthropic=`usage.cache_read_input_tokens`；前置命中=写入响应同名字段值——开发实测语义：回读命中含前置公共前缀命中，15680−64=15616）
 
 **判定矩阵**：
 - 写入 HTTP 非 200 → FAIL（请求层异常）
 - 响应头缺失/非正整数 → FAIL（**缺陷复现——当前形态**，跳过该组回读）
 - 响应体写入计量存在但非正整数或与响应头不一致 → FAIL
-- 回读 HTTP 非 200 / 命中字段缺失 / 命中 != 写入量 → FAIL
+- 回读 HTTP 非 200 / 命中字段缺失 / 命中−前置命中 != 写入量 → FAIL
 - 四组全部通过 → PASS（修复部署后预期）
 
 **设计决策记录**：
 - **双协议双模式四组**（用户确认 2026-11-30）：Chat+Anthropic × 非流式/流式——开发方案两端点都加头，流式响应头在第一数据块前发出（可直接校验）
 - **每组独立随机前缀**：防历史运行遗留缓存与跨组互命中——各组写入均保证冷写入语义
 - **长文本规模对齐 probe**：27k 字符 ≈15.9k tokens（开发实测 prompt≈15710）——缓存写入为规模相关路径，过短可能不触发（K3 先例）
-- **镜像字段名**（用户确认）：Chat 响应体 cache_creation/cache_read 字段与 Messages 同名——两协议断言同构
+- **字段按复测实测形态**（2026-11-30 复测修正，用户确认）：初版按用户确认采用镜像 Messages 同名字段，实测 Chat 为 OpenAI 原生字段（`prompt_tokens_details.cache_write_tokens`/`cached_tokens`）——按实测调整；命中口径=回读命中−写入侧前置命中==写入量（各组前置命中 64=模板/系统公共前缀；开发实测同语义：15680−64=15616）
 - **include_usage 仅流式 Chat 附加**：协议必需（无之则流式无 usage 可读），非模型行为参数
 - **软收集四组**：一次运行产出全部 4 组证据（K46 先例）；写入失败跳过回读为客户判定口径
 - **不校验 1h / 不验证完整 TTL**：客户规格限定——仅 5m 短时可读性
