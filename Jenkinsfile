@@ -14,6 +14,8 @@ def selectedMarkerList() {
         ['MARKER_SKSN_AGDC2_57', 'sksn_agdc2_57'],
         ['MARKER_YQZL_AGDC2_75', 'yqzl_agdc2_75'],
         ['MARKER_AIYI_AGDC2_74', 'aiyi_agdc2_74'],
+        ['MARKER_SHJB_K31_AGDC2_87', 'shjb_k31_agdc2_87'],
+        ['MARKER_SHJB_K3_AGDC2_87', 'shjb_k3_agdc2_87'],
         ['MARKER_GLM52', 'GLM52'],
         ['MARKER_GLM53', 'GLM53'],
         ['MARKER_KIMIK3', 'KimiK3'],
@@ -37,7 +39,7 @@ def selectedMarkerList() {
 def markerDisplayText() {
     def selected = selectedMarkerList()
     if (params.MARKER_ALL || selected.isEmpty()) {
-        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、Y 类 yqzl_agdc2_75 与 AY 类 aiyi_agdc2_74)'
+        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74 与 JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87)'
     }
     return selected.join(', ')
 }
@@ -74,6 +76,8 @@ pipeline {
         booleanParam(name: 'MARKER_ZJXM_AGDC2_61', defaultValue: false, description: 'Z类测试 - 浙江讯盟工单 AGDC2-61 glm-5.3 功能对比报告失败场景 45 用例复现（42 失败场景预期遵循智谱官方行为；3 条官方基线异常守护预期遵循九章复测基线，20261116 复测报告补入；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_SKSN_AGDC2_57', defaultValue: false, description: 'S类测试 - 深空数能工单 AGDC2-57 kimi-k3 能力确认 38 用例（缓存写入/TTL/usage/响应头/OpenAI/Anthropic 六域；协议层硬断言 FAIL、能力层软断言记录差异；#17 TTL 过期验证为 slow_ttl 慢速用例约 5.5 分钟；不进 SPECIFIC_TEST，用户指定 2026-11-17）')
         booleanParam(name: 'MARKER_YQZL_AGDC2_75', defaultValue: false, description: 'Y类测试 - 杭州耘擎智联工单 AGDC2-75 kimi-k3 功能测试报告 239 用例重放（按报告实际请求参数原样重放，断言基准=报告场景期望与逐项判定；记录式判定项只记录不判，无期望/不适用项 skip；不进 SPECIFIC_TEST，同 Z/S 套件口径）')
+        booleanParam(name: 'MARKER_SHJB_K31_AGDC2_87', defaultValue: false, description: 'JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3.1-pro 报告 47 用例回放（报告请求体原文重放；通过项按实测响应断言、失败项按原因正向断言=缺陷复现；缓存 TTL 回读命中减前置命中==写入；403 无可用渠道即失败；6 评估条目 skip；会话结束生成源格式 MD 回放报告；不进 SPECIFIC_TEST，同 Y 套件口径）')
+        booleanParam(name: 'MARKER_SHJB_K3_AGDC2_87', defaultValue: false, description: 'JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3 报告 46 用例回放（同 shjb_k31 规格：报告请求体原文重放；通过项按实测响应断言、失败项按原因正向断言=缺陷复现；缓存 TTL 回读命中减前置命中==写入；403/400 参数被拒即失败；3 评估条目 skip；会话结束生成源格式 MD 回放报告；不进 SPECIFIC_TEST，同 Y 套件口径）')
         booleanParam(name: 'MARKER_AIYI_AGDC2_74', defaultValue: false, description: 'AY类测试 - API易工单 AGDC2-74 minimax-h3 视频生成接口 11 用例（multipart 提交/任务轮询/400 非法矩阵修复验证/并发限流 429/直链行为与过期；T11 直链过期慢用例经 AGDC2_74_LINK_EXPIRY 参数开启；生成任务成本约 8 个、典型时长 25-45 分钟）')
         booleanParam(name: 'MARKER_GLM52', defaultValue: false, description: 'GLM-5.2 模型缺陷相关用例（K套件按模型分组标记）')
         booleanParam(name: 'MARKER_GLM53', defaultValue: false, description: 'GLM-5.3 模型缺陷相关用例（K套件按模型分组标记）')

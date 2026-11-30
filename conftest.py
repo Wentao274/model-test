@@ -688,6 +688,10 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.sksn_agdc2_57)
         elif "test_yqzl_" in item.nodeid:
             item.add_marker(pytest.mark.yqzl_agdc2_75)
+        elif "test_shjb_k3_" in item.nodeid:
+            item.add_marker(pytest.mark.shjb_k3_agdc2_87)
+        elif "test_shjb_" in item.nodeid:
+            item.add_marker(pytest.mark.shjb_k31_agdc2_87)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -746,6 +750,29 @@ def pytest_collection_modifyitems(config, items):
     if not aiyi_explicit:
         items[:] = [i for i in items if "test_aiyi_agdc2_74" not in i.nodeid]
 
+    # shjb 套件（test_shjb_k31_agdc2_87.py）默认排除口径（用户指定
+    # 2026-11-30，同 L/Z/S/Y 套件双保险）：无显式点名时不收集 shjb
+    # 用例——仅当 -m 表达式含 shjb_k31_agdc2_87 或命令行显式指定该
+    # 文件/节点时收集（Jenkins 勾选 MARKER_SHJB_K31_AGDC2_87、本地
+    # -m shjb_k31_agdc2_87/指定路径均属显式；shjb 用例不进
+    # SPECIFIC_TEST，用户确认）。
+    shjb_explicit = "shjb_k31_agdc2_87" in markexpr or any(
+        "test_shjb_k31_agdc2_87" in str(a) for a in (config.args or [])
+    )
+    if not shjb_explicit:
+        items[:] = [i for i in items if "test_shjb_k31_agdc2_87" not in i.nodeid]
+
+    # shjb_k3 套件（test_shjb_k3_agdc2_87.py）默认排除口径（用户指定
+    # 2026-11-30，同 JB 套件双保险）：无显式点名时不收集——仅当 -m
+    # 表达式含 shjb_k3_agdc2_87 或命令行显式指定该文件/节点时收集
+    # （Jenkins 勾选 MARKER_SHJB_K3_AGDC2_87、本地 -m shjb_k3_agdc2_87/
+    # 指定路径均属显式；不进 SPECIFIC_TEST）。
+    shjb_k3_explicit = "shjb_k3_agdc2_87" in markexpr or any(
+        "test_shjb_k3_agdc2_87" in str(a) for a in (config.args or [])
+    )
+    if not shjb_k3_explicit:
+        items[:] = [i for i in items if "test_shjb_k3_agdc2_87" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -785,6 +812,14 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "yqzl_agdc2_75: Y类测试 - 杭州耘擎智联工单 AGDC2-75 kimi-k3 功能测试报告 239 用例重放（断言基准=报告场景期望与逐项判定）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "shjb_k31_agdc2_87: JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3.1-pro 报告 47 用例回放（通过项按实测断言、失败项正向断言缺陷复现、缓存 TTL 减前置命中口径）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "shjb_k3_agdc2_87: JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3 报告 46 用例回放（同 shjb_k31 规格：通过项按实测断言、失败项正向断言缺陷复现、缓存 TTL 减前置命中口径）",
     )
     config.addinivalue_line(
         "markers",
