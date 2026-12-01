@@ -1,0 +1,316 @@
+# -*- coding: utf-8 -*-
+"""北京九章 AGDC2-87 shjb_k31 套件 HTML/Markdown 报告生成器。
+
+构造口径同 base/zjxm_html_report.py：generate_reports(alluredir,
+records_path, out_dir, ...) 输入录制记录（tests 套件内存态经 conftest
+会话末导出 shjb_k31_records.json——dict 形态 {"records": [...],
+"skipped": n}）→ 输出 <out_dir>/shjb_k31_test_report_<ts>.html 与
+<out_dir>/shjb_k31_summary_<ts>.md。
+
+MD 按源报告结构（标题/测试结论/协议与判定标准/流水线汇总/需要关注的
+问题/各流水线用例详述+请求证据折叠），供 Jenkins 邮件提取；HTML 为
+同款内容的网页形态。
+离线重生成：python -m base.shjb_k31_html_report --alluredir <目录>
+[--records <json>] [--out-dir <目录>] --model <模型名> --base-url <接入点>
+"""
+
+import argparse
+import io
+import json
+import os
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+_CSS = """
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--card:#fff;--bd:#e7e5e4;--code:#f5f5f4;--p:#15803d;--f:#b91c1c;--n:#a16207}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.7 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;overflow-wrap:anywhere}
+main{max-width:1200px;margin:auto;padding:28px 18px}
+h1{font-size:25px;margin:0 0 6px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px}
+.meta,.muted{color:var(--mut)}.meta{overflow-wrap:anywhere}
+section,.card{background:var(--card);border:1px solid var(--bd);border-radius:9px;padding:20px;margin:18px 0}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.metric{padding:14px 18px;background:white;border:1px solid var(--bd);border-radius:8px}
+.metric b{display:block;font-size:28px}
+.PASS{color:var(--p)}.FAIL{color:var(--f)}
+.badge{display:inline-block;border:1px solid;border-radius:20px;padding:1px 9px;font-size:12px;white-space:nowrap}
+.badge.PASS{color:var(--p)}.badge.FAIL{color:var(--f)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 9px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+th{background:var(--code);font-size:12px;color:var(--mut);font-weight:600}
+pre{white-space:pre-wrap;word-break:break-all;background:var(--code);border:1px solid var(--bd);border-radius:6px;padding:10px;font-size:12px;max-height:340px;overflow:auto}
+code{background:var(--code);border-radius:4px;padding:1px 4px}
+details{border:1px solid var(--bd);border-radius:6px;padding:8px 12px;margin:8px 0;background:var(--code)}
+summary{cursor:pointer;color:var(--mut)}
+"""
+
+_TITLE = "# 北京九章kimi-k3.1-pro文本 / kimi-k3.1 模型测试报告（AGDC2-87 回放）"
+_BATCH = "- 测试批次：AGDC2-87 报告回放（tests/test_shjb_k31_agdc2_87.py）"
+_STANDARD = "- 测试标准：kimi-k3.1-pro V6（源报告口径）"
+
+
+def _esc(s: Any) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def load_records(path: str) -> Dict[str, Any]:
+    """读取 records JSON（dict {"records": [...], "skipped": n}；兼容纯 list）。"""
+    if not path or not os.path.exists(path):
+        return {"records": [], "skipped": 0}
+    with io.open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return {"records": data, "skipped": 0}
+    return {"records": data.get("records") or [],
+            "skipped": data.get("skipped") or 0}
+
+
+def _by_pipeline(records: List[dict]) -> Dict[str, List[dict]]:
+    grouped: Dict[str, List[dict]] = {}
+    for r in records:
+        grouped.setdefault(r.get("pipeline") or "未分组", []).append(r)
+    return grouped
+
+
+def _hhmmss(iso_text: str) -> str:
+    try:
+        return datetime.fromisoformat(iso_text).strftime("%H:%M:%S")
+    except (TypeError, ValueError):
+        return "--:--:--"
+
+
+def _fmt_body(obj: Any, limit: int = 2000) -> str:
+    if obj is None:
+        return "(无)"
+    text = obj if isinstance(obj, str) else json.dumps(
+        obj, ensure_ascii=False, indent=2)
+    if len(text) > limit:
+        text = text[:limit] + f"\n...[折叠 {len(text) - limit} 字符]"
+    return text
+
+
+def build_markdown(records: List[dict], skipped: int, model_name: str,
+                   base_url: str, chip_name: str, engine: str) -> str:
+    """MD 按源报告结构。"""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    by_pipeline = _by_pipeline(records)
+    total = len(records)
+    passed = sum(1 for r in records if r.get("verdict") == "PASS")
+    failed = total - passed
+    lines: List[str] = []
+    lines.append(_TITLE)
+    lines.append("")
+    lines.append(f"- 测试时间：{now}（北京时间）")
+    lines.append(_BATCH)
+    lines.append(f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}")
+    lines.append(f"- 芯片平台：{chip_name}")
+    lines.append(f"- 推理框架：{engine}")
+    lines.append("")
+    lines.append("## 测试结论")
+    lines.append("")
+    lines.append(f"本次共包含 {len(by_pipeline)} 条流水线、{total} 个用例；其中 "
+                 f"{passed} 个通过、{failed} 个未通过（另有 {skipped} 个评估条目跳过——报告无逐请求记录）。")
+    lines.append("")
+    lines.append("## 协议与判定标准")
+    lines.append("")
+    lines.append(f"- Messages：支持；端点：{base_url}/anthropic/v1/messages")
+    lines.append(f"- Responses：支持；端点：{base_url}/v1/chat/completions")
+    lines.append(_STANDARD)
+    lines.append("- 模型：" + model_name)
+    lines.append("")
+    lines.append("## 流水线汇总")
+    lines.append("")
+    lines.append("| 流水线 | 执行结果 | 用例结果 | 测试时间 |")
+    lines.append("|---|---|---:|---|")
+    for pname, items in by_pipeline.items():
+        p_pass = sum(1 for x in items if x.get("verdict") == "PASS")
+        t0 = min(_hhmmss(x.get("started", "")) for x in items)
+        t1 = max(_hhmmss(x.get("finished", "")) for x in items)
+        lines.append(f"| {pname} | {'通过' if p_pass == len(items) else '部分用例未通过'} "
+                     f"| {p_pass}/{len(items)} | {t0} ～ {t1} |")
+    lines.append("")
+    bad = [r for r in records if r.get("verdict") != "PASS"]
+    if bad:
+        lines.append("## 需要关注的问题")
+        lines.append("")
+        for n, r in enumerate(bad, 1):
+            lines.append(f"{n}. **{r.get('title', '')}**（{r.get('pipeline', '')}）")
+            for f in (r.get("failures") or [])[:2]:
+                lines.append(f"   - {f}")
+        lines.append("")
+    for pn, (pname, items) in enumerate(by_pipeline.items(), 1):
+        lines.append(f"## {pn}. {pname}")
+        lines.append("")
+        for r in items:
+            verdict = r.get("verdict", "")
+            mark = "✅" if verdict == "PASS" else "❌"
+            lines.append(f"### {mark} {r.get('title', '')}")
+            lines.append("")
+            lines.append(f"**结论：{'通过' if verdict == 'PASS' else '未通过'}。**")
+            if r.get("failures"):
+                lines.append("")
+                lines.append("**原因：** " + "；".join(r["failures"]))
+            lines.append("")
+            for n, payload in enumerate(r.get("req_bodies") or [], 1):
+                body = _fmt_body(payload)
+                lines.append(f"<details><summary>请求 {n}（stream={r.get('stream')}）</summary>")
+                lines.append("")
+                lines.append("**请求体**（完整）：")
+                lines.append("")
+                lines.append("```json")
+                lines.append(body)
+                lines.append("```")
+                lines.append("")
+                lines.append("</details>")
+                lines.append("")
+            if r.get("reason"):
+                lines.append(f"> 源报告失败原因：{r['reason'][:300]}")
+                lines.append("")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def build_html(records: List[dict], skipped: int, model_name: str,
+               base_url: str, chip_name: str, engine: str) -> str:
+    """HTML 为同款内容的网页形态。"""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    by_pipeline = _by_pipeline(records)
+    total = len(records)
+    passed = sum(1 for r in records if r.get("verdict") == "PASS")
+    failed = total - passed
+    pipe_rows = []
+    for pname, items in by_pipeline.items():
+        p_pass = sum(1 for x in items if x.get("verdict") == "PASS")
+        t0 = min(_hhmmss(x.get("started", "")) for x in items)
+        t1 = max(_hhmmss(x.get("finished", "")) for x in items)
+        result = ("<span class='PASS'>通过</span>" if p_pass == len(items)
+                  else "<span class='FAIL'>部分用例未通过</span>")
+        pipe_rows.append(f"<tr><td>{_esc(pname)}</td><td>{result}</td>"
+                         f"<td>{p_pass}/{len(items)}</td>"
+                         f"<td>{t0} ～ {t1}</td></tr>")
+    focus_html = ""
+    bad = [r for r in records if r.get("verdict") != "PASS"]
+    if bad:
+        items_html = []
+        for n, r in enumerate(bad, 1):
+            fails = "".join(f"<li>{_esc(f)}</li>"
+                            for f in (r.get("failures") or [])[:2])
+            items_html.append(
+                f"<p>{n}. <b>{_esc(r.get('title', ''))}</b>"
+                f"（{_esc(r.get('pipeline', ''))}）<ul>{fails}</ul></p>")
+        focus_html = ("<section><h2>需要关注的问题</h2>"
+                      + "".join(items_html) + "</section>")
+    sections = []
+    for pn, (pname, items) in enumerate(by_pipeline.items(), 1):
+        case_html = []
+        for r in items:
+            verdict = r.get("verdict", "")
+            mark = "PASS" if verdict == "PASS" else "FAIL"
+            fail_html = ""
+            if r.get("failures"):
+                fail_html = ("<h3>原因</h3><pre>"
+                             + _esc("；".join(r["failures"])) + "</pre>")
+            req_html = []
+            for n, payload in enumerate(r.get("req_bodies") or [], 1):
+                req_html.append(
+                    f"<details><summary>请求 {n}（stream={_esc(r.get('stream'))}）</summary>"
+                    f"<pre>{_esc(_fmt_body(payload))}</pre></details>")
+            resp_html = ""
+            if r.get("resp_body") is not None:
+                resp_html = ("<h3>响应摘要（最后一轮）</h3><pre>"
+                             + _esc(_fmt_body(r["resp_body"], 1200)) + "</pre>")
+            reason_html = ""
+            if r.get("reason"):
+                reason_html = (f"<p class='muted'>源报告失败原因："
+                               f"{_esc(r['reason'][:300])}</p>")
+            case_html.append(
+                f"<div class='card'><h3>{_esc(r.get('title', ''))} "
+                f"<span class='badge {mark}'>"
+                f"{'通过' if verdict == 'PASS' else '未通过'}</span></h3>"
+                f"<p class='muted'>实测：HTTP "
+                f"{_esc(r.get('status') if r.get('status') is not None else '-')}"
+                f"，耗时 {_esc(r.get('elapsed') if r.get('elapsed') is not None else '-')}s</p>"
+                f"{fail_html}{''.join(req_html)}{resp_html}{reason_html}</div>")
+        sections.append(f"<section><h2>{pn}. {_esc(pname)}</h2>"
+                        + "".join(case_html) + "</section>")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>{_esc(_TITLE.lstrip('# '))}</title>
+<style>{_CSS}</style></head><body><main>
+<h1>{_esc(_TITLE.lstrip('# '))}</h1>
+<p class="meta">测试时间：{now} ｜ 芯片平台：{_esc(chip_name)} ｜ 模型：
+{_esc(model_name)} ｜ 推理框架：{_esc(engine)} ｜ 接入点：{_esc(base_url)}</p>
+<section><h2>测试结论</h2>
+<div class="metrics">
+<div class="metric"><b>{len(by_pipeline)}</b>流水线</div>
+<div class="metric"><b class="PASS">{passed}</b>通过</div>
+<div class="metric"><b class="FAIL">{failed}</b>未通过</div>
+<div class="metric"><b>{'全部通过' if failed == 0 else '未全部通过'}</b></div>
+</div>
+<p>本次共包含 {len(by_pipeline)} 条流水线、{total} 个用例；其中 {passed}
+个通过、{failed} 个未通过（另有 {skipped} 个评估条目跳过——报告无逐请求记录）。</p>
+<p class="muted">协议与判定标准：Messages {base_url}/anthropic/v1/messages；
+Responses {base_url}/v1/chat/completions；kimi-k3.1-pro V6（源报告口径）；
+模型 {model_name}</p></section>
+<section><h2>流水线汇总</h2>
+<table><tr><th>流水线</th><th>执行结果</th><th>用例结果</th><th>测试时间</th></tr>
+{''.join(pipe_rows)}
+</table></section>
+{focus_html}
+{''.join(sections)}
+</main></body></html>"""
+
+
+def generate_reports(alluredir: str, records_path: str,
+                     out_dir: str, model_name: str = "",
+                     base_url: str = "", chip_name: str = "",
+                     engine: str = "") -> Tuple[str, str]:
+    """生成 HTML + MD，返回 (html_path, md_path)。"""
+    data = load_records(records_path) if records_path else \
+        {"records": [], "skipped": 0}
+    records, skipped = data["records"], data["skipped"]
+    os.makedirs(out_dir, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    html_path = os.path.join(out_dir, f"shjb_k31_test_report_{ts}.html")
+    md_path = os.path.join(out_dir, f"shjb_k31_summary_{ts}.md")
+    html = build_html(records, skipped, model_name, base_url,
+                      chip_name, engine)
+    with io.open(html_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    md = build_markdown(records, skipped, model_name, base_url,
+                        chip_name, engine)
+    with io.open(md_path, "w", encoding="utf-8") as f:
+        f.write(md)
+    return html_path, md_path
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(
+        description="北京九章 AGDC2-87 shjb_k31 套件 HTML/Markdown 报告"
+                    "生成器（源报告结构，离线可重生成）")
+    p.add_argument("--alluredir", required=True,
+                   help="allure-results 目录")
+    p.add_argument("--records", default=None,
+                   help="请求录制记录 JSON（默认 alluredir 同级 "
+                        "shjb_k31_records.json）")
+    p.add_argument("--out-dir", default=".", help="输出目录（默认当前目录）")
+    p.add_argument("--model", default="", help="模型服务名")
+    p.add_argument("--base-url", default="", help="接入点 BASE_URL")
+    p.add_argument("--chip", default="", help="芯片平台")
+    p.add_argument("--engine", default="", help="推理框架")
+    args = p.parse_args(argv)
+    records = args.records or os.path.join(
+        os.path.dirname(os.path.abspath(args.alluredir)),
+        "shjb_k31_records.json")
+    html_path, md_path = generate_reports(
+        args.alluredir, records, args.out_dir,
+        model_name=args.model, base_url=args.base_url,
+        chip_name=args.chip, engine=args.engine)
+    print(f"HTML 报告: {html_path}")
+    print(f"Markdown 汇总: {md_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

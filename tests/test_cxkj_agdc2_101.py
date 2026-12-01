@@ -9,14 +9,15 @@ cxkj_agdc2_101_cases.json——程序化产物勿手工编辑）。每用例一�
 表格判定「观察项」仅记录不判。
 
 Jenkins：仅 marker 执行（不进 SPECIFIC_TEST——用户指定
-2026-11-30）。报告：会话结束生成 yqzl 样式 HTML 报告+MD 汇总至
-test_reports/<CHIP>/<MODEL_NAME>/。
+2026-11-30）。报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量
+请求录制 _CXKJ_RECORDER（内存态），conftest 会话末导出
+cxkj_records.json（alluredir 同级）并由 base/cxkj_html_report.py 生
+成 HTML+MD 至 --summary-report-dir（Jenkinsfile:
+${BUILD_OUTPUT_DIR}/allure-report）。
 """
 
 import json
-import os
 import time
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -30,8 +31,9 @@ with open(_CASES_PATH, encoding="utf-8") as _f:
     _CASES: List[Dict[str, Any]] = json.load(_f)
 _BY_IDX: Dict[int, Dict[str, Any]] = {c["idx"]: c for c in _CASES}
 
-_RESULTS: List[Dict[str, Any]] = []
-_API_INFO: Dict[str, str] = {}
+# 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
+# 导出 JSON 并生成 HTML/MD 报告（base/cxkj_html_report.py）。
+_CXKJ_RECORDER: List[Dict[str, Any]] = []
 
 
 # ---------------------------------------------------------------- 引擎
@@ -173,12 +175,38 @@ def _log(test_logger, case: Dict[str, Any], payload: Dict[str, Any]) -> None:
          "scene": f"[{case['xid']}] {case['title']}"})
 
 
+def _resp_summary(r: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """响应摘要（录制留证）：finish/块类型/usage/正文截断。"""
+    if r is None:
+        return None
+    return {
+        "status": r.get("status"),
+        "finish": r.get("finish"),
+        "block_types": r.get("block_types"),
+        "usage": r.get("usage"),
+        "content": (r.get("content") or "")[:600],
+        "reasoning": (r.get("reasoning") or "")[:300],
+        "text_head": (r.get("text") or "")[:400],
+    }
+
+
 def _finish(case: Dict[str, Any], failures: List[str],
-            started: datetime, test_logger) -> None:
-    _RESULTS.append({
-        "case": case, "status": "PASS" if not failures else "FAIL",
-        "failures": failures, "started": started,
-        "finished": datetime.now(),
+            payload: Optional[Dict[str, Any]],
+            r: Optional[Dict[str, Any]], test_logger) -> None:
+    """录制一条结果记录（内存态，会话末由 conftest 导出）并收口断言。"""
+    _CXKJ_RECORDER.append({
+        "xid": case["xid"],
+        "title": case["title"],
+        "protocol": case["protocol"],
+        "path": case["path"],
+        "expect": case["expect"],
+        "defect": case.get("defect", ""),
+        "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures,
+        "req_body": payload,
+        "resp_body": _resp_summary(r),
+        "status": (r or {}).get("status"),
+        "elapsed": round((r or {}).get("elapsed") or 0, 2),
     })
     if failures:
         for f in failures:
@@ -196,10 +224,8 @@ def _payload_of(case: Dict[str, Any], api_client: ModelAPIClient) -> Dict[str, A
 
 
 def _run_send(case: Dict[str, Any], api_client: ModelAPIClient,
-              test_logger) -> Dict[str, Any]:
-    if not _API_INFO:
-        _API_INFO["base"] = api_client.base_url
-        _API_INFO["model"] = api_client.model_name
+              test_logger) -> "tuple[Dict[str, Any], Dict[str, Any]]":
+    """构造 payload 并发送，返回 (payload, r)——payload 供录制留证。"""
     payload = _payload_of(case, api_client)
     stream = bool(payload.get("stream"))
     _log(test_logger, case, payload)
@@ -207,7 +233,7 @@ def _run_send(case: Dict[str, Any], api_client: ModelAPIClient,
     test_logger.info(
         f"[{case['xid']}] HTTP {r['status']}, elapsed={r['elapsed']:.1f}s, "
         f"usage={r['usage']!r}, 正文截200={r['content'][:200]!r}")
-    return r
+    return payload, r
 
 
 def _a_4xx(fail: List[str], tag: str, r: Dict[str, Any],
@@ -228,14 +254,15 @@ class TestCxkjAGDC2_101:
     def _run_4xx_case(self, api_client, test_logger, idx: int,
                       expect_note: str) -> None:
         case = _BY_IDX[idx]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             _a_4xx(fail, f"{case['xid']}", r, expect_note)
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_01_messages_field_missing(self, api_client, test_logger):
@@ -301,10 +328,11 @@ class TestCxkjAGDC2_101:
     def test_11_responses_stop_truncation(self, api_client, test_logger):
         """#44 Responses stop=["CC"] 应截断为 "AA"（实测未截断=缺陷）。"""
         case = _BY_IDX[11]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             if r["status"] != 200:
                 fail.append(f"[{case['xid']}] HTTP {r['status']}（应 200），"
                             f"响应: {r['text'][:300]}")
@@ -317,17 +345,18 @@ class TestCxkjAGDC2_101:
                         f"stop 参数被忽略；对照 Chat/Messages 的 stop 均正常）")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_12_partial_mode_prefix_continuation(self, api_client, test_logger):
         """附加 Partial Mode：assistant partial=true 应从 ```python 断点续写
         （实测 partial:true 被忽略从头生成并重复前缀=缺陷）。"""
         case = _BY_IDX[12]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             if r["status"] != 200:
                 fail.append(f"[{case['xid']}] HTTP {r['status']}（应 200），"
                             f"响应: {r['text'][:300]}")
@@ -342,17 +371,18 @@ class TestCxkjAGDC2_101:
                         f"略，模型从头生成并重复前缀；应从此断点续写）")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_13_ttl_1h_custom_effective(self, api_client, test_logger):
         """TTL-1：1h 档自定义 TTL 生效——响应回显 prompt_cache_options.ttl
         应 == "1h"（实测回显 5m=缺陷：1h 被静默改写为 5m）。"""
         case = _BY_IDX[13]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             if r["status"] != 200:
                 fail.append(f"[{case['xid']}] HTTP {r['status']}（应 200），"
                             f"响应: {r['text'][:300]}")
@@ -384,24 +414,27 @@ class TestCxkjAGDC2_101:
                         f"客户按 1h 规划的长会话成本优化拿不到且无报错提示）")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_14_ttl_5m_real_expiry(self, api_client, test_logger):
         """TTL-4：5m 档真实过期（静止 6min）——表格判定「观察项」：记录
         T+6min 首次访问 cached/write（不判 FAIL；实测仍命中=ttl 语义不严格）。"""
         case = _BY_IDX[14]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            w = _run_send(case, api_client, test_logger)
+            payload, w = _run_send(case, api_client, test_logger)
+            r = w
             if w["status"] != 200:
                 fail.append(f"[{case['xid']}] 写入 HTTP {w['status']}（应 200）")
             else:
                 test_logger.info(
                     f"[{case['xid']}] 写入完成，静止 360s 后首次回读……")
                 time.sleep(360)
-                rr = _run_send(case, api_client, test_logger)
+                payload, rr = _run_send(case, api_client, test_logger)
+                r = rr
                 pd = rr["usage"].get("prompt_tokens_details") or {}
                 test_logger.info(
                     f"[{case['xid']}] T+6min 回读: cached_tokens="
@@ -411,17 +444,18 @@ class TestCxkjAGDC2_101:
                     f"语义不严格）")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_15_multimodal_image_input(self, api_client, test_logger):
         """#99 多模态图片输入：期望 200 返回图片内容或 4xx 明确拒绝
         （实测 500=缺陷——非合理拒绝）。"""
         case = _BY_IDX[15]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             if r["status"] >= 500:
                 fail.append(
                     f"[{case['xid']}] HTTP {r['status']}（缺陷复现：官方声明"
@@ -430,7 +464,7 @@ class TestCxkjAGDC2_101:
                     f"响应: {r['text'][:300]}")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
     @pytest.mark.cxkj_agdc2_101
     def test_16_broken_image_tolerance(self, api_client, test_logger):
@@ -442,10 +476,11 @@ class TestCxkjAGDC2_101:
     def test_17_responses_stop_instruction(self, api_client, test_logger):
         """#44-Responses stop 指令（三协议对照保留）：同 #44 判据。"""
         case = _BY_IDX[17]
-        started = datetime.now()
         fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
         try:
-            r = _run_send(case, api_client, test_logger)
+            payload, r = _run_send(case, api_client, test_logger)
             if r["status"] != 200:
                 fail.append(f"[{case['xid']}] HTTP {r['status']}（应 200），"
                             f"响应: {r['text'][:300]}")
@@ -458,139 +493,5 @@ class TestCxkjAGDC2_101:
                         f"Responses 一路失效的三协议对照）")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
-        _finish(case, fail, started, test_logger)
+        _finish(case, fail, payload, r, test_logger)
 
-
-# ---------------------------------------------------------------- 报告生成
-
-_CSS = """
-:root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--card:#fff;--bd:#e7e5e4;--code:#f5f5f4;--p:#15803d;--f:#b91c1c;--n:#a16207}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.7 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;overflow-wrap:anywhere}
-main{max-width:1200px;margin:auto;padding:28px 18px}
-h1{font-size:25px;margin:0 0 6px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px}
-.meta,.muted{color:var(--mut)}.meta{overflow-wrap:anywhere}
-section,.card{background:var(--card);border:1px solid var(--bd);border-radius:9px;padding:20px;margin:18px 0}
-.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
-.metric{padding:14px 18px;background:white;border:1px solid var(--bd);border-radius:8px}
-.metric b{display:block;font-size:28px}
-.PASS{color:var(--p)}.FAIL{color:var(--f)}.REVIEW,.SKIP{color:var(--n)}
-.badge{display:inline-block;border:1px solid;border-radius:20px;padding:1px 9px;font-size:12px;white-space:nowrap}
-.badge.PASS{color:var(--p)}.badge.FAIL{color:var(--f)}.badge.SKIP{color:var(--n)}
-table{width:100%;border-collapse:collapse}
-th,td{padding:10px 9px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
-th{background:var(--code);font-size:12px;color:var(--mut);font-weight:600}
-pre{white-space:pre-wrap;word-break:break-all;background:var(--code);border:1px solid var(--bd);border-radius:6px;padding:10px;font-size:12px;max-height:340px;overflow:auto}
-code{background:var(--code);border-radius:4px;padding:1px 4px}
-"""
-
-
-def _esc(s: Any) -> str:
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
-
-
-def _render_html(results: List[Dict[str, Any]], path: str,
-                 info: Dict[str, str]) -> None:
-    total = len(results)
-    passed = sum(1 for r in results if r["status"] == "PASS")
-    failed = total - passed
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    rows = []
-    for r in results:
-        c = r["case"]
-        badge = ('<span class="badge PASS">通过</span>'
-                 if r["status"] == "PASS"
-                 else '<span class="badge FAIL">不通过</span>')
-        rows.append(
-            f"<tr><td>{_esc(c['xid'])}</td><td>{_esc(c['title'])}</td>"
-            f"<td>{_esc(c['protocol'])}</td><td>{_esc(c['path'])}</td>"
-            f"<td>{_esc(c['expect'])[:120]}</td><td>{badge}</td>"
-            f"<td>{_esc(c['defect'])[:120]}</td></tr>")
-    details = []
-    for r in results:
-        c = r["case"]
-        mark = "PASS" if r["status"] == "PASS" else "FAIL"
-        fail_html = ""
-        if r["failures"]:
-            fail_html = ("<h3>断言失败</h3><pre>"
-                         + _esc("\n".join(r["failures"])) + "</pre>")
-        details.append(
-            f"<section><h2>{_esc(c['xid'])} · {_esc(c['title'])} "
-            f"<span class='badge {mark}'>{'通过' if r['status'] == 'PASS' else '不通过'}</span></h2>"
-            f"<p class='muted'>期望结果：{_esc(c['expect'])} ｜ 实测结果："
-            f"{_esc(c['actual'])[:200]} ｜ 缺陷说明：{_esc(c['defect'])[:250]}</p>"
-            f"<h3>请求体</h3><pre>{_esc(json.dumps(c['payload'], ensure_ascii=False, indent=2)[:2000])}</pre>"
-            f"{fail_html}</section>")
-    html = f"""<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>AGDC2-101 辰希科技 P0 测试异常结果回放报告</title>
-<style>{_CSS}</style></head><body><main>
-<h1>AGDC2-101 辰希科技 P0 测试异常结果回放报告</h1>
-<p class="meta">测试时间：{now} ｜ 模型：{_esc(info['model'])} ｜ 接入点：{_esc(info['base'])} ｜ 套件：tests/test_cxkj_agdc2_101.py</p>
-<section><h2>测试结果统计</h2>
-<div class="metrics">
-<div class="metric"><b>{total}</b>用例总数</div>
-<div class="metric"><b class="PASS">{passed}</b>通过</div>
-<div class="metric"><b class="FAIL">{failed}</b>不通过</div>
-<div class="metric"><b>{'全部通过' if failed == 0 else '未全部通过'}</b>总体判定</div>
-</div></section>
-<section><h2>用例结果总览</h2>
-<table><tr><th>编号</th><th>检验项</th><th>协议</th><th>路径</th><th>期望结果</th><th>判定</th><th>缺陷说明</th></tr>
-{''.join(rows)}
-</table></section>
-{''.join(details)}
-</main></body></html>"""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(html)
-
-
-def _render_markdown(results: List[Dict[str, Any]], path: str,
-                     info: Dict[str, str]) -> None:
-    total = len(results)
-    passed = sum(1 for r in results if r["status"] == "PASS")
-    failed = total - passed
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    lines = [
-        "# AGDC2-101 辰希科技 P0 测试异常结果回放报告（MD 汇总）",
-        "",
-        f"- 测试时间：{now}",
-        f"- 测试模型：{info['model']}",
-        f"- 接入点：{info['base']}",
-        "",
-        "## 统计汇总",
-        "",
-        f"共 {total} 用例；通过 {passed}，不通过 {failed}。",
-        "",
-        "## 不通过用例",
-        "",
-    ]
-    for r in results:
-        if r["status"] != "PASS":
-            lines.append(f"1. **[{r['case']['xid']}] {r['case']['title']}**"
-                         f"（{r['case']['protocol']} {r['case']['path']}）")
-            for f in r["failures"][:2]:
-                lines.append(f"   - {f}")
-            lines.append("")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines))
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _cxkj_report_finalize(request):
-    yield
-    if not _RESULTS:
-        return
-    base = _API_INFO.get("base") or os.environ.get("BASE_URL", "")
-    model = _API_INFO.get("model") or os.environ.get("MODEL_NAME", "kimi-k3.1")
-    chip = os.environ.get("CHIP", "unknown-chip")
-    ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    out_dir = os.path.join("test_reports", chip, model, f"cxkj_agdc2_101_{ts}")
-    html_path = os.path.join(out_dir, f"test_report_cxkj_agdc2_101_{ts}.html")
-    md_path = os.path.join(out_dir, f"test_report_cxkj_agdc2_101_{ts}.md")
-    info = {"base": base, "model": model}
-    _render_html(_RESULTS, html_path, info)
-    _render_markdown(_RESULTS, md_path, info)
-    print(f"\n=== AGDC2-101 回放报告已生成: {html_path} / {md_path} ===")

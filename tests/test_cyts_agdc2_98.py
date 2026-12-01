@@ -37,12 +37,14 @@
   supports image input only"=缺陷复现）
 
 Jenkins：仅 marker 执行（不进 SPECIFIC_TEST——用户指定
-2026-11-30）。报告：会话结束按源结构生成 MD 回放报告至
-test_reports/<CHIP>/<MODEL_NAME>/。
+2026-11-30）。报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量
+请求录制 _CYTS_RECORDER（内存态），conftest 会话末导出
+cyts_records.json（alluredir 同级）并由 base/cyts_html_report.py 生成
+HTML+MD（MD 按源报告结构）至 --summary-report-dir（Jenkinsfile:
+${BUILD_OUTPUT_DIR}/allure-report）。
 """
 
 import json
-import os
 import time
 import uuid
 from datetime import datetime
@@ -53,8 +55,12 @@ import pytest
 from base.api_client import ModelAPIClient
 from base.logger import TestLogger
 
-_RESULTS: List[Dict[str, Any]] = []
-_API_INFO: Dict[str, str] = {}
+# 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
+# 导出 JSON 并生成 HTML/MD 报告（base/cyts_html_report.py）。
+_CYTS_RECORDER: List[Dict[str, Any]] = []
+# 最近一次收发的快照（_send 每次调用更新；_finish 录制时快照入记录——
+# 一用例多发送形态下保留最后一轮请求/响应留证）
+_LAST_EXCHANGE: Dict[str, Any] = {}
 _CACHE_WAIT_SECONDS = 10
 
 
@@ -66,6 +72,27 @@ def _url(endpoint: str, api_client: ModelAPIClient) -> str:
     if endpoint == "responses":
         return f"{api_client.api_prefix}/responses"
     return f"{api_client.api_prefix}/chat/completions"
+
+
+def _snapshot_exchange(endpoint: str, payload: Dict[str, Any],
+                       out: Dict[str, Any]) -> None:
+    """快照最近一次收发（_finish 录制时随记录留证）。"""
+    _LAST_EXCHANGE.clear()
+    _LAST_EXCHANGE.update({
+        "endpoint": endpoint,
+        "req_body": payload,
+        "resp_body": {
+            "status": out.get("status"),
+            "finish": out.get("finish"),
+            "block_types": out.get("block_types"),
+            "usage": out.get("usage"),
+            "content": (out.get("content") or "")[:600],
+            "reasoning": (out.get("reasoning") or "")[:300],
+            "text_head": (out.get("text") or "")[:400],
+        },
+        "status": out.get("status"),
+        "elapsed": round(out.get("elapsed") or 0, 2),
+    })
 
 
 def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
@@ -93,6 +120,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
         try:
             data = resp.json()
         except ValueError:
+            _snapshot_exchange(endpoint, payload, out)
             return out
         out["usage"] = data.get("usage") or {}
         if endpoint == "responses":
@@ -132,6 +160,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = choices[0].get("finish_reason")
                 if msg.get("tool_calls"):
                     out["tool_calls"] = msg["tool_calls"]
+        _snapshot_exchange(endpoint, payload, out)
         return out
     raw_lines = []
     for raw in resp.iter_lines():
@@ -191,6 +220,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = choices[0]["finish_reason"]
             if delta.get("tool_calls"):
                 out.setdefault("tool_calls", []).extend(delta["tool_calls"])
+    _snapshot_exchange(endpoint, payload, out)
     return out
 
 
@@ -362,10 +392,17 @@ def _cache_ttl_stream_check(case_tag: str, endpoint: str,
 # ---------------------------------------------------------------- 用例基座
 
 def _record(idx_title: str, failures: List[str], started: datetime) -> None:
-    status = "PASS" if not failures else "FAIL"
-    _RESULTS.append({"title": idx_title, "status": status,
-                     "failures": failures, "started": started,
-                     "finished": datetime.now()})
+    """录制一条用例结果（内存态，会话末由 conftest 导出）。"""
+    _CYTS_RECORDER.append({
+        "title": idx_title,
+        "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures,
+        "endpoint": _LAST_EXCHANGE.get("endpoint"),
+        "req_body": _LAST_EXCHANGE.get("req_body"),
+        "resp_body": _LAST_EXCHANGE.get("resp_body"),
+        "status": _LAST_EXCHANGE.get("status"),
+        "elapsed": _LAST_EXCHANGE.get("elapsed"),
+    })
 
 
 def _finish(title: str, failures: List[str], started: datetime,
@@ -798,62 +835,3 @@ class TestCytsAGDC2_98:
         _finish("E 视频理解能力", fail, started, test_logger)
 
 
-# ---------------------------------------------------------------- MD 报告
-
-def _render_report(results: List[Dict[str, Any]], path: str,
-                   info: Dict[str, str]) -> None:
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    total = len(results)
-    passed = sum(1 for r in results if r["status"] == "PASS")
-    failed = total - passed
-    lines = [
-        "# kimi-k3.1 测试报告-问题总结 回放报告（AGDC2-98）",
-        "",
-        f"- 测试时间：{now}（北京时间）",
-        f"- 测试批次：AGDC2-98 问题总结回放（tests/test_cyts_agdc2_98.py）",
-        f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}",
-        f"- 测试模型：{info['model']}",
-        "",
-        "## 总体结论",
-        "",
-        f"本次共包含 13 个失败用例回放；其中 {passed} 个通过、{failed} 个未通过。",
-        "",
-        "## 未通过用例",
-        "",
-    ]
-    for r in results:
-        if r["status"] != "PASS":
-            lines.append(f"1. **{r['title']}**")
-            for f in r["failures"][:3]:
-                lines.append(f"   - {f}")
-            lines.append("")
-    lines.append("## 用例明细")
-    lines.append("")
-    for r in results:
-        mark = "✅" if r["status"] == "PASS" else "❌"
-        lines.append(f"### {mark} {r['title']}")
-        lines.append("")
-        lines.append(f"**结论：{'通过' if r['status'] == 'PASS' else '未通过'}。**")
-        if r["failures"]:
-            lines.append("")
-            lines.append("**原因：** " + "；".join(r["failures"]))
-        lines.append("")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines))
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _cyts_report_finalize(request):
-    yield
-    if not _RESULTS:
-        return
-    base = _API_INFO.get("base") or os.environ.get("BASE_URL", "")
-    model = _API_INFO.get("model") or os.environ.get("MODEL_NAME", "kimi-k3.1-pro")
-    chip = os.environ.get("CHIP", "unknown-chip")
-    ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    path = os.path.join(
-        "test_reports", chip, model,
-        f"cyts_agdc2_98_{ts}", f"test_report_cyts_agdc2_98_{ts}.md")
-    _render_report(_RESULTS, path, {"base": base, "model": model})
-    print(f"\n=== AGDC2-98 回放报告已生成: {path} ===")

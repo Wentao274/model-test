@@ -18,9 +18,13 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - 403「无可用渠道」：即为用例失败（渠道未开通缺陷复现证据）；
 - 6 个评估子条目（报告「无逐请求记录」）：pytest.skip 标注。
 
-报告：会话结束按源 MD 结构生成回放报告（标题/测试结论/协议与判定
-标准/流水线汇总/需要关注的问题/各流水线用例详述+请求响应证据折
-叠），输出 test_reports/<CHIP>/<MODEL_NAME>/。
+报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
+_SHJB_K31_RECORDER（内存态），conftest 会话末导出
+shjb_k31_records.json（alluredir 同级）并由
+base/shjb_k31_html_report.py 生成 HTML+MD（MD 按源结构：标题/测试结
+论/协议与判定标准/流水线汇总/需要关注的问题/各流水线用例详述+请
+求响应证据折叠）至 --summary-report-dir（Jenkinsfile:
+${BUILD_OUTPUT_DIR}/allure-report）。
 
 端点修正（开发反馈+用户确认 2026-11-30）：报告「协议与判定标准」
 中 Responses 地址误写为 /v1/chat/completions——Responses 用例（协
@@ -31,7 +35,6 @@ messages is required」定性为端点错配伪影，修端点后按原正向断
 """
 
 import json
-import os
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -51,7 +54,11 @@ _BY_IDX: Dict[int, Dict[str, Any]] = {c["idx"]: c for c in _CASES}
 _SKIP_IDX = {33, 34, 35, 39, 40, 41}
 _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时回读）
 
-_RESULTS: List[Dict[str, Any]] = []
+# 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
+# 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
+_SHJB_K31_RECORDER: List[Dict[str, Any]] = []
+# 最近一次收发的快照（_send 每次调用更新；录制时快照入记录）
+_LAST_EXCHANGE: Dict[str, Any] = {}
 
 
 # ---------------------------------------------------------------- 引擎
@@ -62,6 +69,27 @@ def _url(endpoint: str, api_client: ModelAPIClient) -> str:
     if endpoint == "responses":
         return f"{api_client.api_prefix}/responses"
     return f"{api_client.api_prefix}/chat/completions"
+
+
+def _snapshot_exchange(endpoint: str, payload: Dict[str, Any],
+                       out: Dict[str, Any]) -> None:
+    """快照最近一次收发（录制时随记录留证）。"""
+    _LAST_EXCHANGE.clear()
+    _LAST_EXCHANGE.update({
+        "endpoint": endpoint,
+        "req_body": payload,
+        "resp_body": {
+            "status": out.get("status"),
+            "finish": out.get("finish"),
+            "block_types": out.get("block_types"),
+            "usage": out.get("usage"),
+            "content": (out.get("content") or "")[:600],
+            "reasoning": (out.get("reasoning") or "")[:300],
+            "text_head": (out.get("text") or "")[:400],
+        },
+        "status": out.get("status"),
+        "elapsed": round(out.get("elapsed") or 0, 2),
+    })
 
 
 def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
@@ -90,6 +118,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
         try:
             data = resp.json()
         except ValueError:
+            _snapshot_exchange(endpoint, payload, out)
             return out
         out["usage"] = data.get("usage") or {}
         if endpoint == "responses":
@@ -131,6 +160,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = choices[0].get("finish_reason")
                 if msg.get("tool_calls"):
                     out["tool_calls"] = msg["tool_calls"]
+        _snapshot_exchange(endpoint, payload, out)
         return out
     # 流式聚合
     raw_lines = []
@@ -191,6 +221,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = choices[0]["finish_reason"]
             if delta.get("tool_calls"):
                 out.setdefault("tool_calls", []).extend(delta["tool_calls"])
+    _snapshot_exchange(endpoint, payload, out)
     return out
 
 
@@ -542,14 +573,8 @@ def _post_for(idx: int):
     return table.get(idx)
 
 
-_API_INFO: Dict[str, str] = {}
-
-
 def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
     case = _BY_IDX[idx]
-    if not _API_INFO:
-        _API_INFO["base"] = api_client.base_url
-        _API_INFO["model"] = api_client.model_name
     if idx in _SKIP_IDX:
         pytest.skip(
             f"[{case['title']}] 报告「无逐请求记录」评估条目（结论：通过）"
@@ -574,11 +599,23 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
     except Exception as e:  # 引擎异常兜底记失败
         failures = [f"用例执行异常: {e}"]
         results = []
-    status = "PASS" if not failures else "FAIL"
-    _RESULTS.append({
-        "idx": idx, "case": case, "status": status,
-        "failures": failures, "started": started,
-        "finished": datetime.now(),
+    finished = datetime.now()
+    _SHJB_K31_RECORDER.append({
+        "idx": idx,
+        "title": case["title"],
+        "pipeline": case["pipeline"],
+        "stream": case.get("stream"),
+        "reason": case.get("reason", ""),
+        "conclusion": case.get("conclusion", ""),
+        "conclusion_text": case.get("conclusion_text", ""),
+        "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures,
+        "started": started.isoformat(timespec="seconds"),
+        "finished": finished.isoformat(timespec="seconds"),
+        "req_bodies": case.get("requests") or [],
+        "resp_body": _LAST_EXCHANGE.get("resp_body"),
+        "status": _LAST_EXCHANGE.get("status"),
+        "elapsed": _LAST_EXCHANGE.get("elapsed"),
     })
     if failures:
         for f in failures:
@@ -588,112 +625,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
         + "\n".join(f"  - {f}" for f in failures))
 
 
-# ------------------------------------------------------- MD 报告生成
-
-def _md_escape(text: str) -> str:
-    return text
-
-
-def _render_report(results: List[Dict[str, Any]], path: str,
-                   api_client_info: Dict[str, str]) -> None:
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    by_pipeline: Dict[str, List[Dict[str, Any]]] = {}
-    for r in results:
-        by_pipeline.setdefault(r["case"]["pipeline"], []).append(r)
-    total = len(results)
-    passed = sum(1 for r in results if r["status"] == "PASS")
-    failed = total - passed
-    skipped = len(_SKIP_IDX)
-    lines: List[str] = []
-    lines.append("# 北京九章kimi-k3.1-pro文本 / kimi-k3.1 模型测试报告（AGDC2-87 回放）")
-    lines.append("")
-    lines.append(f"- 测试时间：{now}（北京时间）")
-    lines.append("- 测试批次：AGDC2-87 报告回放（tests/test_shjb_k31_agdc2_87.py）")
-    lines.append(f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}")
-    lines.append("")
-    lines.append("## 测试结论")
-    lines.append("")
-    lines.append(f"本次共包含 {len(by_pipeline)} 条流水线、{total} 个用例；其中 "
-                 f"{passed} 个通过、{failed} 个未通过（另有 {skipped} 个评估条目跳过——报告无逐请求记录）。")
-    lines.append("")
-    lines.append("## 协议与判定标准")
-    lines.append("")
-    lines.append(f"- Messages：支持；端点：{api_client_info['base']}/anthropic/v1/messages")
-    lines.append(f"- Responses：支持；端点：{api_client_info['base']}/v1/chat/completions")
-    lines.append("- 测试标准：kimi-k3.1-pro V6（源报告口径）")
-    lines.append("- 模型：" + api_client_info["model"])
-    lines.append("")
-    lines.append("## 流水线汇总")
-    lines.append("")
-    lines.append("| 流水线 | 执行结果 | 用例结果 | 测试时间 |")
-    lines.append("|---|---|---:|---|")
-    for pname, items in by_pipeline.items():
-        p_pass = sum(1 for x in items if x["status"] == "PASS")
-        t0 = min(x["started"] for x in items).strftime("%H:%M:%S")
-        t1 = max(x["finished"] for x in items).strftime("%H:%M:%S")
-        lines.append(f"| {pname} | {'通过' if p_pass == len(items) else '部分用例未通过'} "
-                     f"| {p_pass}/{len(items)} | {t0} ～ {t1} |")
-    lines.append("")
-    bad = [r for r in results if r["status"] != "PASS"]
-    if bad:
-        lines.append("## 需要关注的问题")
-        lines.append("")
-        for n, r in enumerate(bad, 1):
-            lines.append(f"{n}. **{r['case']['title']}**（{r['case']['pipeline']}）")
-            for f in r["failures"][:2]:
-                lines.append(f"   - {f}")
-        lines.append("")
-    for pn, (pname, items) in enumerate(by_pipeline.items(), 1):
-        lines.append(f"## {pn}. {pname}")
-        lines.append("")
-        for r in items:
-            mark = "✅" if r["status"] == "PASS" else "❌"
-            lines.append(f"### {mark} {r['case']['title']}")
-            lines.append("")
-            lines.append(f"**结论：{'通过' if r['status'] == 'PASS' else '未通过'}。**")
-            if r["failures"]:
-                lines.append("")
-                lines.append("**原因：** " + "；".join(r["failures"]))
-            lines.append("")
-            for n, payload in enumerate(r["case"]["requests"], 1):
-                body = json.dumps(payload, ensure_ascii=False, indent=2)
-                if len(body) > 2000:
-                    body = body[:2000] + f"\n...[折叠 {len(body) - 2000} 字符]"
-                lines.append(f"<details><summary>请求 {n}（stream={r['case']['stream']}）</summary>")
-                lines.append("")
-                lines.append("**请求体**（完整）：")
-                lines.append("")
-                lines.append("```json")
-                lines.append(body)
-                lines.append("```")
-                lines.append("")
-                lines.append("</details>")
-                lines.append("")
-            if r["case"].get("reason"):
-                lines.append(f"> 源报告失败原因：{r['case']['reason'][:300]}")
-                lines.append("")
-    lines.append("")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines))
-
-
 # ------------------------------------------------------- 套件类
-
-@pytest.fixture(scope="session", autouse=True)
-def _shjb_report_finalize(request):
-    yield
-    if not _RESULTS:
-        return
-    base = _API_INFO.get("base") or os.environ.get("BASE_URL", "")
-    model = _API_INFO.get("model") or os.environ.get("MODEL_NAME", "kimi-k3.1")
-    chip = os.environ.get("CHIP", "unknown-chip")
-    ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    path = os.path.join(
-        "test_reports", chip, model,
-        f"shjb_k31_agdc2_87_{ts}", f"test_report_shjb_k31_agdc2_87_{ts}.md")
-    _render_report(_RESULTS, path, {"base": base, "model": model})
-    print(f"\n=== AGDC2-87 回放报告已生成: {path} ===")
 
 
 class TestShjbK31AGDC2_87:
