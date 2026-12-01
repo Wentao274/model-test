@@ -45,6 +45,7 @@ details{border:1px solid var(--bd);border-radius:6px;padding:8px 12px;margin:8px
 details>summary{cursor:pointer;color:var(--mut);font-weight:600}
 details>pre{margin-top:8px}
 .expect{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin:14px 0}
+.actual{background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:12px 16px;margin:14px 0}
 """
 
 
@@ -86,6 +87,51 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
         parts.append('-H "Authorization: Bearer $API_KEY"')
     parts.append(f"-d '{body}'")
     return " \\\n  ".join(parts)
+
+
+def _usage_highlights(usage: Any) -> str:
+    """提取 usage 中思考/缓存类要点（k=v 串，递归；无则空）。"""
+    hits: List[str] = []
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                lk = str(k).lower()
+                if any(t in lk for t in ("thinking", "reasoning", "cache",
+                                         "ephemeral")):
+                    if isinstance(v, (int, float, str)):
+                        hits.append(f"{k}={v}")
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    walk(usage or {})
+    return "，".join(hits)
+
+
+def _round_summary_line(rd: dict) -> str:
+    """一轮实测一行：HTTP/耗时/finish/块序列/usage 要点/正文或错误截。"""
+    status = rd.get("status")
+    parts = [f"HTTP {status if status is not None else '-'}"]
+    if rd.get("elapsed") is not None:
+        parts.append(f"{rd['elapsed']}s")
+    resp = rd.get("resp_body") or {}
+    if resp.get("finish") is not None:
+        parts.append(f"finish={resp['finish']}")
+    if resp.get("block_types"):
+        parts.append(f"块序列={resp['block_types']}")
+    hl = _usage_highlights(resp.get("usage"))
+    if hl:
+        parts.append(hl)
+    content = (resp.get("content") or "").strip()
+    if content:
+        parts.append(f"正文={content[:80]!r}")
+    elif status is not None and status != 200:
+        head = (resp.get("text_head") or "").strip()
+        if head:
+            parts.append(f"响应截={head[:100]!r}")
+    return "；".join(parts)
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
@@ -138,6 +184,23 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<pre>{_esc(_fmt_body(r.get('resp_body'), 1200))}</pre></details>")
         ref_text = (f"<p class='muted'>追溯：{_esc(r['ref'])}</p>"
                     if r.get("ref") else "")
+        # 实测结果可见块（逐轮 HTTP/耗时/finish/块序列/usage 要点/正文截）
+        # ——置于期望结果之前，与期望对照判定（用户反馈 2026-12-01）
+        case_rounds = r.get("rounds") or []
+        actual_lines = []
+        for n, rd in enumerate(case_rounds, 1):
+            scene = rd.get("scene", "") or rd.get("endpoint", "")
+            actual_lines.append(
+                f"轮次 {n} · {_esc(scene)}：{_esc(_round_summary_line(rd))}")
+        if not actual_lines and (r.get("status") is not None
+                                 or r.get("resp_body") is not None):
+            actual_lines.append(_esc(_round_summary_line({
+                "status": r.get("status"), "elapsed": r.get("elapsed"),
+                "resp_body": r.get("resp_body") or {}})))
+        actual_html = ""
+        if actual_lines:
+            actual_html = ("<div class='actual'><b>实测结果：</b><br>"
+                           + "<br>".join(actual_lines) + "</div>")
         # 期望结果置于实测（各轮次）之后，便于对照判定（用户确认
         # 2026-12-01）
         expect_html = ""
@@ -150,6 +213,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             f"{'通过' if verdict == 'PASS' else '未通过'}</span></h2>"
             f"{ref_text}"
             f"{''.join(rounds_html)}"
+            f"{actual_html}"
             f"{expect_html}"
             f"{fail_html}</section>")
     overall = '全部通过' if failed == 0 else '未全部通过'
@@ -223,21 +287,17 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         lines.append(f"### {mark} {r.get('title', '')}{ref}")
         lines.append("")
         lines.append(f"**结论：{'通过' if verdict == 'PASS' else '未通过'}。**")
-        # 全轮次一行摘要+逐轮 curl 复现（用户确认 2026-12-01；请求/响应
-        # 详情见 HTML）
+        # 实测结果（逐轮一行明细）+逐轮 curl 复现（用户反馈 2026-12-01；
+        # 请求/响应详情见 HTML）
         rounds = r.get("rounds") or []
         if rounds:
             lines.append("")
-            lines.append("**轮次：**")
+            lines.append("**实测结果：**")
             lines.append("")
             for n, rd in enumerate(rounds, 1):
-                status = (rd.get("status") if rd.get("status") is not None
-                          else "-")
-                elapsed = (rd.get("elapsed") if rd.get("elapsed") is not None
-                           else "-")
                 lines.append(f"- 轮次 {n} · {rd.get('scene', '') or rd.get('endpoint', '')}"
-                             f"（{rd.get('endpoint', '')}）：HTTP {status}，"
-                             f"{elapsed}s")
+                             f"（{rd.get('endpoint', '')}）："
+                             f"{_round_summary_line(rd)}")
                 lines.append("")
                 lines.append("  <details><summary>curl 复现</summary>")
                 lines.append("")
