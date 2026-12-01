@@ -696,6 +696,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.cyts_agdc2_98)
         elif "test_cxkj_" in item.nodeid:
             item.add_marker(pytest.mark.cxkj_agdc2_101)
+        elif "test_kimi_thinking_" in item.nodeid:
+            item.add_marker(pytest.mark.kimi_thinking_agdc2_114)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -799,6 +801,19 @@ def pytest_collection_modifyitems(config, items):
     if not cxkj_explicit:
         items[:] = [i for i in items if "test_cxkj_agdc2_101" not in i.nodeid]
 
+    # kimi_thinking 套件（test_kimi_thinking_agdc2_114.py）默认排除口径
+    # （用户指定 2026-12-01，同 CX 套件双保险）：无显式点名时不收集——
+    # 仅当 -m 表达式含 kimi_thinking_agdc2_114 或命令行显式指定该文件/
+    # 节点时收集（Jenkins 勾选 MARKER_KIMI_THINKING_AGDC2_114、本地
+    # -m kimi_thinking_agdc2_114/指定路径均属显式；不进 SPECIFIC_TEST，
+    # 用户指定）。
+    kimi_thinking_explicit = "kimi_thinking_agdc2_114" in markexpr or any(
+        "test_kimi_thinking_agdc2_114" in str(a) for a in (config.args or [])
+    )
+    if not kimi_thinking_explicit:
+        items[:] = [i for i in items
+                    if "test_kimi_thinking_agdc2_114" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -854,6 +869,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "cxkj_agdc2_101: CX类测试 - 辰希科技工单 AGDC2-101 P0 测试异常结果回放 17 用例（期望结果正向断言：4xx 校验/拒绝形态/Responses stop 截断/Partial 续写/TTL 语义/多模态容错——yqzl 逻辑与样式）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "kimi_thinking_agdc2_114: KT类测试 - Kimi K3.1 思考模式规则核验 AGDC2-114 48 用例（开发使用说明 4 条款×Chat/Messages/Responses 三接口全交叉：开启/关闭/档位/温度契约正向断言）",
     )
     config.addinivalue_line(
         "markers",
@@ -1351,6 +1370,53 @@ def _generate_cxkj_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_kimi_thinking_reports(terminalreporter, config, cfg, chip_name,
+                                    model_name):
+    """Kimi K3.1 思考模式规则核验套件报告：导出请求录制记录 JSON 并生成
+    HTML + 汇总 MD。
+
+    隔离口径（同 cxkj 套件，用户指定 2026-12-01）：本次运行无任何
+    test_kimi_thinking 节点时直接返回 None——不导入套件模块、不产生
+    任何输出，通用报告流程与未改动前完全一致；仅套件实际运行时才
+    生成。返回 (html_path, md_path)。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith(
+            "tests/test_kimi_thinking_agdc2_114")
+        for r in ran
+    ):
+        return None
+    from tests.test_kimi_thinking_agdc2_114 import _KIMI_THINKING_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    # 导出录制记录（供离线重生成与追溯）
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "kimi_thinking_records.json"
+    )
+    with open(records_path, "w", encoding="utf-8") as f:
+        json.dump(_KIMI_THINKING_RECORDER, f, ensure_ascii=False, indent=1)
+    from base.kimi_thinking_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_cyts_reports(terminalreporter, config, cfg, chip_name,
                            model_name):
     """词元探索 cyts 套件报告：导出请求录制记录 JSON 并生成 HTML + 汇总 MD。
@@ -1565,6 +1631,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     # 词元探索 cyts / 北京九章 shjb_k31/shjb_k3 套件报告（同口径
     # 2026-12-01）：纯套件运行顶替通用报告；混合运行时通用报告照旧，
     # 各套件 HTML/MD 额外追加。
+    # Kimi K3.1 思考模式规则核验 kimi_thinking 套件报告（用户指定
+    # 2026-12-01，同 cxkj 构造口径）：纯套件运行顶替通用报告；混合
+    # 运行时通用报告照旧，kimi_thinking HTML/MD 额外追加。
     lexin_report = None
     try:
         lexin_report = _generate_lexin_reports(
@@ -1599,6 +1668,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter, config, cfg, chip_name, model.get("name"))
     except Exception as e:
         terminalreporter.write_line(f"辰希科技 cxkj 套件报告生成失败: {e}")
+
+    kimi_thinking_report = None
+    try:
+        kimi_thinking_report = _generate_kimi_thinking_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"Kimi K3.1 思考模式规则核验套件报告生成失败: {e}")
 
     cyts_report = None
     try:
@@ -1662,12 +1739,18 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "北京九章 shjb_k3 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if kimi_thinking_report:
+            html_path, md_path = kimi_thinking_report
+            terminalreporter.write_sep(
+                "=", "Kimi K3.1 思考模式规则核验套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or yqzl_report
                 or cxkj_report or cyts_report or shjb_k31_report
-                or shjb_k3_report):
+                or shjb_k3_report or kimi_thinking_report):
             return
-        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/shjb 且无采集结果（如空跑）
-        # ——落到通用流程兜底
+        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/shjb/kimi_thinking 且无采集
+        # 结果（如空跑）——落到通用流程兜底
 
     # 使用公共报告生成器 (保留原有的 Markdown 报告)
     test_date = datetime.now().strftime("%Y-%m-%d")

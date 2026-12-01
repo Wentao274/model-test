@@ -1,0 +1,821 @@
+"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（48 用例）。
+
+来源：开发同步《Kimi K3.1 思考模式使用说明》（2026-12-01，K3 同规则，
+用户指定建套），适用于 Chat Completions（/v1/chat/completions）、
+Messages（/anthropic/v1/messages）与 Responses（/v1/responses）：
+1. 开启思考：默认开启，也可显式传入
+   {"thinking":{"type":"enabled"},"temperature":1.0}；即使同时传入
+   none 档位，显式开启仍然优先；
+2. 关闭思考：可显式传入 {"thinking":{"type":"disabled"},
+   "temperature":0.6}，也可只传 {"reasoning_effort":"none"}；显式
+   关闭时档位仍会经过校验，合法档位随后被忽略；
+3. 思考档位：三接口顶层 reasoning_effort 均接受 none/low/medium/
+   high/max；Responses 也可使用 reasoning.effort，Messages 也可使用
+   output_config.effort（后者还接受 xhigh）；顶层档位与接口原生档位
+   同时提供时，两者均须合法，以接口原生档位为准；
+4. 温度：temperature 可省略，由上游使用默认值；显式提供时，开启
+   思考只接受 1.0，关闭思考只接受 0.6；温度与最终思考模式不匹配，
+   或档位非法，均返回 HTTP 400。
+
+用例矩阵（48 = Chat 14 + Messages 17 + Responses 17，非流式单
+请求）：4 条款 × 3 接口全交叉 + 每接口「默认模式温度变体」2 例。
+判定口径：开 = HTTP 200 且（思考正文非空 ∨ 思考类 token>0——
+递归扫描 thinking/reasoning/thoughts 计数字段）；关 = HTTP 200
+且两者皆无；400 例仅断状态码，错误体全文留证不判文案。短提问
+控制时长；不注入规则未提及的参数（Messages max_tokens /
+Responses max_output_tokens 为协议结构字段按 cyts 口径固定
+4096）；model 环境注入。请求体套件内自建直发，不经全局采样注入
+链（同 cxkj/cyts/shjb 口径，无需豁免登记）。
+
+Jenkins：仅 marker 执行（不进 SPECIFIC_TEST，用户指定 2026-12-01）。
+报告构造同 cxkj 套件口径（用户指定 2026-12-01）：全量请求录制
+_KIMI_THINKING_RECORDER（内存态），conftest 会话末导出
+kimi_thinking_records.json（alluredir 同级）并由
+base/kimi_thinking_html_report.py 生成 HTML+MD 至
+--summary-report-dir（Jenkinsfile: ${BUILD_OUTPUT_DIR}/allure-report）。
+"""
+
+import json
+import time
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from base.api_client import ModelAPIClient
+
+# 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
+# 导出 JSON 并生成 HTML/MD 报告（base/kimi_thinking_html_report.py）。
+_KIMI_THINKING_RECORDER: List[Dict[str, Any]] = []
+
+_PROMPT = "1+1 等于几？请直接给出答案。"
+
+# ---------------------------------------------------------------- 引擎
+
+
+def _url(endpoint: str, api_client: ModelAPIClient) -> str:
+    if endpoint == "anthropic":
+        return f"{api_client.base_url}/anthropic/v1/messages"
+    if endpoint == "responses":
+        return f"{api_client.api_prefix}/responses"
+    return f"{api_client.api_prefix}/chat/completions"
+
+
+def _send(api_client: ModelAPIClient, endpoint: str,
+          payload: Dict[str, Any]) -> Dict[str, Any]:
+    """非流式单请求：按协议解析思考正文/正文/块序列/usage/finish。"""
+    headers = {"Content-Type": "application/json"}
+    if endpoint == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+    elif api_client.api_key:
+        headers["Authorization"] = f"Bearer {api_client.api_key}"
+    start = time.time()
+    resp = api_client.session.post(
+        _url(endpoint, api_client), json=payload, headers=headers,
+        timeout=api_client.timeout)
+    elapsed = time.time() - start
+    out: Dict[str, Any] = {
+        "status": resp.status_code, "headers": dict(resp.headers),
+        "text": resp.text, "usage": {}, "content": "", "reasoning": "",
+        "block_types": [], "finish": None, "elapsed": elapsed,
+        "json": None,
+    }
+    try:
+        data = resp.json()
+        out["json"] = data
+    except ValueError:
+        return out
+    out["usage"] = data.get("usage") or {}
+    if endpoint == "responses":
+        for item in data.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            itype = item.get("type")
+            out["block_types"].append(itype)
+            if itype == "message":
+                for blk in item.get("content") or []:
+                    if (isinstance(blk, dict)
+                            and blk.get("type") == "output_text"):
+                        out["content"] += str(blk.get("text") or "")
+            elif itype == "reasoning":
+                for blk in item.get("content") or []:
+                    if isinstance(blk, dict):
+                        out["reasoning"] += str(blk.get("text") or "")
+                out["reasoning"] += str(item.get("summary") or "")
+        out["finish"] = data.get("status")
+    elif endpoint == "anthropic":
+        for b in data.get("content") or []:
+            if isinstance(b, dict):
+                out["block_types"].append(b.get("type"))
+                if b.get("type") == "text":
+                    out["content"] += str(b.get("text") or "")
+                elif b.get("type") == "thinking":
+                    out["reasoning"] += str(b.get("thinking") or "")
+        out["finish"] = data.get("stop_reason")
+    else:
+        choices = data.get("choices") or []
+        if choices:
+            msg = choices[0].get("message") or {}
+            out["content"] = str(msg.get("content") or "")
+            out["reasoning"] = str(msg.get("reasoning_content") or "")
+            out["finish"] = choices[0].get("finish_reason")
+    return out
+
+
+def _think_tokens(usage: Any) -> int:
+    """递归扫描 usage 中思考类 token 计数（thinking/reasoning/thoughts）。"""
+    total = 0
+    if isinstance(usage, dict):
+        for k, v in usage.items():
+            lk = str(k).lower()
+            if (isinstance(v, (int, float))
+                    and any(t in lk for t in ("thinking", "reasoning",
+                                              "thoughts"))):
+                total += int(v)
+            else:
+                total += _think_tokens(v)
+    elif isinstance(usage, list):
+        total = sum(_think_tokens(x) for x in usage)
+    return total
+
+
+def _thinking_on(r: Dict[str, Any]) -> bool:
+    """思考开启判据：思考正文非空 或 思考类 token>0。"""
+    return (bool((r.get("reasoning") or "").strip())
+            or _think_tokens(r.get("usage")) > 0)
+
+
+def _resp_summary(r: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """响应摘要（录制留证）：finish/块类型/usage/正文截断。"""
+    if r is None:
+        return None
+    return {
+        "status": r.get("status"),
+        "finish": r.get("finish"),
+        "block_types": r.get("block_types"),
+        "usage": r.get("usage"),
+        "content": (r.get("content") or "")[:600],
+        "reasoning": (r.get("reasoning") or "")[:300],
+        "text_head": (r.get("text") or "")[:400],
+    }
+
+
+def _finish(case: Dict[str, Any], failures: List[str],
+            payload: Optional[Dict[str, Any]],
+            r: Optional[Dict[str, Any]], test_logger) -> None:
+    """录制一条结果记录（内存态，会话末由 conftest 导出）并收口断言。"""
+    _KIMI_THINKING_RECORDER.append({
+        "cid": case["cid"],
+        "rule": case["rule"],
+        "title": case["title"],
+        "protocol": case["protocol"],
+        "path": case["path"],
+        "expect": case["expect"],
+        "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures,
+        "req_body": payload,
+        "resp_body": _resp_summary(r),
+        "status": (r or {}).get("status"),
+        "elapsed": round((r or {}).get("elapsed") or 0, 2),
+    })
+    if failures:
+        for f in failures:
+            test_logger.info("  - %s", f)
+    assert not failures, (
+        f"[{case['cid']}] {case['title']} 断言失败 {len(failures)} 项:\n"
+        + "\n".join(f"  - {f}" for f in failures))
+
+
+def _payload(case: Dict[str, Any],
+             api_client: ModelAPIClient) -> Dict[str, Any]:
+    """构造请求体：协议结构字段 + 用例思考/温度参数 + model 注入。"""
+    p: Dict[str, Any] = {"model": api_client.model_name}
+    if case["protocol"] == "chat":
+        p["messages"] = [{"role": "user", "content": _PROMPT}]
+    elif case["protocol"] == "anthropic":
+        p["max_tokens"] = 4096
+        p["messages"] = [{"role": "user", "content": _PROMPT}]
+    else:
+        p["max_output_tokens"] = 4096
+        p["input"] = [{"role": "user", "content": _PROMPT}]
+    p.update(case["params"])
+    return p
+
+
+# ---------------------------------------------------------------- 用例矩阵
+# expect 文本即报告「期望结果」列；mode 为引擎判定分支：
+# on=200 且有思考 / off=200 且无思考 / 400=4xx 参数校验拒绝。
+
+_CASES: List[Dict[str, Any]] = [
+    # -------- Chat Completions（14）--------
+    {"cid": "C1", "rule": "规则1 开启思考·默认开启",
+     "title": "不带任何思考/温度参数（默认开启）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {}, "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：默认开启）"},
+    {"cid": "C2", "rule": "规则1 开启思考·显式开启",
+     "title": "thinking.type=enabled + temperature=1.0",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：显式开启标准形态）"},
+    {"cid": "C3", "rule": "规则1 开启思考·显式开启优先",
+     "title": "enabled+1.0 同时顶层 reasoning_effort=none（开启优先）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0,
+                "reasoning_effort": "none"},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：即使同时传入 none 档位，显式开启仍然优先）"},
+    {"cid": "C4", "rule": "规则2 关闭思考·显式关闭",
+     "title": "thinking.type=disabled + temperature=0.6",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭标准形态）"},
+    {"cid": "C5", "rule": "规则4 温度·可省略",
+     "title": "thinking.type=disabled 省略 temperature",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "disabled"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则4：temperature 可省略由上游默认）"},
+    {"cid": "C6", "rule": "规则2 关闭思考·顶层 none",
+     "title": "仅顶层 reasoning_effort=none",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"reasoning_effort": "none"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：只传 reasoning_effort=none 即关闭）"},
+    {"cid": "C7", "rule": "规则2 关闭思考·档位随后被忽略",
+     "title": "disabled+0.6 同时 reasoning_effort=low（合法档被忽略）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "low"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭时合法档位随后被忽略）"},
+    {"cid": "C8", "rule": "规则2 关闭思考·档位仍经校验",
+     "title": "disabled+0.6 同时 reasoning_effort=banana（非法档）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "banana"},
+     "mode": "400",
+     "expect": "HTTP 400（规则2+规则4：显式关闭时档位仍会经过校验，非法档拒绝）"},
+    {"cid": "C9", "rule": "规则3 思考档位·合法档",
+     "title": "顶层 reasoning_effort=max（合法档位枚举）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"reasoning_effort": "max"},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则3：顶层档位接受 none/low/medium/high/max）"},
+    {"cid": "C10", "rule": "规则3 思考档位·非法档",
+     "title": "顶层 reasoning_effort=banana（非法档位）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"reasoning_effort": "banana"},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：档位非法返回 400）"},
+    {"cid": "C11", "rule": "规则4 温度·开启不匹配",
+     "title": "enabled + temperature=0.6（开启只接受 1.0）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：开启思考显式温度只接受 1.0，不匹配拒绝）"},
+    {"cid": "C12", "rule": "规则4 温度·关闭不匹配",
+     "title": "disabled + temperature=1.0（关闭只接受 0.6）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 1.0},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：关闭思考显式温度只接受 0.6，不匹配拒绝）"},
+    {"cid": "C13", "rule": "规则4 温度·默认模式温度匹配",
+     "title": "默认开启（无思考参数）+ temperature=1.0",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则4：默认开启下温度 1.0 与模式匹配）"},
+    {"cid": "C14", "rule": "规则4 温度·默认模式温度不匹配",
+     "title": "默认开启（无思考参数）+ temperature=0.6",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：默认开启最终模式为思考，温度 0.6 不匹配拒绝）"},
+    # -------- Messages（17）--------
+    {"cid": "M1", "rule": "规则1 开启思考·默认开启",
+     "title": "不带任何思考/温度参数（默认开启）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {}, "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：默认开启）"},
+    {"cid": "M2", "rule": "规则1 开启思考·显式开启",
+     "title": "thinking.type=enabled + temperature=1.0",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：显式开启标准形态）"},
+    {"cid": "M3", "rule": "规则1 开启思考·显式开启优先",
+     "title": "enabled+1.0 同时原生 output_config.effort=none（开启优先）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0,
+                "output_config": {"effort": "none"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：显式开启优先于 none 档位）"},
+    {"cid": "M4", "rule": "规则2 关闭思考·显式关闭",
+     "title": "thinking.type=disabled + temperature=0.6",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭标准形态）"},
+    {"cid": "M5", "rule": "规则4 温度·可省略",
+     "title": "thinking.type=disabled 省略 temperature",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "disabled"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则4：temperature 可省略由上游默认）"},
+    {"cid": "M6", "rule": "规则2 关闭思考·顶层 none",
+     "title": "仅顶层 reasoning_effort=none",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"reasoning_effort": "none"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：只传 reasoning_effort=none 即关闭）"},
+    {"cid": "M7", "rule": "规则3 思考档位·Messages 原生档",
+     "title": "仅原生 output_config.effort=none",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"output_config": {"effort": "none"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则3：Messages 原生档位 none 即关闭）"},
+    {"cid": "M8", "rule": "规则2 关闭思考·档位随后被忽略",
+     "title": "disabled+0.6 同时 reasoning_effort=low（合法档被忽略）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "low"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭时合法档位随后被忽略）"},
+    {"cid": "M9", "rule": "规则2 关闭思考·档位仍经校验",
+     "title": "disabled+0.6 同时 reasoning_effort=banana（非法档）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "banana"},
+     "mode": "400",
+     "expect": "HTTP 400（规则2+规则4：显式关闭时档位仍会经过校验，非法档拒绝）"},
+    {"cid": "M10", "rule": "规则3 思考档位·Messages 专属 xhigh",
+     "title": "仅原生 output_config.effort=xhigh（Messages 还接受 xhigh）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"output_config": {"effort": "xhigh"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则3：output_config.effort 还接受 xhigh）"},
+    {"cid": "M11", "rule": "规则3 思考档位·以原生档位为准",
+     "title": "顶层 low + 原生 none（均合法，原生优先→关闭）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"reasoning_effort": "low",
+                "output_config": {"effort": "none"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则3：顶层与原生同时提供时以接口原生档位为准）"},
+    {"cid": "M12", "rule": "规则3 思考档位·双档均须合法（顶层非法）",
+     "title": "顶层 banana + 原生 low（顶层非法→拒绝）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"reasoning_effort": "banana",
+                "output_config": {"effort": "low"}},
+     "mode": "400",
+     "expect": "HTTP 400（规则3+规则4：顶层与原生同时提供时两者均须合法）"},
+    {"cid": "M13", "rule": "规则3 思考档位·双档均须合法（原生非法）",
+     "title": "顶层 low + 原生 banana（原生非法→拒绝）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"reasoning_effort": "low",
+                "output_config": {"effort": "banana"}},
+     "mode": "400",
+     "expect": "HTTP 400（规则3+规则4：顶层与原生同时提供时两者均须合法）"},
+    {"cid": "M14", "rule": "规则4 温度·开启不匹配",
+     "title": "enabled + temperature=0.6（开启只接受 1.0）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：开启思考显式温度只接受 1.0，不匹配拒绝）"},
+    {"cid": "M15", "rule": "规则4 温度·关闭不匹配",
+     "title": "disabled + temperature=1.0（关闭只接受 0.6）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 1.0},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：关闭思考显式温度只接受 0.6，不匹配拒绝）"},
+    {"cid": "M16", "rule": "规则4 温度·默认模式温度匹配",
+     "title": "默认开启（无思考参数）+ temperature=1.0",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则4：默认开启下温度 1.0 与模式匹配）"},
+    {"cid": "M17", "rule": "规则4 温度·默认模式温度不匹配",
+     "title": "默认开启（无思考参数）+ temperature=0.6",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "params": {"temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：默认开启最终模式为思考，温度 0.6 不匹配拒绝）"},
+    # -------- Responses（17）--------
+    {"cid": "R1", "rule": "规则1 开启思考·默认开启",
+     "title": "不带任何思考/温度参数（默认开启）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {}, "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：默认开启）"},
+    {"cid": "R2", "rule": "规则1 开启思考·显式开启",
+     "title": "thinking.type=enabled + temperature=1.0",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：显式开启标准形态）"},
+    {"cid": "R3", "rule": "规则1 开启思考·显式开启优先",
+     "title": "enabled+1.0 同时原生 reasoning.effort=none（开启优先）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 1.0,
+                "reasoning": {"effort": "none"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则1：显式开启优先于 none 档位）"},
+    {"cid": "R4", "rule": "规则2 关闭思考·显式关闭",
+     "title": "thinking.type=disabled + temperature=0.6",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭标准形态）"},
+    {"cid": "R5", "rule": "规则4 温度·可省略",
+     "title": "thinking.type=disabled 省略 temperature",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "disabled"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则4：temperature 可省略由上游默认）"},
+    {"cid": "R6", "rule": "规则2 关闭思考·顶层 none",
+     "title": "仅顶层 reasoning_effort=none",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning_effort": "none"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：只传 reasoning_effort=none 即关闭）"},
+    {"cid": "R7", "rule": "规则3 思考档位·Responses 原生档",
+     "title": "仅原生 reasoning.effort=none",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning": {"effort": "none"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则3：Responses 原生档位 none 即关闭）"},
+    {"cid": "R8", "rule": "规则2 关闭思考·档位随后被忽略",
+     "title": "disabled+0.6 同时 reasoning_effort=low（合法档被忽略）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "low"},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则2：显式关闭时合法档位随后被忽略）"},
+    {"cid": "R9", "rule": "规则2 关闭思考·档位仍经校验",
+     "title": "disabled+0.6 同时 reasoning_effort=banana（非法档）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 0.6,
+                "reasoning_effort": "banana"},
+     "mode": "400",
+     "expect": "HTTP 400（规则2+规则4：显式关闭时档位仍会经过校验，非法档拒绝）"},
+    {"cid": "R10", "rule": "规则3 思考档位·合法档",
+     "title": "仅原生 reasoning.effort=max（合法档位枚举）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning": {"effort": "max"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则3：Responses 原生档位合法枚举）"},
+    {"cid": "R11", "rule": "规则3 思考档位·以原生档位为准",
+     "title": "顶层 low + 原生 none（均合法，原生优先→关闭）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning_effort": "low",
+                "reasoning": {"effort": "none"}},
+     "mode": "off",
+     "expect": "HTTP 200 且无思考输出（规则3：顶层与原生同时提供时以接口原生档位为准）"},
+    {"cid": "R12", "rule": "规则3 思考档位·双档均须合法（顶层非法）",
+     "title": "顶层 banana + 原生 low（顶层非法→拒绝）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning_effort": "banana",
+                "reasoning": {"effort": "low"}},
+     "mode": "400",
+     "expect": "HTTP 400（规则3+规则4：顶层与原生同时提供时两者均须合法）"},
+    {"cid": "R13", "rule": "规则3 思考档位·双档均须合法（原生非法）",
+     "title": "顶层 low + 原生 banana（原生非法→拒绝）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning_effort": "low",
+                "reasoning": {"effort": "banana"}},
+     "mode": "400",
+     "expect": "HTTP 400（规则3+规则4：顶层与原生同时提供时两者均须合法）"},
+    {"cid": "R14", "rule": "规则4 温度·开启不匹配",
+     "title": "enabled + temperature=0.6（开启只接受 1.0）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "enabled"}, "temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：开启思考显式温度只接受 1.0，不匹配拒绝）"},
+    {"cid": "R15", "rule": "规则4 温度·关闭不匹配",
+     "title": "disabled + temperature=1.0（关闭只接受 0.6）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"thinking": {"type": "disabled"}, "temperature": 1.0},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：关闭思考显式温度只接受 0.6，不匹配拒绝）"},
+    {"cid": "R16", "rule": "规则4 温度·默认模式温度匹配",
+     "title": "默认开启（无思考参数）+ temperature=1.0",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"temperature": 1.0},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（规则4：默认开启下温度 1.0 与模式匹配）"},
+    {"cid": "R17", "rule": "规则4 温度·默认模式温度不匹配",
+     "title": "默认开启（无思考参数）+ temperature=0.6",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"temperature": 0.6},
+     "mode": "400",
+     "expect": "HTTP 400（规则4：默认开启最终模式为思考，温度 0.6 不匹配拒绝）"},
+]
+_BY_CID: Dict[str, Dict[str, Any]] = {c["cid"]: c for c in _CASES}
+
+
+# ---------------------------------------------------------------- 套件类
+
+class TestKimiThinkingAGDC2_114:
+    """AGDC2-114 Kimi K3.1 思考模式规则核验（48 用例）。"""
+
+    def _run_case(self, api_client, test_logger, cid: str) -> None:
+        case = _BY_CID[cid]
+        fail: List[str] = []
+        payload: Optional[Dict[str, Any]] = None
+        r: Optional[Dict[str, Any]] = None
+        try:
+            payload = _payload(case, api_client)
+            test_logger.info(
+                f"=== 测试开始: [{case['cid']}] {case['title']}（"
+                f"{case['protocol']} {case['path']}，{case['rule']}）===")
+            test_logger.info(
+                f"[{case['cid']}] 请求体: "
+                + json.dumps(payload, ensure_ascii=False))
+            r = _send(api_client, case["protocol"], payload)
+            test_logger.info(
+                f"[{case['cid']}] HTTP {r['status']}, "
+                f"elapsed={r['elapsed']:.1f}s, usage={r['usage']!r}, "
+                f"思考正文截100={r['reasoning'][:100]!r}, "
+                f"正文截100={r['content'][:100]!r}")
+            mode = case["mode"]
+            if mode == "400":
+                if not (400 <= r["status"] < 500):
+                    shape = ("500 服务端错误" if r["status"] >= 500
+                             else "2xx 静默接受")
+                    fail.append(
+                        f"[{case['cid']}] HTTP {r['status']}（期望 4xx——"
+                        f"{case['rule']}；实测{shape}），"
+                        f"响应: {r['text'][:300]}")
+            elif r["status"] != 200:
+                fail.append(
+                    f"[{case['cid']}] HTTP {r['status']}（期望 200——"
+                    f"{case['expect']}），响应: {r['text'][:300]}")
+            elif mode == "on" and not _thinking_on(r):
+                fail.append(
+                    f"[{case['cid']}] HTTP 200 但无思考输出（思考正文空、"
+                    f"思考类token={_think_tokens(r['usage'])}）——"
+                    f"{case['rule']} 预期开启思考")
+            elif mode == "off" and _thinking_on(r):
+                fail.append(
+                    f"[{case['cid']}] HTTP 200 但仍有思考输出（思考正文截80="
+                    f"{r['reasoning'][:80]!r}，思考类token="
+                    f"{_think_tokens(r['usage'])}）——{case['rule']} "
+                    f"预期关闭思考")
+        except Exception as e:
+            fail.append(f"用例执行异常: {e}")
+        _finish(case, fail, payload, r, test_logger)
+
+    # -------- Chat Completions（14）--------
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c01_default_thinking_on(self, api_client, test_logger):
+        """[C1] 规则1·默认开启：不带任何思考/温度参数 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C1")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c02_explicit_enabled_temp_1_0(self, api_client, test_logger):
+        """[C2] 规则1·显式开启：enabled+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C2")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c03_enabled_priority_over_none_effort(self, api_client,
+                                                   test_logger):
+        """[C3] 规则1·开启优先：enabled+1.0+reasoning_effort=none → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C3")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c04_disabled_temp_0_6(self, api_client, test_logger):
+        """[C4] 规则2·显式关闭：disabled+temperature=0.6 → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "C4")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c05_disabled_temp_omitted(self, api_client, test_logger):
+        """[C5] 规则4·温度省略：disabled 无 temperature → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "C5")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c06_top_reasoning_effort_none(self, api_client, test_logger):
+        """[C6] 规则2·顶层 none：仅 reasoning_effort=none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "C6")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c07_disabled_ignores_legal_effort(self, api_client, test_logger):
+        """[C7] 规则2·档位被忽略：disabled+0.6+effort=low → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "C7")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c08_disabled_still_validates_illegal_effort(
+            self, api_client, test_logger):
+        """[C8] 规则2·档位仍校验：disabled+0.6+effort=banana → 400。"""
+        self._run_case(api_client, test_logger, "C8")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c09_legal_effort_max(self, api_client, test_logger):
+        """[C9] 规则3·合法档位：reasoning_effort=max → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C9")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c10_illegal_effort_rejected(self, api_client, test_logger):
+        """[C10] 规则3·非法档位：reasoning_effort=banana → 400。"""
+        self._run_case(api_client, test_logger, "C10")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c11_enabled_temp_mismatch(self, api_client, test_logger):
+        """[C11] 规则4·开启温度不匹配：enabled+0.6 → 400。"""
+        self._run_case(api_client, test_logger, "C11")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c12_disabled_temp_mismatch(self, api_client, test_logger):
+        """[C12] 规则4·关闭温度不匹配：disabled+1.0 → 400。"""
+        self._run_case(api_client, test_logger, "C12")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c13_default_mode_temp_1_0(self, api_client, test_logger):
+        """[C13] 规则4·默认模式温度匹配：默认开启+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C13")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c14_default_mode_temp_0_6(self, api_client, test_logger):
+        """[C14] 规则4·默认模式温度不匹配：默认开启+temperature=0.6 → 400。"""
+        self._run_case(api_client, test_logger, "C14")
+
+    # -------- Messages（17）--------
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m01_default_thinking_on(self, api_client, test_logger):
+        """[M1] 规则1·默认开启：不带任何思考/温度参数 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "M1")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m02_explicit_enabled_temp_1_0(self, api_client, test_logger):
+        """[M2] 规则1·显式开启：enabled+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "M2")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m03_enabled_priority_over_none_effort(self, api_client,
+                                                   test_logger):
+        """[M3] 规则1·开启优先：enabled+1.0+output_config.effort=none → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "M3")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m04_disabled_temp_0_6(self, api_client, test_logger):
+        """[M4] 规则2·显式关闭：disabled+temperature=0.6 → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M4")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m05_disabled_temp_omitted(self, api_client, test_logger):
+        """[M5] 规则4·温度省略：disabled 无 temperature → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M5")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m06_top_reasoning_effort_none(self, api_client, test_logger):
+        """[M6] 规则2·顶层 none：仅 reasoning_effort=none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M6")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m07_native_output_config_effort_none(self, api_client,
+                                                  test_logger):
+        """[M7] 规则3·Messages 原生档：output_config.effort=none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M7")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m08_disabled_ignores_legal_effort(self, api_client, test_logger):
+        """[M8] 规则2·档位被忽略：disabled+0.6+effort=low → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M8")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m09_disabled_still_validates_illegal_effort(
+            self, api_client, test_logger):
+        """[M9] 规则2·档位仍校验：disabled+0.6+effort=banana → 400。"""
+        self._run_case(api_client, test_logger, "M9")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m10_native_xhigh_effort(self, api_client, test_logger):
+        """[M10] 规则3·Messages 专属：output_config.effort=xhigh → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "M10")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m11_native_effort_priority(self, api_client, test_logger):
+        """[M11] 规则3·以原生为准：顶层 low+原生 none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "M11")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m12_dual_effort_top_illegal(self, api_client, test_logger):
+        """[M12] 规则3·双档均须合法：顶层 banana+原生 low → 400。"""
+        self._run_case(api_client, test_logger, "M12")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m13_dual_effort_native_illegal(self, api_client, test_logger):
+        """[M13] 规则3·双档均须合法：顶层 low+原生 banana → 400。"""
+        self._run_case(api_client, test_logger, "M13")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m14_enabled_temp_mismatch(self, api_client, test_logger):
+        """[M14] 规则4·开启温度不匹配：enabled+0.6 → 400。"""
+        self._run_case(api_client, test_logger, "M14")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m15_disabled_temp_mismatch(self, api_client, test_logger):
+        """[M15] 规则4·关闭温度不匹配：disabled+1.0 → 400。"""
+        self._run_case(api_client, test_logger, "M15")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m16_default_mode_temp_1_0(self, api_client, test_logger):
+        """[M16] 规则4·默认模式温度匹配：默认开启+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "M16")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m17_default_mode_temp_0_6(self, api_client, test_logger):
+        """[M17] 规则4·默认模式温度不匹配：默认开启+temperature=0.6 → 400。"""
+        self._run_case(api_client, test_logger, "M17")
+
+    # -------- Responses（17）--------
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r01_default_thinking_on(self, api_client, test_logger):
+        """[R1] 规则1·默认开启：不带任何思考/温度参数 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "R1")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r02_explicit_enabled_temp_1_0(self, api_client, test_logger):
+        """[R2] 规则1·显式开启：enabled+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "R2")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r03_enabled_priority_over_none_effort(self, api_client,
+                                                   test_logger):
+        """[R3] 规则1·开启优先：enabled+1.0+reasoning.effort=none → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "R3")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r04_disabled_temp_0_6(self, api_client, test_logger):
+        """[R4] 规则2·显式关闭：disabled+temperature=0.6 → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R4")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r05_disabled_temp_omitted(self, api_client, test_logger):
+        """[R5] 规则4·温度省略：disabled 无 temperature → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R5")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r06_top_reasoning_effort_none(self, api_client, test_logger):
+        """[R6] 规则2·顶层 none：仅 reasoning_effort=none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R6")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r07_native_reasoning_effort_none(self, api_client, test_logger):
+        """[R7] 规则3·Responses 原生档：reasoning.effort=none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R7")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r08_disabled_ignores_legal_effort(self, api_client, test_logger):
+        """[R8] 规则2·档位被忽略：disabled+0.6+effort=low → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R8")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r09_disabled_still_validates_illegal_effort(
+            self, api_client, test_logger):
+        """[R9] 规则2·档位仍校验：disabled+0.6+effort=banana → 400。"""
+        self._run_case(api_client, test_logger, "R9")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r10_native_effort_max(self, api_client, test_logger):
+        """[R10] 规则3·合法档位：reasoning.effort=max → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "R10")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r11_native_effort_priority(self, api_client, test_logger):
+        """[R11] 规则3·以原生为准：顶层 low+原生 none → 200 且无思考输出。"""
+        self._run_case(api_client, test_logger, "R11")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r12_dual_effort_top_illegal(self, api_client, test_logger):
+        """[R12] 规则3·双档均须合法：顶层 banana+原生 low → 400。"""
+        self._run_case(api_client, test_logger, "R12")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r13_dual_effort_native_illegal(self, api_client, test_logger):
+        """[R13] 规则3·双档均须合法：顶层 low+原生 banana → 400。"""
+        self._run_case(api_client, test_logger, "R13")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r14_enabled_temp_mismatch(self, api_client, test_logger):
+        """[R14] 规则4·开启温度不匹配：enabled+0.6 → 400。"""
+        self._run_case(api_client, test_logger, "R14")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r15_disabled_temp_mismatch(self, api_client, test_logger):
+        """[R15] 规则4·关闭温度不匹配：disabled+1.0 → 400。"""
+        self._run_case(api_client, test_logger, "R15")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r16_default_mode_temp_1_0(self, api_client, test_logger):
+        """[R16] 规则4·默认模式温度匹配：默认开启+temperature=1.0 → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "R16")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r17_default_mode_temp_0_6(self, api_client, test_logger):
+        """[R17] 规则4·默认模式温度不匹配：默认开启+temperature=0.6 → 400。"""
+        self._run_case(api_client, test_logger, "R17")
