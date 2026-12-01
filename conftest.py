@@ -692,6 +692,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shjb_k3_agdc2_87)
         elif "test_shjb_" in item.nodeid:
             item.add_marker(pytest.mark.shjb_k31_agdc2_87)
+        elif "test_cyts_" in item.nodeid:
+            item.add_marker(pytest.mark.cyts_agdc2_98)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -773,6 +775,17 @@ def pytest_collection_modifyitems(config, items):
     if not shjb_k3_explicit:
         items[:] = [i for i in items if "test_shjb_k3_agdc2_87" not in i.nodeid]
 
+    # cyts 套件（test_cyts_agdc2_98.py）默认排除口径（用户指定
+    # 2026-11-30，同 JB 套件双保险）：无显式点名时不收集——仅当 -m
+    # 表达式含 cyts_agdc2_98 或命令行显式指定该文件/节点时收集
+    # （Jenkins 勾选 MARKER_CYTS_AGDC2_98、本地 -m cyts_agdc2_98/指定
+    # 路径均属显式；不进 SPECIFIC_TEST，用户指定）。
+    cyts_explicit = "cyts_agdc2_98" in markexpr or any(
+        "test_cyts_agdc2_98" in str(a) for a in (config.args or [])
+    )
+    if not cyts_explicit:
+        items[:] = [i for i in items if "test_cyts_agdc2_98" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -820,6 +833,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "shjb_k3_agdc2_87: JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3 报告 46 用例回放（同 shjb_k31 规格：通过项按实测断言、失败项正向断言缺陷复现、缓存 TTL 减前置命中口径）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "cyts_agdc2_98: CY类测试 - 词元探索工单 AGDC2-98 kimi-k3.1-pro 问题总结回放 13 失败用例（预期行为按失败原因推断：504 超时/关闭思考契约/工具契约/缓存计量减前置命中/流式头/视频输入）",
     )
     config.addinivalue_line(
         "markers",
