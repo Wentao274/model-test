@@ -26,7 +26,7 @@ def slugify(title: str) -> str:
 def infer_endpoint(title: str, pipeline: str) -> str:
     low = title.lower()
     if "responses" in low:
-        return "chat"
+        return "responses"
     if "messages" in low:
         return "anthropic"
     return "chat"

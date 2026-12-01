@@ -21,6 +21,13 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 报告：会话结束按源 MD 结构生成回放报告（标题/测试结论/协议与判定
 标准/流水线汇总/需要关注的问题/各流水线用例详述+请求响应证据折
 叠），输出 test_reports/<CHIP>/<MODEL_NAME>/。
+
+端点修正（开发反馈+用户确认 2026-11-30）：报告「协议与判定标准」
+中 Responses 地址误写为 /v1/chat/completions——Responses 用例（协
+议兼容/工具选择/缓存/思考开关/强度/官号对齐）已修正为 /v1/
+responses（cases JSON 经提取器重生成）；K3 报告的 400「field
+messages is required」定性为端点错配伪影，修端点后按原正向断言重
+新定性。
 """
 
 import json
@@ -52,6 +59,8 @@ _RESULTS: List[Dict[str, Any]] = []
 def _url(endpoint: str, api_client: ModelAPIClient) -> str:
     if endpoint == "anthropic":
         return f"{api_client.base_url}/anthropic/v1/messages"
+    if endpoint == "responses":
+        return f"{api_client.api_prefix}/responses"
     return f"{api_client.api_prefix}/chat/completions"
 
 
@@ -83,7 +92,27 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
         except ValueError:
             return out
         out["usage"] = data.get("usage") or {}
-        if endpoint == "anthropic":
+        if endpoint == "responses":
+            # /v1/responses 非流式：output 数组取 message 块 output_text
+            # 合并正文、reasoning 块合并思考（开发反馈 2026-11-30 修正
+            # 端点——报告原误写 /v1/chat/completions）
+            for item in data.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                itype = item.get("type")
+                out["block_types"].append(itype)
+                if itype == "message":
+                    for blk in item.get("content") or []:
+                        if (isinstance(blk, dict)
+                                and blk.get("type") == "output_text"):
+                            out["content"] += str(blk.get("text") or "")
+                elif itype == "reasoning":
+                    for blk in item.get("content") or []:
+                        if isinstance(blk, dict):
+                            out["reasoning"] += str(blk.get("text") or "")
+                    out["reasoning"] += str(item.get("summary") or "")
+            out["finish"] = data.get("status")
+        elif endpoint == "anthropic":
             content = data.get("content") or []
             for b in content:
                 if isinstance(b, dict):
@@ -122,7 +151,22 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
             continue
         if frame.get("usage"):
             out["usage"].update(frame["usage"])
-        if endpoint == "anthropic":
+        if endpoint == "responses":
+            etype = frame.get("type") or ""
+            if etype == "response.output_text.delta":
+                out["content"] += str(frame.get("delta") or "")
+                if "message" not in out["block_types"]:
+                    out["block_types"].append("message")
+            elif etype.startswith("response.reasoning"):
+                out["reasoning"] += str(frame.get("delta") or "")
+                if "reasoning" not in out["block_types"]:
+                    out["block_types"].append("reasoning")
+            elif etype == "response.completed":
+                out["finish"] = (frame.get("response") or {}).get("status")
+                ru = (frame.get("response") or {}).get("usage")
+                if isinstance(ru, dict):
+                    out["usage"].update(ru)
+        elif endpoint == "anthropic":
             etype = frame.get("type")
             if etype == "content_block_start":
                 block = frame.get("content_block") or {}
@@ -186,7 +230,9 @@ def _cache_write_body(usage: Dict[str, Any], endpoint: str) -> Optional[int]:
 
 
 def _thinking_present(r: Dict[str, Any]) -> bool:
-    return bool(r["reasoning"].strip()) or "thinking" in r["block_types"]
+    return (bool(r["reasoning"].strip())
+            or "thinking" in r["block_types"]
+            or "reasoning" in r["block_types"])
 
 
 def _thinking_param(payload: Dict[str, Any]) -> Optional[bool]:
@@ -351,16 +397,19 @@ def _kind_cache_ttl_stream(case, api_client, test_logger):
 
 def _kind_cache_metering(case, results, fail):
     """响应须返回缓存计量字段（报告失败原因：未返回）。"""
+    detail_key = ("input_tokens_details"
+                  if case.get("endpoint") == "responses"
+                  else "prompt_tokens_details")
     for n, r in enumerate(results, 1):
         if r["status"] != 200:
             continue
-        pd = r["usage"].get("prompt_tokens_details")
+        pd = r["usage"].get(detail_key)
         ok = isinstance(pd, dict) and (
             "cache_write_tokens" in pd or "cached_tokens" in pd)
         if not ok:
             fail.append("请求%d 响应未返回缓存计量字段"
-                        "（prompt_tokens_details.cache_write_tokens/"
-                        "cached_tokens——缺陷复现）" % n)
+                        "（%s.cache_write_tokens/"
+                        "cached_tokens——缺陷复现）" % (n, detail_key))
 
 
 def _kind_thinking_switch(case, results, fail):

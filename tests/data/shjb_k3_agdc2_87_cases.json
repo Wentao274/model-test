@@ -3695,7 +3695,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "存在不兼容的请求模式",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": true,
     "requests": [
       {
@@ -3752,7 +3752,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "tool_choice=required 拒绝对照（官号不支持）：通过 tool_choice=none 拒绝对照（官号不支持）：通过 非法工具选择参数：通过 指定函数选择 + 思考开启（单工具）：通过 指定函数选择 + thinking.type=disabled（单工具，官号拒绝）：通过 自动选择工具：预期 HTTP 200，实际 HTTP 400；HTTP 400: {\"error\":{\"message\":\"field mess…",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [
       {
@@ -4095,7 +4095,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "响应未返回缓存计量字段，无法评估缓存命中率",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [
       {
@@ -4530,7 +4530,7 @@
     "conclusion": "PASS",
     "conclusion_text": "通过",
     "reason": "",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [],
     "evidence": []
@@ -4543,7 +4543,7 @@
     "conclusion": "PASS",
     "conclusion_text": "通过",
     "reason": "",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [],
     "evidence": []
@@ -4556,7 +4556,7 @@
     "conclusion": "PASS",
     "conclusion_text": "通过",
     "reason": "",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [],
     "evidence": []
@@ -5073,7 +5073,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "关闭思考：不支持；开启思考：不支持",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [
       {
@@ -5157,7 +5157,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "参数能力：不支持；各档思考 Token 中位数：无",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [
       {
@@ -5388,7 +5388,7 @@
     "conclusion": "FAIL",
     "conclusion_text": "未通过",
     "reason": "状态码或思考行为未对齐官号实测矩阵；请查看逐项结果",
-    "endpoint": "chat",
+    "endpoint": "responses",
     "stream": false,
     "requests": [
       {
