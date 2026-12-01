@@ -79,6 +79,11 @@ pytest tests/test_b_advanced_generation.py --model=qwen35 -v
 测试模型在 5 个工具定义下能选择正确的工具（天气、股票、新闻、计算、翻译）。每个子用例使用
 `temperature=0.0`，验证工具名、参数、id、finish_reason，以及工具执行后的最终响应。
 
+**翻译子用例 prompt 显式要求调用工具**：翻译属于模型自身能力可完成的任务，`tool_choice="auto"`
+下模型可能直接作答而不调用 `translate`（曾观测到 kimi-k3.1 reasoning 明确决定调用工具但最终
+输出为纯文本的推理/动作不一致）。因此翻译子用例的 prompt 明确写"请调用翻译工具"，
+引导模型必须走工具路径（2026-12-01）。
+
 ### test_parallel_tool_calls
 测试单次响应中并行调用多个工具的能力。使用 `temperature=0.0`。
 

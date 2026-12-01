@@ -936,7 +936,7 @@ class TestAdvancedGeneration(BaseTest, StreamingTestMixin):
             ),
             (
                 "翻译问题",
-                "请把下面这段英文翻译成中文：The rapid development of artificial intelligence has profoundly transformed the way we live and work in recent years.",
+                "请调用翻译工具，将下面这段英文翻译成中文：The rapid development of artificial intelligence has profoundly transformed the way we live and work in recent years.",
                 "translate",
             ),
         ]
