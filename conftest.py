@@ -694,6 +694,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shjb_k31_agdc2_87)
         elif "test_cyts_" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_98)
+        elif "test_cxkj_" in item.nodeid:
+            item.add_marker(pytest.mark.cxkj_agdc2_101)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -786,6 +788,17 @@ def pytest_collection_modifyitems(config, items):
     if not cyts_explicit:
         items[:] = [i for i in items if "test_cyts_agdc2_98" not in i.nodeid]
 
+    # cxkj 套件（test_cxkj_agdc2_101.py）默认排除口径（用户指定
+    # 2026-11-30，同 CY 套件双保险）：无显式点名时不收集——仅当 -m
+    # 表达式含 cxkj_agdc2_101 或命令行显式指定该文件/节点时收集
+    # （Jenkins 勾选 MARKER_CXKJ_AGDC2_101、本地 -m cxkj_agdc2_101/指
+    # 定路径均属显式；不进 SPECIFIC_TEST，用户指定）。
+    cxkj_explicit = "cxkj_agdc2_101" in markexpr or any(
+        "test_cxkj_agdc2_101" in str(a) for a in (config.args or [])
+    )
+    if not cxkj_explicit:
+        items[:] = [i for i in items if "test_cxkj_agdc2_101" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -837,6 +850,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "cyts_agdc2_98: CY类测试 - 词元探索工单 AGDC2-98 kimi-k3.1-pro 问题总结回放 13 失败用例（预期行为按失败原因推断：504 超时/关闭思考契约/工具契约/缓存计量减前置命中/流式头/视频输入）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "cxkj_agdc2_101: CX类测试 - 辰希科技工单 AGDC2-101 P0 测试异常结果回放 17 用例（期望结果正向断言：4xx 校验/拒绝形态/Responses stop 截断/Partial 续写/TTL 语义/多模态容错——yqzl 逻辑与样式）",
     )
     config.addinivalue_line(
         "markers",

@@ -1,0 +1,377 @@
+[
+  {
+    "idx": 1,
+    "xid": "#81",
+    "title": "必填缺失/null/空值",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 500  field messages is required",
+    "verdict": "不通过",
+    "defect": "缺少 messages 字段应返回 4xx 参数错误，实际 500 服务端错误"
+  },
+  {
+    "idx": 2,
+    "xid": "#81",
+    "title": "必填缺失/null/空值",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": null
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 500  field messages is required",
+    "verdict": "不通过",
+    "defect": "messages=null 应 4xx，实际 500"
+  },
+  {
+    "idx": 3,
+    "xid": "#81",
+    "title": "必填缺失/null/空值",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": []
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 500  field messages is required",
+    "verdict": "不通过",
+    "defect": "messages=[] 应 4xx，实际 500"
+  },
+  {
+    "idx": 4,
+    "xid": "#82",
+    "title": "错误类型/枚举/越界",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "temperature": "banana"
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 500  json: cannot unmarshal string into Go struct field",
+    "verdict": "不通过",
+    "defect": "类型错误应 4xx，实际 500；客户端会误判为服务端故障而反复重试"
+  },
+  {
+    "idx": 5,
+    "xid": "#31",
+    "title": "auto 与非法 thinking 值",
+    "protocol": "anthropic",
+    "path": "/v1/messages",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "thinking": {
+        "type": "auto"
+      }
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 200（静默接受）",
+    "verdict": "不通过",
+    "defect": "thinking.type=auto 非官方枚举，应拒绝；实际按默认执行，客户无法察觉参数未生效"
+  },
+  {
+    "idx": 6,
+    "xid": "#35",
+    "title": "Messages thinking.budget_tokens",
+    "protocol": "anthropic",
+    "path": "/v1/messages",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 512
+      }
+    },
+    "expect": "HTTP 4xx（budget<1024 不合法）",
+    "actual": "HTTP 200（静默接受）",
+    "verdict": "不通过",
+    "defect": "budget_tokens=512 低于最小阈值应拒绝，实际 200"
+  },
+  {
+    "idx": 7,
+    "xid": "#37",
+    "title": "temperature 三协议边界",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "temperature": 2.5
+    },
+    "expect": "HTTP 4xx（区间 [0,2]）",
+    "actual": "HTTP 200（静默接受）",
+    "verdict": "不通过",
+    "defect": "temperature=2.5 越界应拒绝，实际 200 按边界值执行"
+  },
+  {
+    "idx": 8,
+    "xid": "#37",
+    "title": "temperature 三协议边界",
+    "protocol": "anthropic",
+    "path": "/v1/messages",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "temperature": 1.5
+    },
+    "expect": "HTTP 4xx（Anthropic 区间 [0,1]）",
+    "actual": "HTTP 200（静默接受）",
+    "verdict": "不通过",
+    "defect": "Messages 协议 temperature 上限为 1，1.5 应拒绝，实际 200"
+  },
+  {
+    "idx": 9,
+    "xid": "#42",
+    "title": "三协议输出预算边界",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 0,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ]
+    },
+    "expect": "HTTP 4xx",
+    "actual": "HTTP 200",
+    "verdict": "不通过",
+    "defect": "max_tokens=0 无意义应拒绝，实际 200"
+  },
+  {
+    "idx": 10,
+    "xid": "#84",
+    "title": "异常角色顺序/损坏内容块",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "assistant",
+          "content": "hi"
+        }
+      ]
+    },
+    "expect": "HTTP 4xx（非 prefix 模式）",
+    "actual": "HTTP 200",
+    "verdict": "不通过",
+    "defect": "首条消息为 assistant 应拒绝（Partial Mode 需显式 partial 标记），实际 200"
+  },
+  {
+    "idx": 11,
+    "xid": "#44",
+    "title": "stop 效果（三协议，Responses 不生效）",
+    "protocol": "responses",
+    "path": "/v1/responses",
+    "payload": {
+      "input": "Repeat exactly: AA CC BB DD",
+      "stop": [
+        "CC"
+      ],
+      "max_output_tokens": 2000,
+      "stream": false
+    },
+    "expect": "输出截断为 \"AA\"",
+    "actual": "输出 \"AA CC BB DD\"（未截断）；对照 Chat=\"AA \" finish=stop ✅、Messages=\"AA \" stop_reason=end_turn ✅",
+    "verdict": "不通过",
+    "defect": "Responses 协议 stop 参数被忽略；同渠道 Chat/Messages 的 stop 均正常，属 Responses 实现遗漏。11:49:48 复验仍复现"
+  },
+  {
+    "idx": 12,
+    "xid": "附加",
+    "title": "Partial Mode 前缀续写",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_completion_tokens": 3000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "用 Python 实现快速排序。"
+        },
+        {
+          "role": "assistant",
+          "content": "```python\n",
+          "partial": true
+        }
+      ]
+    },
+    "expect": "从 ```python 断点续写",
+    "actual": "从「下面是一个简洁的 Python 实现…」重新生成，并重复输出前缀",
+    "verdict": "不通过",
+    "defect": "partial:true 被忽略，模型从头生成；代码补全/固定格式填充场景不可用"
+  },
+  {
+    "idx": 13,
+    "xid": "TTL-1",
+    "title": "缓存写入自定义 TTL 生效（1h 档）",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 80,
+      "prompt_cache_options": {
+        "mode": "implicit",
+        "ttl": "1h"
+      },
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a cache probe. P0REV-1795751385833"
+        },
+        {
+          "role": "user",
+          "content": "Reply exactly: TTL_OK"
+        }
+      ]
+    },
+    "expect": "响应回显 prompt_cache_options.ttl == \"1h\"",
+    "actual": "回显 {\"mode\":\"implicit\",\"ttl\":\"5m\"}（11:49:46 复验；10:32:57 首轮同）",
+    "verdict": "不通过",
+    "defect": "上游把 1h 静默改写为 5m。首轮 1h 档在 T+6min 已整段重写（write=2048、cached 仅 64），实测存活≈5m。客户按 1h 档规划的长会话成本优化在该渠道拿不到，且无任何报错提示。"
+  },
+  {
+    "idx": 14,
+    "xid": "TTL-4",
+    "title": "5m 档真实过期（静止 6min）",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 80,
+      "prompt_cache_options": {
+        "mode": "implicit",
+        "ttl": "5m"
+      },
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a cache probe. P0REV-1795751385833"
+        },
+        {
+          "role": "user",
+          "content": "Reply exactly: TTL_OK"
+        }
+      ]
+    },
+    "expect": "T+6min 首次访问应 cached=0 并重新写入",
+    "actual": "T+6min cached=2112 write=0（仍命中）",
+    "verdict": "观察项",
+    "defect": "5m 档在静止 6min 后仍命中，实际存活长于声明值；对客户有利故不判缺陷，但说明该渠道的 ttl 语义不严格，与 TTL-1 一起看：传 1h 得 5m、传 5m 得 >6min，参数未按声明生效。"
+  },
+  {
+    "idx": 15,
+    "xid": "#99",
+    "title": "多模态图片输入",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "这张图是什么颜色？"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": "HTTP 200 且返回图片内容；或 4xx 明确拒绝",
+    "actual": "HTTP 500 Internal server error",
+    "verdict": "不通过",
+    "defect": "官方声明 kimi-k3.1-pro 支持视觉理解，本渠道图片输入直接 500。非合理拒绝（4xx），客户无法降级处理。"
+  },
+  {
+    "idx": 16,
+    "xid": "#103",
+    "title": "损坏图片容错",
+    "protocol": "chat",
+    "path": "/v1/chat/completions",
+    "payload": {
+      "max_tokens": 100,
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "这张图是什么？"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "data:image/png;base64,!!!not-a-valid-base64!!!"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": "HTTP 4xx 参数错误",
+    "actual": "HTTP 500 Internal server error",
+    "verdict": "不通过",
+    "defect": "非法 base64 属客户端参数错误，应 4xx；返回 500 会被监控计入服务端故障，掩盖真实原因。"
+  },
+  {
+    "idx": 17,
+    "xid": "#44-Responses",
+    "title": "stop 指令（Responses 协议）",
+    "protocol": "responses",
+    "path": "/v1/responses",
+    "payload": {
+      "input": "Repeat exactly: AA CC BB DD",
+      "stop": [
+        "CC"
+      ],
+      "max_output_tokens": 2000,
+      "stream": false
+    },
+    "expect": "输出截断为 \"AA\"",
+    "actual": "output=\"AA CC BB DD\"  status=completed（未截断）",
+    "verdict": "不通过",
+    "defect": "与 P0 明细 #44 同一缺陷，此处保留三协议对照，便于证明仅 Responses 一路失效。"
+  }
+]
