@@ -7,8 +7,10 @@ records_path, out_dir, ...) 输入录制记录（tests 套件内存态经 confte
 html 与 <out_dir>/cyts_summary_<ts>.md。
 
 MD 按源报告《kimi-k3.1测试报告-问题总结》结构（总体结论/未通过用例/
-用例明细），供 Jenkins 邮件提取；HTML 为同款内容的网页形态（含每用例
-最后一轮请求/响应留证）。
+用例明细），供 Jenkins 邮件提取；HTML 为同款内容的网页形态。明细呈
+现（用户确认 2026-12-01）：每用例全轮次分节（请求体/响应摘要/curl
+复现命令均可折叠展开），期望结果置于实测各轮次之后便于对照判定；
+curl 由轮次录制重建（密钥 $API_KEY 占位脱敏）。
 离线重生成：python -m base.cyts_html_report --alluredir <目录>
 [--records <json>] [--out-dir <目录>] --model <模型名> --base-url <接入点>
 """
@@ -39,6 +41,10 @@ th,td{padding:10px 9px;border-bottom:1px solid var(--bd);text-align:left;vertica
 th{background:var(--code);font-size:12px;color:var(--mut);font-weight:600}
 pre{white-space:pre-wrap;word-break:break-all;background:var(--code);border:1px solid var(--bd);border-radius:6px;padding:10px;font-size:12px;max-height:340px;overflow:auto}
 code{background:var(--code);border-radius:4px;padding:1px 4px}
+details{border:1px solid var(--bd);border-radius:6px;padding:8px 12px;margin:8px 0;background:var(--code)}
+details>summary{cursor:pointer;color:var(--mut);font-weight:600}
+details>pre{margin-top:8px}
+.expect{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin:14px 0}
 """
 
 
@@ -62,6 +68,26 @@ def _fmt_body(obj: Any, limit: int = 1800) -> str:
     return text[:limit]
 
 
+def _curl_for_round(rd: dict, base_url: str) -> str:
+    """由轮次录制重建 curl 复现命令（密钥以 $API_KEY 占位脱敏）。"""
+    endpoint = rd.get("endpoint") or "chat"
+    path = {"chat": "/v1/chat/completions",
+            "responses": "/v1/responses",
+            "anthropic": "/anthropic/v1/messages"}.get(
+                endpoint, "/v1/chat/completions")
+    url = f"{(base_url or '').rstrip('/')}{path}"
+    body = json.dumps(rd.get("req_body") or {}, ensure_ascii=False)
+    parts = [f'curl -s -X POST "{url}"',
+             '-H "Content-Type: application/json"']
+    if endpoint == "anthropic":
+        parts.append('-H "x-api-key: $API_KEY"')
+        parts.append('-H "anthropic-version: 2023-06-01"')
+    else:
+        parts.append('-H "Authorization: Bearer $API_KEY"')
+    parts.append(f"-d '{body}'")
+    return " \\\n  ".join(parts)
+
+
 def build_html(records: List[dict], model_name: str, base_url: str,
                chip_name: str, engine: str) -> str:
     total = len(records)
@@ -74,7 +100,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                  if r.get("verdict") == "PASS"
                  else '<span class="badge FAIL">未通过</span>')
         rows.append(
-            f"<tr><td>{_esc(r.get('title', ''))}</td>"
+            f"<tr><td>{_esc(r.get('ref', '') or '')}</td>"
+            f"<td>{_esc(r.get('title', ''))}</td>"
             f"<td>{_esc(r.get('endpoint', '') or '')}</td>"
             f"<td>{_esc(r.get('status', '') if r.get('status') is not None else '')}</td>"
             f"<td>{badge}</td></tr>")
@@ -86,15 +113,44 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if r.get("failures"):
             fail_html = ("<h3>原因</h3><pre>"
                          + _esc("\n".join(r["failures"])) + "</pre>")
+        # 全轮次分节（用户确认 2026-12-01：每轮请求体/响应摘要/curl 复现
+        # 均可折叠展开）
+        rounds_html = []
+        for n, rd in enumerate(r.get("rounds") or [], 1):
+            rounds_html.append(
+                f"<div class='card'><h3>轮次 {n} · "
+                f"{_esc(rd.get('scene', '') or rd.get('endpoint', ''))} "
+                f"<span class='muted'>（{_esc(rd.get('endpoint', ''))} "
+                f"HTTP {_esc(rd.get('status') if rd.get('status') is not None else '-')}，"
+                f"{_esc(rd.get('elapsed') if rd.get('elapsed') is not None else '-')}s）</span></h3>"
+                f"<details><summary>请求体</summary>"
+                f"<pre>{_esc(_fmt_body(rd.get('req_body')))}</pre></details>"
+                f"<details><summary>响应摘要</summary>"
+                f"<pre>{_esc(_fmt_body(rd.get('resp_body'), 1200))}</pre></details>"
+                f"<details><summary>curl 复现</summary>"
+                f"<pre>{_esc(_curl_for_round(rd, base_url))}</pre></details>"
+                f"</div>")
+        if not rounds_html:
+            rounds_html.append(
+                f"<details><summary>请求体</summary>"
+                f"<pre>{_esc(_fmt_body(r.get('req_body')))}</pre></details>"
+                f"<details><summary>响应摘要</summary>"
+                f"<pre>{_esc(_fmt_body(r.get('resp_body'), 1200))}</pre></details>")
+        ref_text = (f"<p class='muted'>追溯：{_esc(r['ref'])}</p>"
+                    if r.get("ref") else "")
+        # 期望结果置于实测（各轮次）之后，便于对照判定（用户确认
+        # 2026-12-01）
+        expect_html = ""
+        if r.get("expect"):
+            expect_html = (f"<div class='expect'><b>期望结果：</b>"
+                           f"{_esc(r['expect'])}</div>")
         details.append(
             f"<section><h2>{_esc(r.get('title', ''))} "
             f"<span class='badge {mark}'>"
             f"{'通过' if verdict == 'PASS' else '未通过'}</span></h2>"
-            f"<p class='muted'>实测：HTTP "
-            f"{_esc(r.get('status') if r.get('status') is not None else '-')}"
-            f"，耗时 {_esc(r.get('elapsed') if r.get('elapsed') is not None else '-')}s</p>"
-            f"<h3>请求体（最后一轮）</h3><pre>{_esc(_fmt_body(r.get('req_body')))}</pre>"
-            f"<h3>响应摘要（最后一轮）</h3><pre>{_esc(_fmt_body(r.get('resp_body'), 1200))}</pre>"
+            f"{ref_text}"
+            f"{''.join(rounds_html)}"
+            f"{expect_html}"
             f"{fail_html}</section>")
     overall = '全部通过' if failed == 0 else '未全部通过'
     return f"""<!DOCTYPE html>
@@ -111,10 +167,11 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 <div class="metric"><b class="FAIL">{failed}</b>未通过</div>
 <div class="metric"><b>{overall}</b></div>
 </div>
-<p>本次共包含 {total} 个失败用例回放；其中 {passed} 个通过、{failed} 个未通过。</p>
+<p>本次共包含 {total} 个失败用例回放（PDF 表格每一行一个用例）；其中
+{passed} 个通过、{failed} 个未通过。</p>
 </section>
 <section><h2>用例结果总览</h2>
-<table><tr><th>用例</th><th>端点</th><th>HTTP</th><th>判定</th></tr>
+<table><tr><th>追溯</th><th>用例</th><th>端点</th><th>HTTP</th><th>判定</th></tr>
 {''.join(rows)}
 </table></section>
 {''.join(details)}
@@ -149,7 +206,8 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
     bad = [r for r in records if r.get("verdict") != "PASS"]
     if bad:
         for r in bad:
-            lines.append(f"1. **{r.get('title', '')}**")
+            ref = f"（{r['ref']}）" if r.get("ref") else ""
+            lines.append(f"1. **{r.get('title', '')}**{ref}")
             for f in (r.get("failures") or [])[:3]:
                 lines.append(f"   - {f}")
             lines.append("")
@@ -161,9 +219,38 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
     for r in records:
         verdict = r.get("verdict", "")
         mark = "✅" if verdict == "PASS" else "❌"
-        lines.append(f"### {mark} {r.get('title', '')}")
+        ref = f"（{r['ref']}）" if r.get("ref") else ""
+        lines.append(f"### {mark} {r.get('title', '')}{ref}")
         lines.append("")
         lines.append(f"**结论：{'通过' if verdict == 'PASS' else '未通过'}。**")
+        # 全轮次一行摘要+逐轮 curl 复现（用户确认 2026-12-01；请求/响应
+        # 详情见 HTML）
+        rounds = r.get("rounds") or []
+        if rounds:
+            lines.append("")
+            lines.append("**轮次：**")
+            lines.append("")
+            for n, rd in enumerate(rounds, 1):
+                status = (rd.get("status") if rd.get("status") is not None
+                          else "-")
+                elapsed = (rd.get("elapsed") if rd.get("elapsed") is not None
+                           else "-")
+                lines.append(f"- 轮次 {n} · {rd.get('scene', '') or rd.get('endpoint', '')}"
+                             f"（{rd.get('endpoint', '')}）：HTTP {status}，"
+                             f"{elapsed}s")
+                lines.append("")
+                lines.append("  <details><summary>curl 复现</summary>")
+                lines.append("")
+                lines.append("  ```bash")
+                lines.append("  " + _curl_for_round(rd, base_url).replace(
+                    "\n", "\n  "))
+                lines.append("  ```")
+                lines.append("")
+                lines.append("  </details>")
+        # 期望结果置于实测（各轮次）之后（用户确认 2026-12-01）
+        if r.get("expect"):
+            lines.append("")
+            lines.append(f"**期望结果：** {r['expect']}")
         if r.get("failures"):
             lines.append("")
             lines.append("**原因：** " + "；".join(r["failures"]))
