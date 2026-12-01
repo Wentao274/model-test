@@ -8,7 +8,9 @@ records_path, out_dir, ...) 输入录制记录（tests 套件内存态经 confte
 <out_dir>/shjb_k3_summary_<ts>.md。
 
 MD 按源报告结构（标题/测试结论/协议与判定标准/流水线汇总/需要关注的
-问题/各流水线用例详述+请求证据折叠），供 Jenkins 邮件提取；HTML 为
+问题/各流水线用例详述），用例明细对齐 cyts 报告四要素（用户确认
+2026-12-01）：请求体/响应摘要/curl 复现折叠展开、可见实测结果块、
+期望结论（源报告口径）后置对照；供 Jenkins 邮件提取；HTML 为
 同款内容的网页形态。
 离线重生成：python -m base.shjb_k3_html_report --alluredir <目录>
 [--records <json>] [--out-dir <目录>] --model <模型名> --base-url <接入点>
@@ -42,6 +44,9 @@ pre{white-space:pre-wrap;word-break:break-all;background:var(--code);border:1px 
 code{background:var(--code);border-radius:4px;padding:1px 4px}
 details{border:1px solid var(--bd);border-radius:6px;padding:8px 12px;margin:8px 0;background:var(--code)}
 summary{cursor:pointer;color:var(--mut)}
+details>pre{margin-top:8px}
+.expect{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin:14px 0}
+.actual{background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:12px 16px;margin:14px 0}
 """
 
 _TITLE = "# 北京九章kimi-k3 文本 / kimi-k3 模型测试报告（AGDC2-87 回放）"
@@ -88,6 +93,70 @@ def _fmt_body(obj: Any, limit: int = 2000) -> str:
     if len(text) > limit:
         text = text[:limit] + f"\n...[折叠 {len(text) - limit} 字符]"
     return text
+
+
+def _curl_for_request(endpoint: str, payload: Any, base_url: str) -> str:
+    """由端点与请求体重建 curl 复现命令（密钥以 $API_KEY 占位脱敏）。"""
+    path = {"chat": "/v1/chat/completions",
+            "responses": "/v1/responses",
+            "anthropic": "/anthropic/v1/messages"}.get(
+                endpoint or "chat", "/v1/chat/completions")
+    url = f"{(base_url or '').rstrip('/')}{path}"
+    body = json.dumps(payload or {}, ensure_ascii=False)
+    parts = [f'curl -s -X POST "{url}"',
+             '-H "Content-Type: application/json"']
+    if endpoint == "anthropic":
+        parts.append('-H "x-api-key: $API_KEY"')
+        parts.append('-H "anthropic-version: 2023-06-01"')
+    else:
+        parts.append('-H "Authorization: Bearer $API_KEY"')
+    parts.append(f"-d '{body}'")
+    return " \\\n  ".join(parts)
+
+
+def _usage_highlights(usage: Any) -> str:
+    """提取 usage 中思考/缓存类要点（k=v 串，递归；无则空）。"""
+    hits: List[str] = []
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                lk = str(k).lower()
+                if any(t in lk for t in ("thinking", "reasoning", "cache",
+                                         "ephemeral")):
+                    if isinstance(v, (int, float, str)):
+                        hits.append(f"{k}={v}")
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    walk(usage or {})
+    return "，".join(hits)
+
+
+def _round_summary_line(r: dict) -> str:
+    """末轮实测一行：HTTP/耗时/finish/块序列/usage 要点/正文或错误截。"""
+    status = r.get("status")
+    parts = [f"HTTP {status if status is not None else '-'}"]
+    if r.get("elapsed") is not None:
+        parts.append(f"{r['elapsed']}s")
+    resp = r.get("resp_body") or {}
+    if resp.get("finish") is not None:
+        parts.append(f"finish={resp['finish']}")
+    if resp.get("block_types"):
+        parts.append(f"块序列={resp['block_types']}")
+    hl = _usage_highlights(resp.get("usage"))
+    if hl:
+        parts.append(hl)
+    content = (resp.get("content") or "").strip()
+    if content:
+        parts.append(f"正文={content[:80]!r}")
+    elif status is not None and status != 200:
+        head = (resp.get("text_head") or "").strip()
+        if head:
+            parts.append(f"响应截={head[:100]!r}")
+    return "；".join(parts)
 
 
 def build_markdown(records: List[dict], skipped: int, model_name: str,
@@ -148,6 +217,26 @@ def build_markdown(records: List[dict], skipped: int, model_name: str,
             lines.append(f"### {mark} {r.get('title', '')}")
             lines.append("")
             lines.append(f"**结论：{'通过' if verdict == 'PASS' else '未通过'}。**")
+            # 实测结果（末轮一行）+ curl 复现折叠（对齐 cyts 报告样式，
+            # 用户确认 2026-12-01；旧记录无 endpoint 字段时降级不生成）
+            if r.get("status") is not None or r.get("resp_body") is not None:
+                lines.append("")
+                lines.append(f"**实测结果（末轮）：** {_round_summary_line(r)}")
+            if r.get("endpoint"):
+                for n, payload in enumerate(r.get("req_bodies") or [], 1):
+                    lines.append("")
+                    lines.append(f"<details><summary>请求 {n} curl 复现</summary>")
+                    lines.append("")
+                    lines.append("```bash")
+                    lines.append(_curl_for_request(
+                        r["endpoint"], payload, base_url))
+                    lines.append("```")
+                    lines.append("")
+                    lines.append("</details>")
+            # 期望后置：源报告该用例结论口径
+            if r.get("conclusion_text"):
+                lines.append("")
+                lines.append(f"**期望结论（源报告口径）：** {r['conclusion_text']}")
             if r.get("failures"):
                 lines.append("")
                 lines.append("**原因：** " + "；".join(r["failures"]))
@@ -211,15 +300,35 @@ def build_html(records: List[dict], skipped: int, model_name: str,
             if r.get("failures"):
                 fail_html = ("<h3>原因</h3><pre>"
                              + _esc("；".join(r["failures"])) + "</pre>")
+            # 请求体折叠保留 + curl 复现折叠（对齐 cyts 报告样式，用户
+            # 确认 2026-12-01；旧记录无 endpoint 字段时降级不生成）
             req_html = []
             for n, payload in enumerate(r.get("req_bodies") or [], 1):
                 req_html.append(
                     f"<details><summary>请求 {n}（stream={_esc(r.get('stream'))}）</summary>"
                     f"<pre>{_esc(_fmt_body(payload))}</pre></details>")
+                if r.get("endpoint"):
+                    req_html.append(
+                        f"<details><summary>请求 {n} curl 复现</summary>"
+                        f"<pre>{_esc(_curl_for_request(r['endpoint'], payload, base_url))}"
+                        f"</pre></details>")
             resp_html = ""
             if r.get("resp_body") is not None:
-                resp_html = ("<h3>响应摘要（最后一轮）</h3><pre>"
-                             + _esc(_fmt_body(r["resp_body"], 1200)) + "</pre>")
+                resp_html = ("<details><summary>响应摘要（最后一轮）</summary>"
+                             "<pre>"
+                             + _esc(_fmt_body(r["resp_body"], 1200))
+                             + "</pre></details>")
+            # 可见实测结果块（末轮 HTTP/耗时/finish/块序列/usage 要点）
+            actual_html = ""
+            if r.get("status") is not None or r.get("resp_body") is not None:
+                actual_html = ("<div class='actual'><b>实测结果（末轮）：</b><br>"
+                               + _esc(_round_summary_line(r)) + "</div>")
+            # 期望后置：源报告该用例结论口径
+            expect_html = ""
+            if r.get("conclusion_text"):
+                expect_html = ("<div class='expect'>"
+                               f"<b>期望结论（源报告口径）：</b>"
+                               f"{_esc(r['conclusion_text'])}</div>")
             reason_html = ""
             if r.get("reason"):
                 reason_html = (f"<p class='muted'>源报告失败原因："
@@ -228,10 +337,9 @@ def build_html(records: List[dict], skipped: int, model_name: str,
                 f"<div class='card'><h3>{_esc(r.get('title', ''))} "
                 f"<span class='badge {mark}'>"
                 f"{'通过' if verdict == 'PASS' else '未通过'}</span></h3>"
-                f"<p class='muted'>实测：HTTP "
-                f"{_esc(r.get('status') if r.get('status') is not None else '-')}"
-                f"，耗时 {_esc(r.get('elapsed') if r.get('elapsed') is not None else '-')}s</p>"
-                f"{fail_html}{''.join(req_html)}{resp_html}{reason_html}</div>")
+                f"{''.join(req_html)}{resp_html}"
+                f"{actual_html}{expect_html}"
+                f"{fail_html}{reason_html}</div>")
         sections.append(f"<section><h2>{pn}. {_esc(pname)}</h2>"
                         + "".join(case_html) + "</section>")
     return f"""<!DOCTYPE html>

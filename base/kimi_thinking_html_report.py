@@ -8,8 +8,10 @@ kimi_thinking_test_report_<ts>.html 与 <out_dir>/
 kimi_thinking_summary_<ts>.md。
 
 样式：yqzl 风格 stone 色系 metrics 卡片 + badge + 用例总览表（含
-规则条款列）+ 逐例明细（请求体/响应摘要/断言失败证据）；MD 汇总供
-Jenkins 邮件提取。离线重生成：python -m base.kimi_thinking_html_report
+规则条款列）+ 逐例明细（对齐 cyts 报告四要素，用户确认 2026-12-01：
+请求体/响应摘要/curl 复现折叠展开、可见实测结果块、期望结果后置对
+照、断言失败证据）；MD 汇总供 Jenkins 邮件提取。离线重生成：
+python -m base.kimi_thinking_html_report
 --alluredir <目录> [--records <json>] [--out-dir <目录>] --model <模型名>
 --base-url <接入点>
 """
@@ -40,6 +42,11 @@ th,td{padding:10px 9px;border-bottom:1px solid var(--bd);text-align:left;vertica
 th{background:var(--code);font-size:12px;color:var(--mut);font-weight:600}
 pre{white-space:pre-wrap;word-break:break-all;background:var(--code);border:1px solid var(--bd);border-radius:6px;padding:10px;font-size:12px;max-height:340px;overflow:auto}
 code{background:var(--code);border-radius:4px;padding:1px 4px}
+details{border:1px solid var(--bd);border-radius:6px;padding:8px 12px;margin:8px 0;background:var(--code)}
+details>summary{cursor:pointer;color:var(--mut);font-weight:600}
+details>pre{margin-top:8px}
+.expect{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin:14px 0}
+.actual{background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:12px 16px;margin:14px 0}
 """
 
 
@@ -61,6 +68,67 @@ def _fmt_body(obj: Any, limit: int = 2200) -> str:
     text = obj if isinstance(obj, str) else json.dumps(
         obj, ensure_ascii=False, indent=1)
     return text[:limit]
+
+
+def _curl_for_case(r: dict, base_url: str) -> str:
+    """由用例记录重建 curl 复现命令（密钥以 $API_KEY 占位脱敏）。"""
+    url = ((base_url or "").rstrip("/") + "/"
+           + (r.get("path") or "/v1/chat/completions").lstrip("/"))
+    body = json.dumps(r.get("req_body") or {}, ensure_ascii=False)
+    parts = [f'curl -s -X POST "{url}"',
+             '-H "Content-Type: application/json"']
+    if r.get("protocol") == "anthropic":
+        parts.append('-H "x-api-key: $API_KEY"')
+        parts.append('-H "anthropic-version: 2023-06-01"')
+    else:
+        parts.append('-H "Authorization: Bearer $API_KEY"')
+    parts.append(f"-d '{body}'")
+    return " \\\n  ".join(parts)
+
+
+def _usage_highlights(usage: Any) -> str:
+    """提取 usage 中思考/缓存类要点（k=v 串，递归；无则空）。"""
+    hits: List[str] = []
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                lk = str(k).lower()
+                if any(t in lk for t in ("thinking", "reasoning", "cache",
+                                         "ephemeral")):
+                    if isinstance(v, (int, float, str)):
+                        hits.append(f"{k}={v}")
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    walk(usage or {})
+    return "，".join(hits)
+
+
+def _round_summary_line(r: dict) -> str:
+    """实测一行：HTTP/耗时/finish/块序列/usage 要点/正文或错误截。"""
+    status = r.get("status")
+    parts = [f"HTTP {status if status is not None else '-'}"]
+    if r.get("elapsed") is not None:
+        parts.append(f"{r['elapsed']}s")
+    resp = r.get("resp_body") or {}
+    if resp.get("finish") is not None:
+        parts.append(f"finish={resp['finish']}")
+    if resp.get("block_types"):
+        parts.append(f"块序列={resp['block_types']}")
+    hl = _usage_highlights(resp.get("usage"))
+    if hl:
+        parts.append(hl)
+    content = (resp.get("content") or "").strip()
+    if content:
+        parts.append(f"正文={content[:80]!r}")
+    elif status is not None and status != 200:
+        head = (resp.get("text_head") or "").strip()
+        if head:
+            parts.append(f"响应截={head[:100]!r}")
+    return "；".join(parts)
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
@@ -90,16 +158,31 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if r.get("failures"):
             fail_html = ("<h3>断言失败</h3><pre>"
                          + _esc("\n".join(r["failures"])) + "</pre>")
+        # 请求体/响应摘要/curl 复现折叠展开（对齐 cyts 报告样式，用户
+        # 确认 2026-12-01）
+        actual_html = ""
+        if r.get("status") is not None or r.get("resp_body") is not None:
+            actual_html = ("<div class='actual'><b>实测结果：</b><br>"
+                           + _esc(_round_summary_line(r)) + "</div>")
+        expect_html = ""
+        if r.get("expect"):
+            expect_html = (f"<div class='expect'><b>期望结果：</b>"
+                           f"{_esc(r['expect'])}</div>")
         details.append(
             f"<section><h2>{_esc(r.get('cid', ''))} · "
             f"{_esc(r.get('title', ''))} <span class='badge {mark}'>"
             f"{'通过' if verdict == 'PASS' else '不通过'}</span></h2>"
             f"<p class='muted'>规则条款：{_esc(r.get('rule', ''))} ｜ "
-            f"期望结果：{_esc(r.get('expect', ''))} ｜ "
-            f"实测：HTTP {_esc(r.get('status', ''))}，耗时 "
-            f"{_esc(r.get('elapsed', ''))}s</p>"
-            f"<h3>请求体</h3><pre>{_esc(_fmt_body(r.get('req_body')))}</pre>"
-            f"<h3>响应摘要</h3><pre>{_esc(_fmt_body(r.get('resp_body'), 1400))}</pre>"
+            f"协议：{_esc(r.get('protocol', ''))} ｜ "
+            f"路径：{_esc(r.get('path', ''))}</p>"
+            f"<details><summary>请求体</summary>"
+            f"<pre>{_esc(_fmt_body(r.get('req_body')))}</pre></details>"
+            f"<details><summary>响应摘要</summary>"
+            f"<pre>{_esc(_fmt_body(r.get('resp_body'), 1400))}</pre></details>"
+            f"<details><summary>curl 复现</summary>"
+            f"<pre>{_esc(_curl_for_case(r, base_url))}</pre></details>"
+            f"{actual_html}"
+            f"{expect_html}"
             f"{fail_html}</section>")
     overview_badge = ('<span class="badge PASS">全部通过</span>'
                       if failed == 0
@@ -168,11 +251,24 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                      f"{r.get('title', '')}")
         lines.append("")
         lines.append(f"- 规则条款：{r.get('rule', '')}")
-        lines.append(f"- 期望结果：{r.get('expect', '')}")
-        lines.append(f"- 实测：HTTP {r.get('status', '')}，"
-                     f"耗时 {r.get('elapsed', '')}s")
+        lines.append(f"- 协议/路径：{r.get('protocol', '')} {r.get('path', '')}")
+        # 实测结果 + curl 复现折叠 + 期望后置（对齐 cyts 报告样式，
+        # 用户确认 2026-12-01；请求/响应详情见 HTML）
+        if r.get("status") is not None or r.get("resp_body") is not None:
+            lines.append(f"**实测结果：** {_round_summary_line(r)}")
+            lines.append("")
+            lines.append("<details><summary>curl 复现</summary>")
+            lines.append("")
+            lines.append("```bash")
+            lines.append(_curl_for_case(r, base_url))
+            lines.append("```")
+            lines.append("")
+            lines.append("</details>")
+        if r.get("expect"):
+            lines.append(f"**期望结果：** {r['expect']}")
         if r.get("failures"):
-            lines.append(f"- 断言失败：{'; '.join(r['failures'])}")
+            lines.append("")
+            lines.append("**断言失败：** " + "；".join(r["failures"]))
         lines.append("")
     return "\n".join(lines)
 

@@ -602,6 +602,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
     finished = datetime.now()
     _SHJB_K31_RECORDER.append({
         "idx": idx,
+        "endpoint": case.get("endpoint"),
         "title": case["title"],
         "pipeline": case["pipeline"],
         "stream": case.get("stream"),
