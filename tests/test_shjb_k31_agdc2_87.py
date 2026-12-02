@@ -52,7 +52,15 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
   原生请求体（提取器 _mirror_ttl_stream_requests；anthropic 用
   cache_control ephemeral ttl、responses 用 prompt_cache_options
   ttl），转可回放并套用 idx28 同款双头断言——skip 集收缩为
-  {33, 34, 39, 40}。
+  {33, 34, 39, 40}；
+- idx35/41 冷写去热度伪影（用户确认 2026-12-02 方案B）：镜像内容
+  与 idx28 相同会撞同会话缓存成热读（cached=5376、写入头=0），请
+  求体 10 字符前缀以 __COLD_PREFIX__ 占位、发送前替换为运行时唯一
+  标签（_cold_tag/_apply_cold_prefix，原报告随机前缀冷写语义）；
+- 流式缓存写入头口径对齐官方（用户确认 2026-12-02：原报告仅将
+  「缺失」判失败、无更严要求，不比官方更严）：所求档头>0、另一档
+  头存在且≥0（K54/K58 实测形态——只写所求档时另一档为 0 属正常，
+  _stream_write_header_check；此前「双头均>0」为自行加严，已对齐）。
 
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
@@ -110,6 +118,12 @@ _EXPECTED_400_REQUESTS = {
 # 正文可为空的用例（原文实测小 max_tokens 截断、正文为空仍判通过——
 # 断言 finish=length，见 _kind_finish_length）
 _CONTENT_OPTIONAL_IDX = {19}
+
+# idx35/41 镜像用例冷写去热度伪影（用户确认 2026-12-02 方案B）：请求
+# 体内 __COLD_PREFIX__ 占位标签在发送前替换为运行时唯一标签——原报
+# 告随机前缀冷写语义，避免与同会话 idx28 写入内容碰撞成热读
+_COLD_PREFIX_PLACEHOLDER = "__COLD_PREFIX__"
+_COLD_PREFIX_IDX = {35, 41}
 
 # 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
 # 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
@@ -493,6 +507,29 @@ def _kind_cache_ttl(case, api_client, test_logger):
     return failures
 
 
+def _cold_tag(n: int) -> str:
+    """运行时唯一 10 字符大写标签（epoch 毫秒 base-26+请求序号），保
+    证 idx35/41 镜像用例每轮冷写（原报告随机前缀冷写语义）。"""
+    v = int(time.time() * 1000) * 10 + n
+    chars = []
+    for _ in range(10):
+        v, r = divmod(v, 26)
+        chars.append(chr(ord("A") + r))
+    return "".join(reversed(chars))
+
+
+def _apply_cold_prefix(case, payload: Dict[str, Any], n: int) -> Dict[str, Any]:
+    """将请求体内 __COLD_PREFIX__ 占位标签替换为运行时唯一标签，并
+    回写 case.requests 使录制/报告取实际发送体。"""
+    raw = json.dumps(payload, ensure_ascii=False)
+    if _COLD_PREFIX_PLACEHOLDER not in raw:
+        return payload
+    payload = json.loads(
+        raw.replace(_COLD_PREFIX_PLACEHOLDER, _cold_tag(n)))
+    case["requests"][n - 1] = payload
+    return payload
+
+
 def _payload_ttl(payload: Dict[str, Any]) -> str:
     """读取请求的缓存 TTL 档：chat/responses→prompt_cache_options.ttl；
     anthropic→content 块 cache_control.ttl；缺省 5m。"""
@@ -510,13 +547,38 @@ def _payload_ttl(payload: Dict[str, Any]) -> str:
     return "5m"
 
 
+def _stream_write_header_check(tag: str, ttl: str,
+                               headers: Dict[str, Any],
+                               failures: List[str]) -> None:
+    """流式写入响应头官方口径（K54/K58 实测形态；原报告仅将「缺失」
+    判失败、无更严要求——用户确认 2026-12-02 对齐官方，不比官方更
+    严）：所求档头存在且为正整数；另一档头存在且为非负整数（≥0—
+    —只写所求档时另一档为 0 属正常形态）。"""
+    other = "1h" if ttl == "5m" else "5m"
+    h_req = _header_int(headers, f"Msh-Usage-Cache-Write-Tokens-{ttl}")
+    h_other = _header_int(headers, f"Msh-Usage-Cache-Write-Tokens-{other}")
+    if not (isinstance(h_req, int) and h_req > 0):
+        failures.append(
+            f"[{tag}] 写入检查失败: 流式响应头缺失 "
+            f"Msh-Usage-Cache-Write-Tokens-{ttl} 或非正整数（实测 "
+            f"{h_req!r}——缺陷复现：官方口径所求档应为正整数）")
+    if not (isinstance(h_other, int) and h_other >= 0):
+        failures.append(
+            f"[{tag}] 写入检查失败: 流式响应头缺失 "
+            f"Msh-Usage-Cache-Write-Tokens-{other} 或非非负整数（实测 "
+            f"{h_other!r}——缺陷复现：官方口径另一档应存在且≥0）")
+
+
 def _kind_cache_ttl_stream(case, api_client, test_logger):
-    """流式缓存 TTL：响应头 5m+1h 均存在+正整数（报告缺失=缺陷复现）。
-    端点按用例（idx28=chat；idx35=anthropic、idx41=responses 镜像用
-    例——客户反馈 2026-12-02 同款失败签名）。"""
+    """流式缓存 TTL：响应头按官方口径（所求档>0、另一档存在且≥0，
+    见 _stream_write_header_check；原报告缺失=缺陷复现）。端点按用
+    例（idx28=chat；idx35=anthropic、idx41=responses 镜像用例——客
+    户反馈 2026-12-02 同款失败签名）。"""
     failures: List[str] = []
     endpoint = case.get("endpoint") or "chat"
     for n, payload in enumerate(case["requests"], 1):
+        if case["idx"] in _COLD_PREFIX_IDX:
+            payload = _apply_cold_prefix(case, payload, n)
         ttl = _payload_ttl(payload)
         tag = f"{case['slug']} 参数{ttl}"
         TestLogger.log_request(
@@ -532,12 +594,7 @@ def _kind_cache_ttl_stream(case, api_client, test_logger):
         if w["status"] != 200:
             failures.append(f"[{tag}] 写入 HTTP {w['status']}（应 200）")
             continue
-        for name, val in (("5m", h5), ("1h", h1)):
-            if not (isinstance(val, int) and val > 0):
-                failures.append(
-                    f"[{tag}] 写入检查失败: 流式响应头缺失 "
-                    f"Msh-Usage-Cache-Write-Tokens-{name} 或非正整数（实测 "
-                    f"{val!r}——缺陷复现：流式未下发写入量响应头）")
+        _stream_write_header_check(tag, ttl, w["headers"], failures)
     return failures
 
 

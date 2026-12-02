@@ -309,6 +309,12 @@ def _mirror_ttl_stream_requests():
         for p in src["requests"]:
             ttl = (p.get("prompt_cache_options") or {}).get("ttl", "5m")
             text = (p.get("messages") or [{}])[0].get("content") or ""
+            # 冷写去热度伪影（用户确认 2026-12-02 方案B）：idx28 的 10
+            # 字符随机前缀替换为占位标签 __COLD_PREFIX__，测试运行时按
+            # 轮次替换为唯一标签——保证 idx35/41 每轮冷写（原报告随机
+            # 前缀冷写语义），避免与同会话 idx28 写入内容碰撞成热读
+            text = re.sub(r"^[A-Z]{10}(?=Cache TTL 写入验证)",
+                          "__COLD_PREFIX__", text)
             if ep == "anthropic":
                 mirrored.append({
                     "model": p.get("model"),
