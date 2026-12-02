@@ -18,6 +18,28 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - 403「无可用渠道」：即为用例失败（渠道未开通缺陷复现证据）；
 - 6 个评估子条目（报告「无逐请求记录」）：pytest.skip 标注。
 
+断言口径修订（2026-12-02 复测后按原报告实测逐条校准，用户确认
+2026-12-02，原则：与客户原始报告断言尽量一致）：
+- 工具调用响应（tool_calls/tool_use/function_call）正文可空——原报
+  告实测 content=null 判请求成功；
+- 原文实测/官号对齐预期 HTTP 400 的负向校验请求不判失败
+  （_EXPECTED_400_REQUESTS：idx3 请求3、idx15 请求5、idx27 请求
+  2/4、idx31 请求5-8、idx37 请求1-5）；
+- idx19 小 max_tokens 截断：正文可空，断言 finish=length（原文实
+  测口径，原判通过）；
+- idx3 水果断言仅作用请求1，且以原文实测（stop=["橘子"] 生效，正
+  文「苹果、香蕉、」）为预期；请求3 预期 400；请求2/4 仅基础断言；
+- idx7 token 增长按原文口径跨组比较（同组相同内容请求 token 相
+  等，跨组随输入增大严格增长）；
+- idx18 仅 thinking.type=disabled 场景断言无思考（请求1 为
+  reasoning_effort=low 基线，原文实测含思考判通过）；
+- idx21/22 闭环：请求1 应含 tool_calls，请求2 最终答案应含「27」
+  （原文实测形态）；
+- idx15 工具选择矩阵：请求1/3/4/6 应含 tool_calls，请求2
+  （tool_choice=none）应无（原文实测矩阵）；
+- idx32 anthropic 端点缓存计量字段按 cache_read_input_tokens/
+  cache_creation_input_tokens/cache_creation 判定（原文协议形态）。
+
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
 shjb_k31_records.json（alluredir 同级）并由
@@ -53,6 +75,25 @@ _BY_IDX: Dict[int, Dict[str, Any]] = {c["idx"]: c for c in _CASES}
 # 报告「无逐请求记录」评估条目（通过）——无请求体可重放，skip 标注
 _SKIP_IDX = {33, 34, 35, 39, 40, 41}
 _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时回读）
+
+# 原文实测/官号对齐口径预期 HTTP 400 的负向校验请求（原文判通过或矩阵
+# 预期 400，不判失败）：
+# - idx3 请求3：tool 消息无前置工具调用，参数校验拒绝（原文实测 400
+#   判通过）；
+# - idx15 请求5：指定函数 tool_choice+思考开启不受支持（原文实测 400
+#   判通过）；
+# - idx27 请求2/4：mode=ephemeral、ttl=30M 非法参数拒绝（原文实测
+#   400 判通过）；
+# - idx31 请求5-8：非法 tool_choice/指定函数+思考开启（官号对齐预期
+#   400）；
+# - idx37 请求1-5：官号不支持 required/none/非法/指定函数（矩阵预期
+#   400）。
+_EXPECTED_400_REQUESTS = {
+    3: {3}, 15: {5}, 27: {2, 4}, 31: {5, 6, 7, 8}, 37: {1, 2, 3, 4, 5},
+}
+# 正文可为空的用例（原文实测小 max_tokens 截断、正文为空仍判通过——
+# 断言 finish=length，见 _kind_finish_length）
+_CONTENT_OPTIONAL_IDX = {19}
 
 # 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
 # 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
@@ -276,12 +317,22 @@ def _thinking_param(payload: Dict[str, Any]) -> Optional[bool]:
 
 # ------------------------------------------------------- 各断言处理器
 
-def _a_basic(fail: List[str], tag: str, r: Dict[str, Any]) -> bool:
+def _is_tool_turn(r: Dict[str, Any]) -> bool:
+    """工具调用响应形态（原文实测 content=null 判请求成功——正文可空）。"""
+    return (bool(r.get("tool_calls"))
+            or "tool_use" in r["block_types"]
+            or "function_call" in r["block_types"]
+            or r["finish"] in ("tool_calls", "tool_use"))
+
+
+def _a_basic(fail: List[str], tag: str, r: Dict[str, Any],
+             content_optional: bool = False) -> bool:
     if r["status"] != 200:
         fail.append(f"[{tag}] HTTP {r['status']}（应 200），"
                     f"响应: {r['text'][:300]}")
         return False
-    if not r["content"].strip():
+    if not content_optional and not r["content"].strip() \
+            and not _is_tool_turn(r):
         fail.append(f"[{tag}] HTTP 200 但正文为空")
         return False
     return True
@@ -297,9 +348,15 @@ def _a_not_403(fail: List[str], tag: str, r: Dict[str, Any]) -> bool:
 
 
 def _run_basic(api_client, test_logger, case, extra=None):
-    """通过用例默认：逐请求 200+正文非空；extra(tag, r, fail) 追加专项。"""
+    """通过用例默认：逐请求 200+正文非空；extra(tag, r, fail) 追加专项。
+
+    原文口径豁免：_EXPECTED_400_REQUESTS 登记的负向校验请求 400 不判失
+    败；_CONTENT_OPTIONAL_IDX 用例正文可空；工具调用响应正文可空。
+    """
     failures: List[str] = []
     results = []
+    expected400 = _EXPECTED_400_REQUESTS.get(case["idx"], set())
+    content_optional = case["idx"] in _CONTENT_OPTIONAL_IDX
     for n, payload in enumerate(case["requests"], 1):
         tag = f"{case['slug']} 请求{n}"
         TestLogger.log_request(
@@ -312,7 +369,11 @@ def _run_basic(api_client, test_logger, case, extra=None):
         test_logger.info(
             f"[{tag}] HTTP {r['status']}, elapsed={r['elapsed']:.1f}s, "
             f"usage={r['usage']!r}, 正文截200={r['content'][:200]!r}")
-        if not _a_basic(failures, tag, r):
+        if r["status"] == 400 and n in expected400:
+            test_logger.info(
+                f"[{tag}] HTTP 400 符合原文口径预期（负向校验），不判失败")
+            continue
+        if not _a_basic(failures, tag, r, content_optional=content_optional):
             continue
         if extra:
             extra(tag, r, failures, n)
@@ -321,14 +382,22 @@ def _run_basic(api_client, test_logger, case, extra=None):
 
 # ------------------------------------------------------- 专项断言
 
-def _kind_fruits(case, r, fail):
-    for fruit in ("苹果", "香蕉", "橘子", "西瓜", "葡萄"):
-        if fruit not in r["content"]:
-            fail.append("指令遵循失败: 正文缺水果项 %r（实测 %r）"
-                        % (fruit, r["content"][:120]))
-    if "、" not in r["content"]:
-        fail.append("指令遵循失败: 正文未用顿号分隔（实测 %r）"
-                    % r["content"][:120])
+def _extra_instruction_check(case):
+    """idx3：水果断言仅作用请求1，以原文实测为预期——stop=["橘子"] 生
+    效，正文「苹果、香蕉、」（原文同形态判通过）；请求3 为预期 400
+    （_EXPECTED_400_REQUESTS）；请求2/4 仅基础断言。"""
+
+    def check(tag, r, fail, n):
+        if n != 1:
+            return
+        if "苹果" not in r["content"] or "香蕉" not in r["content"]:
+            fail.append("指令遵循失败: 正文缺「苹果、香蕉」（实测 %r）"
+                        % r["content"][:120])
+        if "橘子" in r["content"]:
+            fail.append("stop 参数未生效: 正文含「橘子」（原文实测 stop "
+                        "生效截断；实测 %r）" % r["content"][:120])
+
+    return check
 
 
 def _kind_json_keys(keys):
@@ -427,13 +496,27 @@ def _kind_cache_ttl_stream(case, api_client, test_logger):
 
 
 def _kind_cache_metering(case, results, fail):
-    """响应须返回缓存计量字段（报告失败原因：未返回）。"""
-    detail_key = ("input_tokens_details"
-                  if case.get("endpoint") == "responses"
-                  else "prompt_tokens_details")
+    """响应须返回缓存计量字段（报告失败原因：未返回）。字段按协议形
+    态：chat→prompt_tokens_details；responses→input_tokens_details；
+    anthropic→cache_read_input_tokens/cache_creation_input_tokens/
+    cache_creation（原文协议形态）。"""
     for n, r in enumerate(results, 1):
         if r["status"] != 200:
             continue
+        ep = case.get("endpoint")
+        if ep == "anthropic":
+            u = r["usage"]
+            ok = (isinstance(u.get("cache_read_input_tokens"), int)
+                  or isinstance(u.get("cache_creation_input_tokens"), int)
+                  or isinstance(u.get("cache_creation"), dict))
+            if not ok:
+                fail.append("请求%d 响应未返回缓存计量字段"
+                            "（cache_read_input_tokens/"
+                            "cache_creation_input_tokens——缺陷复现）" % n)
+            continue
+        detail_key = ("input_tokens_details"
+                      if ep == "responses"
+                      else "prompt_tokens_details")
         pd = r["usage"].get(detail_key)
         ok = isinstance(pd, dict) and (
             "cache_write_tokens" in pd or "cached_tokens" in pd)
@@ -448,8 +531,7 @@ def _kind_thinking_switch(case, results, fail):
         if not _a_not_403(fail, f"请求{n}", r):
             continue
         if r["status"] != 200:
-            fail.append("请求%d HTTP %d（应 200）" % (n, r["status"]))
-            continue
+            continue  # 基础断言已记录，不重复追加
         want = _thinking_param(payload)
         got = _thinking_present(r)
         if want is True and not got:
@@ -464,19 +546,38 @@ def _kind_thinking_effort(case, results, fail):
         if not _a_not_403(fail, f"请求{n}", r):
             continue
         if r["status"] != 200:
-            fail.append("请求%d HTTP %d（应 200）" % (n, r["status"]))
-            continue
+            continue  # 基础断言已记录，不重复追加
         if not _thinking_present(r):
             fail.append("请求%d 思考强度档响应无思考（参数能力不支持"
                         "——缺陷复现）" % n)
 
 
 def _kind_tool_loop(case, results, fail):
+    expected400 = _EXPECTED_400_REQUESTS.get(case["idx"], set())
     for n, r in enumerate(results, 1):
         if not _a_not_403(fail, f"请求{n}", r):
             continue
+        if r["status"] == 400 and n in expected400:
+            continue  # 原文口径预期 400，_run_basic 已记录
         if r["status"] != 200:
-            fail.append("请求%d HTTP %d（应 200）" % (n, r["status"]))
+            continue  # 基础断言已记录，不重复追加
+
+
+def _kind_messages_tool_loop(case, results, fail):
+    """idx31 原文口径：403 即失败；预期 400 的负向校验不判失败；强制
+    工具调用（tool_choice=any，请求1/2）应返回 tool_use 块（原文：
+    强制工具调用应返回恰好 1 次调用）。"""
+    expected400 = _EXPECTED_400_REQUESTS.get(case["idx"], set())
+    for n, r in enumerate(results, 1):
+        if not _a_not_403(fail, f"请求{n}", r):
+            continue
+        if r["status"] == 400 and n in expected400:
+            continue  # 原文口径预期 400，_run_basic 已记录
+        if r["status"] != 200:
+            continue  # 基础断言已记录，不重复追加
+        if n in (1, 2) and "tool_use" not in r["block_types"]:
+            fail.append("请求%d 强制工具调用应返回 tool_use 块（原文口"
+                        "径：恰好 1 次调用）" % n)
 
 
 def _kind_tool_choice_matrix(case, results, fail):
@@ -507,11 +608,15 @@ def _kind_finish_stop(case, results, fail):
 
 
 def _kind_token_growth(case, results, fail):
-    if len(results) >= 2:
-        t1 = (results[0]["usage"] or {}).get("prompt_tokens")
-        t2 = (results[1]["usage"] or {}).get("prompt_tokens")
-        if isinstance(t1, int) and isinstance(t2, int) and t2 <= t1:
-            fail.append("input_tokens 未增长: %s -> %s（附件未计入）" % (t1, t2))
+    """input_token_growth 原文口径：请求为同内容成对分组（1=2、3=4、
+    5=6），同组两条 prompt_tokens 相等；跨组随输入增大严格增长（原
+    文实测 1118/1118/4190/4190/8286/8286 判通过）。"""
+    ts = [(r["usage"] or {}).get("prompt_tokens") for r in results]
+    heads = [ts[i] for i in range(0, len(ts) - 1, 2)]
+    heads = [t for t in heads if isinstance(t, int)]
+    if len(heads) >= 2 and any(b <= a for a, b in zip(heads, heads[1:])):
+        fail.append("input_tokens 未随输入增大而跨组增长: 组首 tokens=%s"
+                    "（原文口径：跨组应严格增长）" % heads)
 
 
 def _kind_json_parse(case, results, fail):
@@ -524,53 +629,113 @@ def _kind_json_parse(case, results, fail):
                             % (n, r["content"][:150]))
 
 
-def _kind_tool_calls_present(case, results, fail):
+def _kind_finish_length(case, results, fail):
+    """idx19 原文实测：小 max_tokens（5/32/1）截断后正文为空、
+    finish=length，原判通过——以此为准。"""
     for n, r in enumerate(results, 1):
-        if r["status"] == 200 and not r.get("tool_calls"):
-            fail.append("请求%d 应有工具调用但 tool_calls 缺失（缺陷复现）" % n)
+        if r["status"] == 200 and r["finish"] != "length":
+            fail.append("请求%d finish=%r（原文实测应为 length——小 "
+                        "max_tokens 截断）" % (n, r["finish"]))
 
 
-def _kind_thinking_absent(case, results, fail):
-    for n, r in enumerate(results, 1):
-        if r["status"] == 200 and _thinking_present(r):
+def _tool_calls_expect(n, r, fail):
+    """单请求工具调用断言（原文实测应含 tool_calls）。"""
+    if r["status"] == 200 and not r.get("tool_calls"):
+        fail.append("请求%d 应有工具调用但 tool_calls 缺失（缺陷复现）" % n)
+
+
+def _extra_chat_tool_choice(case):
+    """idx15 原文实测矩阵：请求1/3/4/6 应含 tool_calls；请求2
+    （tool_choice=none）应为文本拒答且无 tool_calls；请求5 为预期
+    400（_EXPECTED_400_REQUESTS）。"""
+
+    def check(tag, r, fail, n):
+        if r["status"] != 200:
+            return
+        if n == 2:
+            if r.get("tool_calls"):
+                fail.append("请求%d tool_choice=none 不应产生工具调用"
+                            "（缺陷复现）" % n)
+        elif not r.get("tool_calls"):
+            fail.append("请求%d 应有工具调用但 tool_calls 缺失"
+                        "（缺陷复现）" % n)
+
+    return check
+
+
+def _extra_tool_loop_answer(case):
+    """idx21/22 原文实测形态：请求1 返回 tool_calls（content=null）；
+    请求2 为闭环最终回答「27」（无 tool_calls）。"""
+
+    def check(tag, r, fail, n):
+        if r["status"] != 200:
+            return
+        if n == 1 and not r.get("tool_calls"):
+            fail.append("请求%d 应有工具调用但 tool_calls 缺失"
+                        "（缺陷复现）" % n)
+        if n == 2 and "27" not in r["content"]:
+            fail.append("请求%d 闭环最终答案应含工具结果「27」（原文实"
+                        "测口径；实测 %r）" % (n, r["content"][:80]))
+
+    return check
+
+
+def _extra_thinking_disabled_scenes(case):
+    """idx18：仅 thinking.type=disabled 场景断言无思考（原文官号对齐
+    口径）；请求1 为 reasoning_effort=low 基线（原文实测含思考判通
+    过），不参与断言。"""
+
+    def check(tag, r, fail, n):
+        if r["status"] != 200:
+            return
+        if _thinking_param(case["requests"][n - 1]) is False \
+                and _thinking_present(r):
             fail.append("请求%d 关闭思考场景响应仍含思考（缺陷复现）" % n)
+
+    return check
 
 
 # ------------------------------------------------------- 用例调度
 
-def _extra_for(idx: int):
-    """按用例返回追加断言函数 extra(tag, r, fail, n) 或后置函数。"""
+def _extra_for(case):
+    """按用例返回追加断言函数 extra(tag, r, fail, n)。"""
+    idx = case["idx"]
+    if idx == 3:
+        return _extra_instruction_check(case)
+    if idx == 15:
+        return _extra_chat_tool_choice(case)
+    if idx in (21, 22):
+        return _extra_tool_loop_answer(case)
+    if idx == 18:
+        return _extra_thinking_disabled_scenes(case)
     table = {
-        3: lambda tag, r, fail, n: _kind_fruits(None, r, fail),
         13: lambda tag, r, fail, n: _kind_json_keys(
             ["title", "author", "summary"])(None, r, fail),
         14: lambda tag, r, fail, n: _kind_json_parse(None, [r], fail),
         24: lambda tag, r, fail, n: _kind_json_parse(None, [r], fail),
-        15: lambda tag, r, fail, n: _kind_tool_calls_present(None, [r], fail),
-        16: lambda tag, r, fail, n: _kind_tool_calls_present(None, [r], fail),
-        21: lambda tag, r, fail, n: _kind_tool_calls_present(None, [r], fail),
-        22: lambda tag, r, fail, n: _kind_tool_calls_present(None, [r], fail),
-        18: lambda tag, r, fail, n: _kind_thinking_absent(None, [r], fail),
+        16: lambda tag, r, fail, n: _tool_calls_expect(n, r, fail),
         25: lambda tag, r, fail, n: _kind_finish_stop(None, [r], fail),
     }
     return table.get(idx)
 
 
-def _post_for(idx: int):
+def _post_for(case):
     """按用例返回后置断言函数 post(case, results, fail)。"""
     table = {
         5: _kind_token_evidence, 6: _kind_token_evidence,
         7: _kind_token_growth,
+        19: _kind_finish_length,
         20: _kind_video,
         32: _kind_cache_metering, 38: _kind_cache_metering,
         37: _kind_tool_choice_matrix,
         42: _kind_thinking_switch, 45: _kind_thinking_switch,
         43: _kind_thinking_effort, 46: _kind_thinking_effort,
         44: _kind_thinking_effort, 47: _kind_thinking_effort,
-        31: _kind_tool_loop, 30: _kind_tool_loop, 36: _kind_tool_loop,
+        30: _kind_tool_loop, 36: _kind_tool_loop,
+        31: _kind_messages_tool_loop,
         12: _kind_thinking_effort,
     }
-    return table.get(idx)
+    return table.get(case["idx"])
 
 
 def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
@@ -592,8 +757,8 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
             results = []
         else:
             failures, results = _run_basic(
-                api_client, test_logger, case, extra=_extra_for(idx))
-            post = _post_for(idx)
+                api_client, test_logger, case, extra=_extra_for(case))
+            post = _post_for(case)
             if post and results:
                 post(case, results, failures)
     except Exception as e:  # 引擎异常兜底记失败
