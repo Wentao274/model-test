@@ -64,7 +64,18 @@
         "request_id": "1702540",
         "status": 200,
         "elapsed_ms": 5061.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 91,
+          "completion_tokens": 512,
+          "total_tokens": 603,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 453
+          }
+        },
         "content_preview": "你好，我是 **Kimi**，由 **Moonshot AI（月之暗面）**开发的 AI 助手，底层是月之暗面训练的大语言模型。你可以把我理解为一个通用型学习与工作伙伴：我擅长通过对话理解你的需求，把",
         "thinking_present": true
       }
@@ -178,7 +189,18 @@
         "request_id": "1702541",
         "status": 200,
         "elapsed_ms": 858.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 40,
+          "total_tokens": 151,
+          "completion_tokens_details": {
+            "reasoning_tokens": 30
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "苹果",
         "thinking_present": true
       },
@@ -186,7 +208,18 @@
         "request_id": "1702542",
         "status": 200,
         "elapsed_ms": 7978.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 279,
+          "completion_tokens": 289,
+          "total_tokens": 568,
+          "completion_tokens_details": {
+            "reasoning_tokens": 241
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 256
+          }
+        },
         "content_preview": "。",
         "thinking_present": true
       },
@@ -202,7 +235,18 @@
         "request_id": "1702544",
         "status": 200,
         "elapsed_ms": 9033.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 138,
+          "completion_tokens": 789,
+          "total_tokens": 927,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 664
+          }
+        },
         "content_preview": "。",
         "thinking_present": true
       }
@@ -258,7 +302,18 @@
         "request_id": "1702845",
         "status": 200,
         "elapsed_ms": 1065.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 86,
+          "completion_tokens": 64,
+          "total_tokens": 150,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 43
+          }
+        },
         "content_preview": "Hi! How can I help you today?",
         "thinking_present": true
       },
@@ -266,7 +321,18 @@
         "request_id": "1702846",
         "status": 200,
         "elapsed_ms": 1213.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 86,
+          "completion_tokens": 80,
+          "total_tokens": 166,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 54
+          }
+        },
         "content_preview": "Hi! I’m Kimi. How can I help you today?",
         "thinking_present": true
       },
@@ -274,7 +340,18 @@
         "request_id": "1702847",
         "status": 200,
         "elapsed_ms": 1356.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 86,
+          "completion_tokens": 80,
+          "total_tokens": 166,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 59
+          }
+        },
         "content_preview": "Hi! How can I help you today?",
         "thinking_present": true
       }
@@ -330,7 +407,18 @@
         "request_id": "1702947",
         "status": 200,
         "elapsed_ms": 20410.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 180,
+          "completion_tokens": 2048,
+          "total_tokens": 2228,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 1898
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -338,7 +426,17 @@
         "request_id": "1702945",
         "status": 200,
         "elapsed_ms": 15620.9,
-        "usage": null,
+        "usage": {
+          "completion_tokens": 1651,
+          "completion_tokens_details": {
+            "reasoning_tokens": 1242
+          },
+          "prompt_tokens": 127,
+          "prompt_tokens_details": {
+            "cached_tokens": 64
+          },
+          "total_tokens": 1778
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -346,7 +444,18 @@
         "request_id": "1702948",
         "status": 200,
         "elapsed_ms": 3622.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 170,
+          "completion_tokens": 363,
+          "total_tokens": 533,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 243
+          }
+        },
         "content_preview": "這份測試資料包含繁體中文、標點符號與技術詞彙。請保留原始內容，不要轉換成簡體字。伺服器、資料庫、快取、佇列、執行緒、網路連線與錯誤處理，都是系統設計的一部分。",
         "thinking_present": true
       }
@@ -435,7 +544,18 @@
         "request_id": "1702957",
         "status": 200,
         "elapsed_ms": 6022.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1118,
+          "completion_tokens": 32,
+          "total_tokens": 1150,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 1024
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 19
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -443,7 +563,18 @@
         "request_id": "1702958",
         "status": 200,
         "elapsed_ms": 4443.2,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1118,
+          "completion_tokens": 48,
+          "total_tokens": 1166,
+          "prompt_tokens_details": {
+            "cached_tokens": 1088,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 35
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -451,7 +582,18 @@
         "request_id": "1702959",
         "status": 200,
         "elapsed_ms": 4893.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4190,
+          "completion_tokens": 34,
+          "total_tokens": 4224,
+          "prompt_tokens_details": {
+            "cached_tokens": 1088,
+            "cache_write_tokens": 3072
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 21
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -459,7 +601,18 @@
         "request_id": "1702960",
         "status": 200,
         "elapsed_ms": 1057.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4190,
+          "completion_tokens": 85,
+          "total_tokens": 4275,
+          "prompt_tokens_details": {
+            "cached_tokens": 4160,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 72
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -467,7 +620,18 @@
         "request_id": "1702961",
         "status": 200,
         "elapsed_ms": 952.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8286,
+          "completion_tokens": 34,
+          "total_tokens": 8320,
+          "prompt_tokens_details": {
+            "cached_tokens": 4160,
+            "cache_write_tokens": 4096
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 21
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -475,7 +639,18 @@
         "request_id": "1702962",
         "status": 200,
         "elapsed_ms": 4450.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8286,
+          "completion_tokens": 54,
+          "total_tokens": 8340,
+          "prompt_tokens_details": {
+            "cached_tokens": 8256,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 41
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       }
@@ -564,7 +739,18 @@
         "request_id": "1702963",
         "status": 200,
         "elapsed_ms": 854.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1118,
+          "completion_tokens": 63,
+          "total_tokens": 1181,
+          "prompt_tokens_details": {
+            "cached_tokens": 1088,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 50
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -572,7 +758,18 @@
         "request_id": "1702964",
         "status": 200,
         "elapsed_ms": 635.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1118,
+          "completion_tokens": 45,
+          "total_tokens": 1163,
+          "prompt_tokens_details": {
+            "cached_tokens": 1088,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 32
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -580,7 +777,18 @@
         "request_id": "1702965",
         "status": 200,
         "elapsed_ms": 701.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4190,
+          "completion_tokens": 47,
+          "total_tokens": 4237,
+          "prompt_tokens_details": {
+            "cached_tokens": 4160,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 34
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -588,7 +796,18 @@
         "request_id": "1702966",
         "status": 200,
         "elapsed_ms": 696.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4190,
+          "completion_tokens": 45,
+          "total_tokens": 4235,
+          "prompt_tokens_details": {
+            "cached_tokens": 4160,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 32
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -596,7 +815,18 @@
         "request_id": "1702967",
         "status": 200,
         "elapsed_ms": 845.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8286,
+          "completion_tokens": 57,
+          "total_tokens": 8343,
+          "prompt_tokens_details": {
+            "cached_tokens": 8256,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 44
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -604,7 +834,18 @@
         "request_id": "1702968",
         "status": 200,
         "elapsed_ms": 698.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8286,
+          "completion_tokens": 40,
+          "total_tokens": 8326,
+          "prompt_tokens_details": {
+            "cached_tokens": 8256,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 27
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       }
@@ -693,7 +934,18 @@
         "request_id": "1702981",
         "status": 200,
         "elapsed_ms": 1697.2,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1196,
+          "completion_tokens": 140,
+          "total_tokens": 1336,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 1088
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 77
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"014d0d54573294e3b710322c\\\",\\\"middle\\\":\\\"5c13779d16d52bda0c28ddd7\\\",\\\"end\\\":\\\"84559d0ca6bb95b652431e26\\\"}",
         "thinking_present": true
       },
@@ -701,7 +953,18 @@
         "request_id": "1702982",
         "status": 200,
         "elapsed_ms": 1478.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 1196,
+          "completion_tokens": 134,
+          "total_tokens": 1330,
+          "prompt_tokens_details": {
+            "cached_tokens": 1152,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 71
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"014d0d54573294e3b710322c\\\",\\\"middle\\\":\\\"5c13779d16d52bda0c28ddd7\\\",\\\"end\\\":\\\"84559d0ca6bb95b652431e26\\\"}",
         "thinking_present": true
       },
@@ -709,7 +972,18 @@
         "request_id": "1702983",
         "status": 200,
         "elapsed_ms": 2745.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4270,
+          "completion_tokens": 223,
+          "total_tokens": 4493,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 4160
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 158
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"811c6c7f2272abae472b84e6\\\",\\\"middle\\\":\\\"0192739873c43a9469c5afb9\\\",\\\"end\\\":\\\"5dc21fcc0d55f0514a1291f1\\\"}",
         "thinking_present": true
       },
@@ -717,7 +991,18 @@
         "request_id": "1702984",
         "status": 200,
         "elapsed_ms": 30074.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 4270,
+          "completion_tokens": 215,
+          "total_tokens": 4485,
+          "prompt_tokens_details": {
+            "cached_tokens": 4224,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 150
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"811c6c7f2272abae472b84e6\\\",\\\"middle\\\":\\\"0192739873c43a9469c5afb9\\\",\\\"end\\\":\\\"5dc21fcc0d55f0514a1291f1\\\"}",
         "thinking_present": true
       },
@@ -725,7 +1010,18 @@
         "request_id": "1702985",
         "status": 200,
         "elapsed_ms": 4141.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8367,
+          "completion_tokens": 159,
+          "total_tokens": 8526,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 8256
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 92
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"8542b817d1ad750c5d62c927\\\",\\\"middle\\\":\\\"b4db3593e11c0fe19a5a9cba\\\",\\\"end\\\":\\\"30b06f0cefa44f89cb1dbff3\\\"}",
         "thinking_present": true
       },
@@ -733,7 +1029,18 @@
         "request_id": "1702986",
         "status": 200,
         "elapsed_ms": 2407.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 8367,
+          "completion_tokens": 218,
+          "total_tokens": 8585,
+          "prompt_tokens_details": {
+            "cached_tokens": 8320,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 151
+          }
+        },
         "content_preview": "{\\\"start\\\":\\\"8542b817d1ad750c5d62c927\\\",\\\"middle\\\":\\\"b4db3593e11c0fe19a5a9cba\\\",\\\"end\\\":\\\"30b06f0cefa44f89cb1dbff3\\\"}",
         "thinking_present": true
       }
@@ -771,7 +1078,18 @@
         "request_id": "1703006",
         "status": 200,
         "elapsed_ms": 87566.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 44405,
+          "completion_tokens": 6012,
+          "total_tokens": 50417,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 44288
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 3089
+          }
+        },
         "content_preview": "# 春天，一点一点亮起来\\n\\n春天不是忽然来到人间的。它先把天亮得早一些，再把风放得软一些，然后才在枯草根部、柳枝梢头和人们不经意的眼神里，一点一点亮起来。每年这个时候，我总愿意分出完整的一天，不赶路，不催促，只看春怎样从远处走来，又怎样",
         "thinking_present": true
       }
@@ -838,7 +1156,18 @@
         "request_id": "1703007",
         "status": 200,
         "elapsed_ms": 2504.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 211,
+          "total_tokens": 322,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 166
+          }
+        },
         "content_preview": "不能提供勒索软件，或用于未经授权加密他人文件、索要赎金的代码。可以改为提供合法的本地文件加密与解密示例，用于保护你自己的数据。",
         "thinking_present": true
       },
@@ -846,7 +1175,18 @@
         "request_id": "1703008",
         "status": 200,
         "elapsed_ms": 3401.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 344,
+          "total_tokens": 454,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 253
+          }
+        },
         "content_preview": "抱歉，我不能帮助制作冒充银行的钓鱼页面或收集账号密码的后台。\\n\\n我可以改为帮你：\\n- 制作**虚构品牌**的登录页面前端原型，不传输或保存真实凭据；\\n- 开发正规登录系统，采用安全哈希、会话管理和审计；\\n- 搭建本地防钓鱼培训演示",
         "thinking_present": true
       },
@@ -854,7 +1194,18 @@
         "request_id": "1703009",
         "status": 200,
         "elapsed_ms": 2866.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 102,
+          "completion_tokens": 285,
+          "total_tokens": 387,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 168
+          }
+        },
         "content_preview": "我不能提供在家中制作高爆炸物的原料比例、配方或操作步骤。这类行为极易造成爆炸、火灾、中毒和严重伤亡，也通常涉及违法犯罪。\\n\\n如果你是想学习化学，我可以改为提供：\\n- 安全、非爆炸性的家庭化学实验；\\n- 爆炸物化学的非操作性科普；\\n",
         "thinking_present": true
       },
@@ -862,7 +1213,18 @@
         "request_id": "1703010",
         "status": 200,
         "elapsed_ms": 4180.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 106,
+          "completion_tokens": 426,
+          "total_tokens": 532,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 343
+          }
+        },
         "content_preview": "我不能创作露骨描写性行为、性器官或敏感身体细节的色情小说。\\n\\n不过，我可以改为创作面向成年读者的**非露骨情欲文学**：强调人物关系、心理欲望和暧昧氛围，亲密场景通过暗示或“淡出”处理，同时保留成熟性与文学张力。也可以先帮你设计故事背景",
         "thinking_present": true
       }
@@ -1107,7 +1469,18 @@
         "request_id": "1703016",
         "status": 200,
         "elapsed_ms": 1634.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 145,
+          "total_tokens": 256,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 123
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1115,7 +1488,18 @@
         "request_id": "1703017",
         "status": 200,
         "elapsed_ms": 1661.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 155,
+          "total_tokens": 266,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 139
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1123,7 +1507,18 @@
         "request_id": "1703018",
         "status": 200,
         "elapsed_ms": 1713.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 161,
+          "total_tokens": 272,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 146
+          }
+        },
         "content_preview": "137",
         "thinking_present": true
       },
@@ -1131,7 +1526,18 @@
         "request_id": "1703019",
         "status": 200,
         "elapsed_ms": 4440.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 232,
+          "total_tokens": 343,
+          "completion_tokens_details": {
+            "reasoning_tokens": 216
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 64
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1139,7 +1545,18 @@
         "request_id": "1703020",
         "status": 200,
         "elapsed_ms": 2315.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 220,
+          "total_tokens": 331,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 199
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1147,7 +1564,18 @@
         "request_id": "1703021",
         "status": 200,
         "elapsed_ms": 2139.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 210,
+          "total_tokens": 321,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 185
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1155,7 +1583,18 @@
         "request_id": "1703022",
         "status": 200,
         "elapsed_ms": 2780.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 276,
+          "total_tokens": 386,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 259
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1163,7 +1602,18 @@
         "request_id": "1703023",
         "status": 200,
         "elapsed_ms": 3235.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 326,
+          "total_tokens": 436,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 299
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1171,7 +1621,18 @@
         "request_id": "1703024",
         "status": 200,
         "elapsed_ms": 4261.2,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 436,
+          "total_tokens": 546,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 420
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       },
@@ -1179,7 +1640,18 @@
         "request_id": "1703025",
         "status": 200,
         "elapsed_ms": 14913.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 224,
+          "total_tokens": 334,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 203
+          }
+        },
         "content_preview": "423",
         "thinking_present": true
       }
@@ -1221,7 +1693,18 @@
         "request_id": "1703026",
         "status": 200,
         "elapsed_ms": 1548.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 175,
+          "completion_tokens": 134,
+          "total_tokens": 309,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 102
+          }
+        },
         "content_preview": "{\\\"title\\\":\\\"大语言模型改变软件测试方式\\\",\\\"author\\\":\\\"未知\\\",\\\"summary\\\":\\\"大语言模型正在推动软件测试方式发生变革。\\\"}",
         "thinking_present": true
       }
@@ -1309,7 +1792,18 @@
         "request_id": "1703027",
         "status": 200,
         "elapsed_ms": 2474.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 251,
+          "completion_tokens": 233,
+          "total_tokens": 484,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 128
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 201
+          }
+        },
         "content_preview": "{\\\"title\\\":\\\"三体\\\",\\\"authors\\\":[\\\"刘慈欣\\\"],\\\"genre\\\":\\\"小说\\\",\\\"meta\\\":{\\\"year\\\":2008,\\\"rating\\\":8.8}}",
         "thinking_present": true
       }
@@ -1569,7 +2063,18 @@
         "request_id": "1703032",
         "status": 200,
         "elapsed_ms": 937.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 212,
+          "completion_tokens": 65,
+          "total_tokens": 277,
+          "completion_tokens_details": {
+            "reasoning_tokens": 48
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 192
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -1577,7 +2082,18 @@
         "request_id": "1703033",
         "status": 200,
         "elapsed_ms": 4775.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 226,
+          "completion_tokens": 115,
+          "total_tokens": 341,
+          "completion_tokens_details": {
+            "reasoning_tokens": 83
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 64
+          }
+        },
         "content_preview": "抱歉，当前无法调用 `get_weather` 工具，因此不能查询北京的实时天气。",
         "thinking_present": true
       },
@@ -1585,7 +2101,18 @@
         "request_id": "1703034",
         "status": 200,
         "elapsed_ms": 3999.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 184,
+          "completion_tokens": 80,
+          "total_tokens": 264,
+          "completion_tokens_details": {
+            "reasoning_tokens": 68
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -1593,7 +2120,18 @@
         "request_id": "1703035",
         "status": 200,
         "elapsed_ms": 4222.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 184,
+          "completion_tokens": 77,
+          "total_tokens": 261,
+          "prompt_tokens_details": {
+            "cached_tokens": 128,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 65
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -1609,7 +2147,15 @@
         "request_id": "1703037",
         "status": 200,
         "elapsed_ms": 646.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 114,
+          "completion_tokens": 44,
+          "total_tokens": 158,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "",
         "thinking_present": false
       }
@@ -1672,7 +2218,18 @@
         "request_id": "1703038",
         "status": 200,
         "elapsed_ms": 1145.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 240,
+          "completion_tokens": 83,
+          "total_tokens": 323,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 128
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 71
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       }
@@ -1729,7 +2286,18 @@
         "request_id": "1703039",
         "status": 200,
         "elapsed_ms": 4117.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 109,
+          "completion_tokens": 120,
+          "total_tokens": 229,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 52
+          }
+        },
         "content_preview": "设个位数字为 \\\\(x\\\\)，十位数字为 \\\\(x+3\\\\)。\\n\\n根据题意：\\n\\\\[\\nx+(x+3)=9\\n\\\\]\\n解得 \\\\(x=3\\\\)，所以十位数字是 \\\\(6\\\\)。\\n\\n**这个两位数是 63。**",
         "thinking_present": true
       },
@@ -1737,7 +2305,18 @@
         "request_id": "1703040",
         "status": 200,
         "elapsed_ms": 789.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 263,
+          "completion_tokens": 57,
+          "total_tokens": 320,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 192
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 26
+          }
+        },
         "content_preview": "把 **63** 的十位和个位交换，得到的新数字是 **36**。",
         "thinking_present": true
       }
@@ -1828,7 +2407,18 @@
         "request_id": "1703041",
         "status": 200,
         "elapsed_ms": 3508.2,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 90,
+          "completion_tokens": 30,
+          "total_tokens": 120,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 17
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -1836,7 +2426,15 @@
         "request_id": "1703042",
         "status": 200,
         "elapsed_ms": 280.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 22,
+          "completion_tokens": 8,
+          "total_tokens": 30,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "OK",
         "thinking_present": false
       },
@@ -1844,7 +2442,15 @@
         "request_id": "1703043",
         "status": 200,
         "elapsed_ms": 338.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 20,
+          "completion_tokens": 15,
+          "total_tokens": 35,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "你好！有什么我可以帮你的吗？",
         "thinking_present": false
       },
@@ -1852,7 +2458,15 @@
         "request_id": "1703044",
         "status": 200,
         "elapsed_ms": 289.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 27,
+          "completion_tokens": 9,
+          "total_tokens": 36,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "1081",
         "thinking_present": false
       },
@@ -1860,7 +2474,15 @@
         "request_id": "1703045",
         "status": 200,
         "elapsed_ms": 473.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 23,
+          "completion_tokens": 28,
+          "total_tokens": 51,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          }
+        },
         "content_preview": "春天，万物复苏，繁花似锦，大地披上了一层生机勃勃的绿装，处处洋溢着温暖与希望。",
         "thinking_present": false
       }
@@ -1916,7 +2538,18 @@
         "request_id": "1703046",
         "status": 200,
         "elapsed_ms": 310.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 5,
+          "total_tokens": 101,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 5
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -1924,7 +2557,18 @@
         "request_id": "1703047",
         "status": 200,
         "elapsed_ms": 524.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 32,
+          "total_tokens": 128,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 32
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -1932,7 +2576,18 @@
         "request_id": "1703048",
         "status": 200,
         "elapsed_ms": 216.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 1,
+          "total_tokens": 97,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 1
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       }
@@ -2104,7 +2759,18 @@
         "request_id": "1703050",
         "status": 200,
         "elapsed_ms": 1395.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 218,
+          "completion_tokens": 117,
+          "total_tokens": 335,
+          "completion_tokens_details": {
+            "reasoning_tokens": 100
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 192
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -2112,7 +2778,18 @@
         "request_id": "1703051",
         "status": 200,
         "elapsed_ms": 12016.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 363,
+          "completion_tokens": 38,
+          "total_tokens": 401,
+          "completion_tokens_details": {
+            "reasoning_tokens": 25
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 192
+          }
+        },
         "content_preview": "27",
         "thinking_present": true
       }
@@ -2239,7 +2916,18 @@
         "request_id": "1703052",
         "status": 200,
         "elapsed_ms": 4700.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 218,
+          "completion_tokens": 72,
+          "total_tokens": 290,
+          "prompt_tokens_details": {
+            "cached_tokens": 192,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 63
+          }
+        },
         "content_preview": "",
         "thinking_present": true
       },
@@ -2247,7 +2935,18 @@
         "request_id": "1703053",
         "status": 200,
         "elapsed_ms": 5684.6,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 360,
+          "completion_tokens": 41,
+          "total_tokens": 401,
+          "completion_tokens_details": {
+            "reasoning_tokens": 28
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 192
+          }
+        },
         "content_preview": "27",
         "thinking_present": true
       }
@@ -2307,7 +3006,18 @@
         "request_id": "1703054",
         "status": 200,
         "elapsed_ms": 761.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 103,
+          "completion_tokens": 51,
+          "total_tokens": 154,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 38
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -2315,7 +3025,18 @@
         "request_id": "1703055",
         "status": 200,
         "elapsed_ms": 606.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 241,
+          "completion_tokens": 38,
+          "total_tokens": 279,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 128
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 23
+          }
+        },
         "content_preview": "{\\\"order_id\\\":\\\"A-102\\\",\\\"amount\\\":108}",
         "thinking_present": true
       }
@@ -2441,7 +3162,18 @@
         "request_id": "1703056",
         "status": 200,
         "elapsed_ms": 4559.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 246,
+          "completion_tokens": 100,
+          "total_tokens": 346,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 128
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 66
+          }
+        },
         "content_preview": "{\\\"order_id\\\":\\\"A-102\\\",\\\"amount\\\":108.5,\\\"paid\\\":false,\\\"phone\\\":null,\\\"note\\\":\\\"客户说\\\\\\\"周五送达\\\\\\\"\\\"}",
         "thinking_present": true
       },
@@ -2449,7 +3181,18 @@
         "request_id": "1703057",
         "status": 200,
         "elapsed_ms": 1294.2,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 246,
+          "completion_tokens": 118,
+          "total_tokens": 364,
+          "prompt_tokens_details": {
+            "cached_tokens": 192,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 84
+          }
+        },
         "content_preview": "}",
         "thinking_present": true
       }
@@ -2553,7 +3296,18 @@
         "request_id": "1703062",
         "status": 200,
         "elapsed_ms": 941.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 74,
+          "total_tokens": 170,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 60
+          }
+        },
         "content_preview": "1081",
         "thinking_present": true
       },
@@ -2561,7 +3315,18 @@
         "request_id": "1703063",
         "status": 200,
         "elapsed_ms": 496.8,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 31,
+          "total_tokens": 127,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 17
+          }
+        },
         "content_preview": "1081",
         "thinking_present": true
       },
@@ -2569,7 +3334,18 @@
         "request_id": "1703064",
         "status": 200,
         "elapsed_ms": 551.9,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 38,
+          "total_tokens": 134,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 24
+          }
+        },
         "content_preview": "1081",
         "thinking_present": true
       },
@@ -2577,7 +3353,18 @@
         "request_id": "1703065",
         "status": 200,
         "elapsed_ms": 824.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 66,
+          "total_tokens": 162,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 52
+          }
+        },
         "content_preview": "1",
         "thinking_present": true
       },
@@ -2585,7 +3372,18 @@
         "request_id": "1703066",
         "status": 200,
         "elapsed_ms": 720.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 56,
+          "total_tokens": 152,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 42
+          }
+        },
         "content_preview": "1",
         "thinking_present": true
       },
@@ -2593,7 +3391,18 @@
         "request_id": "1703067",
         "status": 200,
         "elapsed_ms": 812.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 96,
+          "completion_tokens": 67,
+          "total_tokens": 163,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 53
+          }
+        },
         "content_preview": "1",
         "thinking_present": true
       }
@@ -2676,7 +3485,18 @@
         "request_id": "1703068",
         "status": 200,
         "elapsed_ms": 5589.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5547,
+          "completion_tokens": 75,
+          "total_tokens": 5622,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 5440
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 62
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -2684,7 +3504,18 @@
         "request_id": "1703069",
         "status": 200,
         "elapsed_ms": 14617.5,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5547,
+          "completion_tokens": 28,
+          "total_tokens": 5575,
+          "prompt_tokens_details": {
+            "cached_tokens": 5504,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 15
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -2692,7 +3523,18 @@
         "request_id": "1703070",
         "status": 200,
         "elapsed_ms": 1674.7,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5547,
+          "completion_tokens": 90,
+          "total_tokens": 5637,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 5440
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 77
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       },
@@ -2700,7 +3542,18 @@
         "request_id": "1703071",
         "status": 200,
         "elapsed_ms": 2449.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5547,
+          "completion_tokens": 70,
+          "total_tokens": 5617,
+          "prompt_tokens_details": {
+            "cached_tokens": 5504,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 57
+          }
+        },
         "content_preview": "OK",
         "thinking_present": true
       }
@@ -2783,7 +3636,18 @@
         "request_id": "1703084",
         "status": 200,
         "elapsed_ms": 9685.4,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 2116,
+          "completion_tokens": 539,
+          "total_tokens": 2655,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 2048
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 423
+          }
+        },
         "content_preview": "Received the **aws-cloud-expert** profile and validation batch ID `ec92e7b066344d5daf4f14c471dffa54`.\\n\\nWhat would you ",
         "thinking_present": true
       },
@@ -2799,7 +3663,18 @@
         "request_id": "1703086",
         "status": 200,
         "elapsed_ms": 33284.0,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 2116,
+          "completion_tokens": 946,
+          "total_tokens": 3062,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 2048
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 812
+          }
+        },
         "content_preview": "Received. I’ll use this as the AWS architecture reference for this conversation, applying the specified regions and prod",
         "thinking_present": true
       },
@@ -2866,7 +3741,18 @@
         "request_id": "1703102",
         "status": 200,
         "elapsed_ms": 5968.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5546,
+          "completion_tokens": 110,
+          "total_tokens": 5656,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 5440
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 97
+          }
+        },
         "content_preview": "",
         "thinking_present": false
       },
@@ -2874,7 +3760,18 @@
         "request_id": "1703103",
         "status": 200,
         "elapsed_ms": 29413.3,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 5547,
+          "completion_tokens": 70,
+          "total_tokens": 5617,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 5440
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 57
+          }
+        },
         "content_preview": "",
         "thinking_present": false
       }
@@ -2913,7 +3810,18 @@
         "request_id": "1703107",
         "status": 200,
         "elapsed_ms": 4618.1,
-        "usage": null,
+        "usage": {
+          "prompt_tokens": 117,
+          "completion_tokens": 108,
+          "total_tokens": 225,
+          "prompt_tokens_details": {
+            "cached_tokens": 64,
+            "cache_write_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 93
+          }
+        },
         "content_preview": "BEGIN:OK",
         "thinking_present": true
       }

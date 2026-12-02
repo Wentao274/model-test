@@ -32,6 +32,27 @@ def infer_endpoint(title: str, pipeline: str) -> str:
     return "chat"
 
 
+def extract_usage(resp_text: str):
+    """从响应原文提取首个 usage 对象（花括号配对，支持嵌套子对象；
+    跳过 "usage":null）。修复：原正则 \\{.*?\\} 遇嵌套
+    prompt_tokens_details 即截断导致 usage 恒为 None。"""
+    for m in re.finditer(r'"usage"\s*:\s*\{', resp_text):
+        start = m.end() - 1
+        depth = 0
+        for pos in range(start, len(resp_text)):
+            ch = resp_text[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(resp_text[start:pos + 1])
+                    except ValueError:
+                        break
+    return None
+
+
 cases = []
 pipeline = None
 i = 0
@@ -109,16 +130,8 @@ while i < len(lines):
                         m = o
                 if req_payload is not None:
                     requests.append(req_payload)
-                    # usage 摘要
-                    usage = None
-                    um = re.search(r'"usage"\s*:\s*(\{.*?\})\s*[,}]',
-                                   resp_text, re.S)
-                    if um:
-                        try:
-                            usage = json.loads(
-                                um.group(1).replace("}", "}"))
-                        except ValueError:
-                            usage = None
+                    # usage 摘要（花括号配对提取，支持嵌套子对象）
+                    usage = extract_usage(resp_text)
                     cm2 = re.search(r'"content"\s*:\s*"((?:[^"\\]|\\.)*)"',
                                     resp_text)
                     content_preview = ""

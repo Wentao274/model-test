@@ -38,7 +38,11 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - idx15 工具选择矩阵：请求1/3/4/6 应含 tool_calls，请求2
   （tool_choice=none）应无（原文实测矩阵）；
 - idx32 anthropic 端点缓存计量字段按 cache_read_input_tokens/
-  cache_creation_input_tokens/cache_creation 判定（原文协议形态）。
+  cache_creation_input_tokens/cache_creation 判定（原文协议形态）；
+- idx4/5/6 input_tokens 与官号基准（报告实测值）偏差 ≤±1%——客户
+  反馈 2026-12-02 官方判定口径（response_consistency 基准 86 超 1%
+  即不合格；短请求逐条 ±1% 容差）；evidence.usage 由提取器花括号
+  配对解析填充（原正则遇嵌套对象截断恒为 None，断言曾空转）。
 
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
@@ -414,15 +418,23 @@ def _kind_json_keys(keys):
 
 
 def _kind_token_evidence(case, results, fail):
-    """input_tokens 与报告实测值严格相等（报告实测作为预期）。"""
+    """input_tokens 与官号基准（报告实测值）偏差 ≤±1%——官方判定口径
+    （客户反馈 2026-12-02：response_consistency 基准 86 超 1% 即不合
+    格；短请求逐条 ±1% 容差）。基准来自源报告实测（11-25 与官号一
+    致）；evidence.usage 由提取器花括号配对解析填充。"""
     for n, (r, ev) in enumerate(zip(results, case["evidence"]), 1):
         exp = (ev.get("usage") or {}).get("prompt_tokens")
         got = (r["usage"] or {}).get("prompt_tokens")
-        if exp is None:
+        if not isinstance(exp, int) or exp <= 0:
             continue
-        if got != exp:
-            fail.append("请求%d input_tokens=%r != 报告实测 %r"
+        if not isinstance(got, int):
+            fail.append("请求%d input_tokens=%r（应为整数，基准 %r）"
                         % (n, got, exp))
+            continue
+        if abs(got - exp) > exp * 0.01:
+            fail.append("请求%d input_tokens=%r 超出基准 %r 的 ±1%% 容差"
+                        "（偏差 %+.2f%%——渠道 token 计数漂移）"
+                        % (n, got, exp, (got - exp) / exp * 100))
 
 
 def _kind_cache_ttl(case, api_client, test_logger):
@@ -722,6 +734,7 @@ def _extra_for(case):
 def _post_for(case):
     """按用例返回后置断言函数 post(case, results, fail)。"""
     table = {
+        4: _kind_token_evidence,
         5: _kind_token_evidence, 6: _kind_token_evidence,
         7: _kind_token_growth,
         19: _kind_finish_length,
