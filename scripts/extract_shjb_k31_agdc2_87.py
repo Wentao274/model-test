@@ -287,6 +287,26 @@ def _restore_folded_requests():
 _restore_folded_requests()
 
 # ---------------------------------------------------------------------
+# idx26/28 冷写去跨轮热度伪影（用户确认 2026-12-02）：报告原文 10 字
+# 符随机前缀替换为占位标签 __COLD_PREFIX__，测试运行时按轮次替换为
+# 唯一标签（idx26 写读对共用同标签保证回读命中；原平台即以随机前缀
+# 做冷写隔离）。idx35/41 的占位由下方镜像步骤从 idx28 继承。
+def _add_cold_prefix_placeholders():
+    for c in cases:
+        if c["idx"] not in (26, 28):
+            continue
+        for r in c["requests"]:
+            for msg in r.get("messages") or []:
+                ctt = msg.get("content")
+                if isinstance(ctt, str):
+                    msg["content"] = re.sub(
+                        r"^[A-Z]{10}(?=Cache TTL 写入验证)",
+                        "__COLD_PREFIX__", ctt)
+
+
+_add_cold_prefix_placeholders()
+
+# ---------------------------------------------------------------------
 # idx35/idx41 镜像构造（用户批准 2026-12-02）
 # 源报告「Kimi · Messages/Responses 缓存 TTL 写入（流式）」为无逐请求记
 # 录评估条目；客户反馈 2026-12-02 的失败签名与 idx28 逐字相同（流式响
@@ -309,10 +329,9 @@ def _mirror_ttl_stream_requests():
         for p in src["requests"]:
             ttl = (p.get("prompt_cache_options") or {}).get("ttl", "5m")
             text = (p.get("messages") or [{}])[0].get("content") or ""
-            # 冷写去热度伪影（用户确认 2026-12-02 方案B）：idx28 的 10
-            # 字符随机前缀替换为占位标签 __COLD_PREFIX__，测试运行时按
-            # 轮次替换为唯一标签——保证 idx35/41 每轮冷写（原报告随机
-            # 前缀冷写语义），避免与同会话 idx28 写入内容碰撞成热读
+            # 冷写去热度伪影（用户确认 2026-12-02 方案B）：idx28 的前
+            # 缀已由 _add_cold_prefix_placeholders 替换为占位标签
+            # __COLD_PREFIX__（此处继承；若为旧数据则兜底再替换一次）
             text = re.sub(r"^[A-Z]{10}(?=Cache TTL 写入验证)",
                           "__COLD_PREFIX__", text)
             if ep == "anthropic":

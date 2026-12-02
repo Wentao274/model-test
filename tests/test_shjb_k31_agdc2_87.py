@@ -57,6 +57,9 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
   与 idx28 相同会撞同会话缓存成热读（cached=5376、写入头=0），请
   求体 10 字符前缀以 __COLD_PREFIX__ 占位、发送前替换为运行时唯一
   标签（_cold_tag/_apply_cold_prefix，原报告随机前缀冷写语义）；
+- idx26/28 同机制推广（用户确认 2026-12-02）：原文固定前缀跨轮撞
+  1h 档余温（轮⑤实测 cached=5376 热读致写入头=0 误判）——同样占
+  位替换，idx26 写读对共用同标签保证回读命中；
 - 流式缓存写入头口径对齐官方（用户确认 2026-12-02：原报告仅将
   「缺失」判失败、无更严要求，不比官方更严）：所求档头>0、另一档
   头存在且≥0（K54/K58 实测形态——只写所求档时另一档为 0 属正常，
@@ -119,11 +122,13 @@ _EXPECTED_400_REQUESTS = {
 # 断言 finish=length，见 _kind_finish_length）
 _CONTENT_OPTIONAL_IDX = {19}
 
-# idx35/41 镜像用例冷写去热度伪影（用户确认 2026-12-02 方案B）：请求
-# 体内 __COLD_PREFIX__ 占位标签在发送前替换为运行时唯一标签——原报
-# 告随机前缀冷写语义，避免与同会话 idx28 写入内容碰撞成热读
+# 缓存 TTL 用例冷写去热度伪影（用户确认 2026-12-02 方案B 及推广）：
+# 请求体内 __COLD_PREFIX__ 占位标签在发送前替换为运行时唯一标签—
+# —原报告随机前缀冷写语义；idx35/41 避免与同会话 idx28 撞缓存，
+# idx26/28 避免与上一轮 1h 档余温撞缓存（轮⑤实测 cached=5376 热读
+# 致写入头=0 误判）。idx26 写读对共用同标签保证回读命中。
 _COLD_PREFIX_PLACEHOLDER = "__COLD_PREFIX__"
-_COLD_PREFIX_IDX = {35, 41}
+_COLD_PREFIX_IDX = {26, 28, 35, 41}
 
 # 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
 # 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
@@ -469,6 +474,13 @@ def _kind_cache_ttl(case, api_client, test_logger):
     payloads = case["requests"]
     pairs = [(payloads[i], payloads[i + 1]) for i in range(0, len(payloads) - 1, 2)]
     for pn, (w_payload, r_payload) in enumerate(pairs, 1):
+        if case["idx"] in _COLD_PREFIX_IDX:
+            # 写读对共用同标签——保证回读命中刚写入的缓存
+            pair_tag = _cold_tag(pn)
+            w_payload = _apply_cold_prefix(case, w_payload, 2 * pn - 1,
+                                           pair_tag)
+            r_payload = _apply_cold_prefix(case, r_payload, 2 * pn,
+                                           pair_tag)
         ttl = (w_payload.get("prompt_cache_options") or {}).get("ttl", "5m")
         tag = f"{case['slug']} 参数{ttl}"
         TestLogger.log_request(test_logger, w_payload.get("messages") or [],
@@ -518,14 +530,17 @@ def _cold_tag(n: int) -> str:
     return "".join(reversed(chars))
 
 
-def _apply_cold_prefix(case, payload: Dict[str, Any], n: int) -> Dict[str, Any]:
+def _apply_cold_prefix(case, payload: Dict[str, Any], n: int,
+                       tag: Optional[str] = None) -> Dict[str, Any]:
     """将请求体内 __COLD_PREFIX__ 占位标签替换为运行时唯一标签，并
-    回写 case.requests 使录制/报告取实际发送体。"""
+    回写 case.requests 使录制/报告取实际发送体。tag 可显式指定
+    （idx26 写读对共用同标签保证回读命中）。"""
     raw = json.dumps(payload, ensure_ascii=False)
     if _COLD_PREFIX_PLACEHOLDER not in raw:
         return payload
+    tag = tag or _cold_tag(n)
     payload = json.loads(
-        raw.replace(_COLD_PREFIX_PLACEHOLDER, _cold_tag(n)))
+        raw.replace(_COLD_PREFIX_PLACEHOLDER, tag))
     case["requests"][n - 1] = payload
     return payload
 
