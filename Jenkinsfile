@@ -20,6 +20,7 @@ def selectedMarkerList() {
         ['MARKER_CXKJ_AGDC2_101', 'cxkj_agdc2_101'],
         ['MARKER_KIMI_THINKING_AGDC2_114', 'kimi_thinking_agdc2_114'],
         ['MARKER_SJTW_AGDC2_97', 'sjtw_agdc2_97'],
+        ['MARKER_VIDEO_UNDERSTANDING_K31', 'video_understanding_k31'],
         ['MARKER_GLM52', 'GLM52'],
         ['MARKER_GLM53', 'GLM53'],
         ['MARKER_KIMIK3', 'KimiK3'],
@@ -43,7 +44,7 @@ def selectedMarkerList() {
 def markerDisplayText() {
     def selected = selectedMarkerList()
     if (params.MARKER_ALL || selected.isEmpty()) {
-        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CY 类 cyts_agdc2_98、CX 类 cxkj_agdc2_101 与 SJ 类 sjtw_agdc2_97)'
+        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CY 类 cyts_agdc2_98、CX 类 cxkj_agdc2_101、SJ 类 sjtw_agdc2_97 与 VM 类 video_understanding_k31)'
     }
     return selected.join(', ')
 }
@@ -86,6 +87,7 @@ pipeline {
         booleanParam(name: 'MARKER_CXKJ_AGDC2_101', defaultValue: false, description: 'CX类测试 - 辰希科技工单 AGDC2-101 P0 测试异常结果回放 17 用例（#81 必填缺失应 4xx/#82 类型错误/#31 非法 thinking 枚举/#35 budget 阈值/#37 temperature 越界/#42 max_tokens=0/#84 首条 assistant/#44 Responses stop 截断/Partial 前缀续写/TTL-1 1h 档生效/TTL-4 观察/#99-103 多模态容错；yqzl 逻辑与样式，期望结果正向断言；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_KIMI_THINKING_AGDC2_114', defaultValue: false, description: 'KT类测试 - Kimi K3.1 思考模式规则核验 AGDC2-114 48 用例（开发使用说明 4 条款 × Chat/Messages/Responses 三接口全交叉：1 开启思考默认开启/enabled 优先于 none 档；2 关闭思考 disabled+0.6/顶层 reasoning_effort=none/关闭时档位校验后忽略；3 档位枚举/Messages 原生 output_config.effort 含 xhigh/Responses 原生 reasoning.effort/原生档位优先/双档均须合法；4 温度省略/开启只接受 1.0/关闭只接受 0.6/不匹配或非法 400；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_SJTW_AGDC2_97', defaultValue: false, description: 'SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 缓存未通过项回放 21 用例（13 失败步骤行 + 定向探测表 8 行每行一用例：#3 主干链路 4 步/#4 档位语义 6 步/#5 参数边界 3 步/随机短句 4 行/切档矩阵 4 行；三项缺陷正向断言复现：①64 token 模板头恒计入 cached_tokens ②prompt_cache_options 不参与缓存键切档不重写 ③流式 include_usage=false 末块 usage 缺失；断言口径=全量测试用例期望值；不进 SPECIFIC_TEST，用户指定）')
+        booleanParam(name: 'MARKER_VIDEO_UNDERSTANDING_K31', defaultValue: false, description: 'VM类测试 - kimi-k3.1 视频理解能力核验 18 用例（按自部署视频理解开发文档：V1 base64/V2 公网 URL/V3 单请求双视频/V6 流式理解正向断言（200+正文非空+无不支持自述）；V4 文件上传/V5 非法内容负向 4xx；V7-V17 共 11 种视频格式逐一真实文件校验（mp4/mpeg/mov/avi/x-flv/mpg/webm/wmv/3gpp/x-matroska/ogg）；V18 格式声明软观察非 5xx；cyts 四要素报告；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_AIYI_AGDC2_74', defaultValue: false, description: 'AY类测试 - API易工单 AGDC2-74 minimax-h3 视频生成接口 11 用例（multipart 提交/任务轮询/400 非法矩阵修复验证/并发限流 429/直链行为与过期；T11 直链过期慢用例经 AGDC2_74_LINK_EXPIRY 参数开启；生成任务成本约 8 个、典型时长 25-45 分钟）')
         booleanParam(name: 'MARKER_GLM52', defaultValue: false, description: 'GLM-5.2 模型缺陷相关用例（K套件按模型分组标记）')
         booleanParam(name: 'MARKER_GLM53', defaultValue: false, description: 'GLM-5.3 模型缺陷相关用例（K套件按模型分组标记）')

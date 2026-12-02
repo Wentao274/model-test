@@ -700,6 +700,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.kimi_thinking_agdc2_114)
         elif "test_sjtw_" in item.nodeid:
             item.add_marker(pytest.mark.sjtw_agdc2_97)
+        elif "test_video_understanding_" in item.nodeid:
+            item.add_marker(pytest.mark.video_understanding_k31)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -827,6 +829,19 @@ def pytest_collection_modifyitems(config, items):
     if not sjtw_explicit:
         items[:] = [i for i in items if "test_sjtw_agdc2_97" not in i.nodeid]
 
+    # video_k31 套件（test_video_understanding_k31.py）默认排除口径
+    # （用户指定 2026-12-02，同 cyts/sjtw 套件双保险）：无显式点名时不
+    # 收集——仅当 -m 表达式含 video_understanding_k31 或命令行显式指定
+    # 该文件/节点时收集（Jenkins 勾选 MARKER_VIDEO_UNDERSTANDING_K31、
+    # 本地 -m video_understanding_k31/指定路径均属显式；不进
+    # SPECIFIC_TEST，用户指定）。
+    video_k31_explicit = "video_understanding_k31" in markexpr or any(
+        "test_video_understanding_k31" in str(a) for a in (config.args or [])
+    )
+    if not video_k31_explicit:
+        items[:] = [i for i in items
+                    if "test_video_understanding_k31" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -894,6 +909,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "sjtw_agdc2_97: SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 缓存未通过项回放 21 用例（13 失败步骤行+定向探测表 8 行每行一用例：64 token 模板头恒计入 cached_tokens/切档不重写/流式 usage 缺失三项缺陷正向断言复现）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 18 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+格式声明软观察；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",
@@ -1523,6 +1542,51 @@ def _generate_sjtw_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_video_k31_reports(terminalreporter, config, cfg, chip_name,
+                                model_name):
+    """VM 类视频理解核验套件报告：导出请求录制记录 JSON 并生成 HTML +
+    汇总 MD。
+
+    隔离口径（同 cyts/sjtw 套件，用户指定 2026-12-02）：本次运行无任
+    何 test_video_understanding 节点时直接返回 None——不导入套件模块、
+    不产生任何输出，通用报告流程与未改动前完全一致；仅套件实际运行
+    时才生成。返回 (html_path, md_path)。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_video_understanding_k31")
+        for r in ran
+    ):
+        return None
+    from tests.test_video_understanding_k31 import _VIDEO_K31_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    # 导出录制记录（供离线重生成与追溯）
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "video_k31_records.json")
+    with open(records_path, "w", encoding="utf-8") as f:
+        json.dump(_VIDEO_K31_RECORDER, f, ensure_ascii=False, indent=1)
+    from base.video_k31_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_shjb_k31_reports(terminalreporter, config, cfg, chip_name,
                                model_name):
     """北京九章 shjb_k31 套件报告：导出请求录制记录 JSON 并生成 HTML +
@@ -1770,6 +1834,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(f"北京九章 shjb_k3 套件报告生成失败: {e}")
 
+    video_k31_report = None
+    try:
+        video_k31_report = _generate_video_k31_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"VM 类视频理解核验套件报告生成失败: {e}")
+
     if not _test_results:
         if lexin_report:
             html_path, md_path = lexin_report
@@ -1822,10 +1893,15 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "Kimi K3.1 思考模式规则核验套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if video_k31_report:
+            html_path, md_path = video_k31_report
+            terminalreporter.write_sep("=", "VM 类视频理解核验套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or yqzl_report
                 or cxkj_report or cyts_report or shjb_k31_report
                 or shjb_k3_report or kimi_thinking_report
-                or sjtw_report):
+                or sjtw_report or video_k31_report):
             return
         # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底
