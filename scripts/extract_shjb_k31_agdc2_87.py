@@ -168,6 +168,125 @@ while i < len(lines):
         i += 1
 
 # ---------------------------------------------------------------------
+# 报告折叠展示文本程序化还原（用户批准 2026-12-02）
+# 源报告「请求体（完整）」实为折叠展示文本（含字面标记「…[省略 N 字
+# 符]…」），真实请求为完整序列。规则：报告提供完整请求体的用例原样
+# 采用；折叠未提供完整的按可见格式程序化还原（K58/AGDC2-88 填充先
+# 例）；idx27（aws YAML 中段非序列，无法精确还原）经用户确认保留折
+# 叠展示文本。
+_FOLD_RE = re.compile(r"…\[省略 (\d+) 字符\]…")
+
+
+def _restore_record_series(text: str) -> str:
+    """「记录 NNNN：…」序列：可见 0000-0015/0304-0319+省略标记 → 完整
+    0000-0319 重生成（所有记录同构，仅编号不同）。"""
+    if not _FOLD_RE.search(text):
+        return text
+    recs = re.findall(r"记录 (\d{4})：", text)
+    if len(recs) < 2:
+        return text
+    unit_m = re.search(r"(记录 \d{4}：[^\n]*)\n", text)
+    if not unit_m:
+        return text
+    unit_fmt = unit_m.group(1)
+
+    def unit(n):
+        return re.sub(r"\d{4}", "%04d" % n, unit_fmt, count=1)
+
+    lo = min(int(x) for x in recs)
+    hi = max(int(x) for x in recs)
+    first = re.search(r"记录 \d{4}：", text)
+    last = list(re.finditer(r"记录 \d{4}：[^\n]*\n?", text))[-1]
+    head, tail = text[:first.start()], text[last.end():]
+    body = "".join(unit(n) + "\n" for n in range(lo, hi + 1))
+    return head + body + tail
+
+
+def _restore_essay(text: str) -> str:
+    """【第N段】重复模板（idx9）：可见 1-5/519-521+省略标记 → 1-521
+    全量重生成（段落块同构，仅段号不同）。"""
+    if not _FOLD_RE.search(text) or "【第" not in text:
+        return text
+    paras = re.findall(r"【第(\d+)段】", text)
+    if not paras:
+        return text
+    unit_m = re.search(r"(【第\d+段】[^\n]*)\n", text)
+    if not unit_m:
+        return text
+    unit_fmt = unit_m.group(1)
+
+    def unit(n):
+        return re.sub(r"【第\d+段】", "【第%d段】" % n, unit_fmt, count=1)
+
+    lo = min(int(x) for x in paras)
+    hi = max(int(x) for x in paras)
+    first = re.search(r"【第\d+段】", text)
+    last = list(re.finditer(r"【第\d+段】[^\n]*\n?", text))[-1]
+    head, tail = text[:first.start()], text[last.end():]
+    body = "".join(unit(n) + "\n" for n in range(lo, hi + 1))
+    return head + body + tail
+
+
+def _restore_repeat_prefix(text: str) -> str:
+    """同号编号重复前缀（idx32 system/idx38 instructions）：按省略字
+    符数补齐「缓存协议校验-0123456789；」重复次数。"""
+    m = _FOLD_RE.search(text)
+    unit = "缓存协议校验-0123456789；"
+    if not m or unit not in text:
+        return text
+    omitted = int(m.group(1))
+    head = text[:text.find(unit)]
+    target = len(text) - len(m.group(0)) + omitted
+    n = max(1, round((target - len(head)) / len(unit)))
+    return head + unit * n
+
+
+def _restore_text(text: str) -> str:
+    if "省略" not in text:
+        return text
+    for fn in (_restore_record_series, _restore_essay,
+               _restore_repeat_prefix):
+        new = fn(text)
+        if new != text:
+            return new
+    return text
+
+
+def _restore_in_payload(payload: dict) -> None:
+    for msg in payload.get("messages") or []:
+        c = msg.get("content")
+        if isinstance(c, str):
+            msg["content"] = _restore_text(c)
+        elif isinstance(c, list):
+            for blk in c:
+                if isinstance(blk, dict) and isinstance(blk.get("text"), str):
+                    blk["text"] = _restore_text(blk["text"])
+    for msg in payload.get("input") or []:
+        c = msg.get("content")
+        if isinstance(c, str):
+            msg["content"] = _restore_text(c)
+    if isinstance(payload.get("instructions"), str):
+        payload["instructions"] = _restore_text(payload["instructions"])
+    sysc = payload.get("system")
+    if isinstance(sysc, str):
+        payload["system"] = _restore_text(sysc)
+    elif isinstance(sysc, list):
+        for blk in sysc:
+            if isinstance(blk, dict) and isinstance(blk.get("text"), str):
+                blk["text"] = _restore_text(blk["text"])
+
+
+def _restore_folded_requests():
+    for c in cases:
+        if c["idx"] == 27:
+            continue  # 用户确认 2026-12-02：YAML 中段非序列，保留折叠文本
+        for r in c["requests"]:
+            _restore_in_payload(r)
+
+
+_restore_folded_requests()
+
+# ---------------------------------------------------------------------
 # idx35/idx41 镜像构造（用户批准 2026-12-02）
 # 源报告「Kimi · Messages/Responses 缓存 TTL 写入（流式）」为无逐请求记
 # 录评估条目；客户反馈 2026-12-02 的失败签名与 idx28 逐字相同（流式响
