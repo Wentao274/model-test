@@ -698,6 +698,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.cxkj_agdc2_101)
         elif "test_kimi_thinking_" in item.nodeid:
             item.add_marker(pytest.mark.kimi_thinking_agdc2_114)
+        elif "test_sjtw_" in item.nodeid:
+            item.add_marker(pytest.mark.sjtw_agdc2_97)
 
     # L 套件（test_lexin_agdc2_65）默认排除口径（用户指定 2026-11-13，
     # 与 Jenkinsfile MARKER_ALL 排除互为双保险）：无显式点名时不收集
@@ -814,6 +816,17 @@ def pytest_collection_modifyitems(config, items):
         items[:] = [i for i in items
                     if "test_kimi_thinking_agdc2_114" not in i.nodeid]
 
+    # sjtw 套件（test_sjtw_agdc2_97.py）默认排除口径（用户指定
+    # 2026-12-02，同 cyts 套件双保险）：无显式点名时不收集——仅当 -m
+    # 表达式含 sjtw_agdc2_97 或命令行显式指定该文件/节点时收集
+    # （Jenkins 勾选 MARKER_SJTW_AGDC2_97、本地 -m sjtw_agdc2_97/指定
+    # 路径均属显式；不进 SPECIFIC_TEST，用户指定）。
+    sjtw_explicit = "sjtw_agdc2_97" in markexpr or any(
+        "test_sjtw_agdc2_97" in str(a) for a in (config.args or [])
+    )
+    if not sjtw_explicit:
+        items[:] = [i for i in items if "test_sjtw_agdc2_97" not in i.nodeid]
+
 
 def pytest_configure(config):
     """注册自定义marker"""
@@ -877,6 +890,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "aiyi_agdc2_74: AY类测试 - API易工单 AGDC2-74 minimax-h3 视频生成接口 11 用例（multipart 提交/任务轮询/400 非法矩阵/并发限流 429/直链行为与过期）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "sjtw_agdc2_97: SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 缓存未通过项回放 21 用例（13 失败步骤行+定向探测表 8 行每行一用例：64 token 模板头恒计入 cached_tokens/切档不重写/流式 usage 缺失三项缺陷正向断言复现）",
     )
     config.addinivalue_line(
         "markers",
@@ -1461,6 +1478,51 @@ def _generate_cyts_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_sjtw_reports(terminalreporter, config, cfg, chip_name,
+                           model_name):
+    """世捷通网络 sjtw 套件报告：导出请求录制记录 JSON 并生成 HTML +
+    汇总 MD。
+
+    隔离口径（同 cyts 套件，用户指定 2026-12-02）：本次运行无任何
+    test_sjtw 节点时直接返回 None——不导入 sjtw 模块、不产生任何输出，
+    通用报告流程与未改动前完全一致；仅 sjtw 实际运行时才生成。
+    返回 (html_path, md_path)。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_sjtw_agdc2_97")
+        for r in ran
+    ):
+        return None
+    from tests.test_sjtw_agdc2_97 import _SJTW_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    # 导出录制记录（供离线重生成与追溯）
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)), "sjtw_records.json"
+    )
+    with open(records_path, "w", encoding="utf-8") as f:
+        json.dump(_SJTW_RECORDER, f, ensure_ascii=False, indent=1)
+    from base.sjtw_agdc2_97_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_shjb_k31_reports(terminalreporter, config, cfg, chip_name,
                                model_name):
     """北京九章 shjb_k31 套件报告：导出请求录制记录 JSON 并生成 HTML +
@@ -1634,6 +1696,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     # Kimi K3.1 思考模式规则核验 kimi_thinking 套件报告（用户指定
     # 2026-12-01，同 cxkj 构造口径）：纯套件运行顶替通用报告；混合
     # 运行时通用报告照旧，kimi_thinking HTML/MD 额外追加。
+    # 世捷通网络 sjtw 套件报告（用户指定 2026-12-02，同 cyts 构造口
+    # 径）：纯套件运行顶替通用报告；混合运行时通用报告照旧，sjtw
+    # HTML/MD 额外追加。
     lexin_report = None
     try:
         lexin_report = _generate_lexin_reports(
@@ -1684,6 +1749,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(f"词元探索 cyts 套件报告生成失败: {e}")
 
+    sjtw_report = None
+    try:
+        sjtw_report = _generate_sjtw_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"世捷通网络 sjtw 套件报告生成失败: {e}")
+
     shjb_k31_report = None
     try:
         shjb_k31_report = _generate_shjb_k31_reports(
@@ -1729,6 +1801,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "词元探索 cyts 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if sjtw_report:
+            html_path, md_path = sjtw_report
+            terminalreporter.write_sep("=", "世捷通网络 sjtw 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if shjb_k31_report:
             html_path, md_path = shjb_k31_report
             terminalreporter.write_sep("=", "北京九章 shjb_k31 套件测试报告已生成")
@@ -1747,7 +1824,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or yqzl_report
                 or cxkj_report or cyts_report or shjb_k31_report
-                or shjb_k3_report or kimi_thinking_report):
+                or shjb_k3_report or kimi_thinking_report
+                or sjtw_report):
             return
         # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底
