@@ -8,9 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认）**：客户报障
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K61
+  追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K48 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44 为 P1，K33/K34 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -106,6 +107,7 @@
 | K59 | 非流式与流式响应正文泄漏 ＜|assistant|＞ 控制标记且未停止生成（严格等于 "6397" 判定，4 发（3 非流式+1 流式），AGDC2-89） | 客户问题（工单 AGDC2-89，2026-11-25）：请求只输出整数 6397（计算 (13 × 37 + 17 × 29) × 7 - 421），结果正确但非流式 message.content 以 "6397＜|assistant|＞" 开头且有额外文本；复测 3 次均复现（全 200：1 次 stop、2 次到 1024 上限）。影响：下游整数/精确匹配失败、控制标记露出、尾部持续生成增加用量与等待。客户预期（修复后）：message.content 严格等于 "6397" | 4 发软收集（用户确认 2026-11-30）：S1-S3 非流式请求体工单原样（max_tokens=1024、stream=false、thinking enabled、reasoning_effort=high；seed/temperature 未含不注入；相邻 3s）；S4 流式（同请求体+stream=true——文档实测流式同样泄漏，模型重开一轮 assistant 回合完整思考复读）；每发断言 HTTP 200+正文非空（流式为 SSE 合并正文）+正文 strip 后严格等于 "6397"（核心——含 ＜|assistant|＞ 或额外文本即缺陷复现）+正文不含 ＜|assistant|＞/＜|system|＞ 角色标记（独立标注——修复方案仅将 154828 加入停止集，154826 未覆盖的漏洞面，用户确认 2026-11-30 扩展）+finish_reason == "stop"（用户确认硬判——到 1024 上限=未停止缺陷形态）；期望答案 6397 程序化硬编码；GLM53（glm-5.3） | P0 |
 | K60 | presence_penalty 拒绝错误文案模型名应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90） | presence_penalty 非法值被拒（400）时错误文案应输出请求模型自身的正确名称（kimi-k3.1 不得误写为 kimi-k3），拒绝行为本身正确（allowed: 0） | 单发非流式（用户确认 2026-11-30）：自拟最小请求体（presence_penalty=-2+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）；断言 HTTP 400（拒绝行为正确——前置判据）+错误体可解析含错误信息+错误信息含请求模型自身正确名（核心——k3.1 校验文案应输出自身模型名）+不含独立模型名 "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配避免 kimi-k3.1 子串误判）；预期当前 FAIL（错误文案误写 kimi-k3——缺陷复现），文案更新后转 PASS；仅 KimiK31 | P1  |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
+| K61 | /v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿） | 验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0） | 5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数官方默认思考；约定 1 断言字段存在为整数>0 且≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段>0 且≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；断言仅认约定点名字段 completion_tokens_details.reasoning_tokens（其他拼写仅观察留证）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入；预期当前 FAIL（明细缺失——缺陷复现）nexus/router 打通后转 PASS；KimiK3+KimiK31 双标记 | P0 |
 
 
 ## 运行方式
@@ -4917,3 +4919,50 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为缺陷复现用例：文案更新前预期 FAIL（错误信息含独立 kimi-k3/不含 kimi-k3.1），文案更新后转 PASS
 - 与 K44（reasoning_effort="none" 400 校验）同属入参校验文案域但判据不同：K44 判拒绝行为，本案判文案模型名正确性
 - 不进 smoke 集：新用例首跑观察期
+
+### test_chat_thinking_token_reported_agdc2_88 (K61)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_thinking_token_reported_agdc2_88`
+- **优先级**：P0（用户确认 2026-12-02——思考计数关系计费与用量核对，缺失即判不通过）
+- **marker**：`k_customer_issue` / `KimiK3` / `KimiK31` / `p0`
+- **协议**：chat 单协议
+- **工单号**：AGDC2-88（拼接于方法名——失败项 1 chat 腿）
+
+**背景**（工单 AGDC2-88 · 共济科技；nexus 已通/router 未通）：K57 已按开发约定落地 Messages 腿（/v1/messages），chat 腿（/v1/chat/completions）此前无覆盖——约定 1 无强断言（K47 断言 2 为「思考文本或 rt>0」或逻辑且只读顶层 usage.reasoning_tokens；K5 仅 disabled 侧接受 0/缺失；K7 软观测）、约定 2 完全空白（K1/K2 GLM53 usage 缺失仅告警；K48 为 GLM53 chunk_include_usage 不同参数）、约定 3 无 chat 覆盖（K45/K26 在 Responses GLM53）、约定 4 仅弱覆盖。本用例按约定原文补齐 chat 腿。开发约定原文（4 条）：①非流式在最终 JSON 的 `usage.completion_tokens_details.reasoning_tokens` 返回本次请求的累计思考 token 数；②流式 `stream_options.include_usage=true` 时，在 [DONE] 前最终 usage 帧返回同样的累计计数——不能仅中间帧有值、最终帧丢失；③reasoning_tokens 是 completion_tokens 的子集，不额外累加到输出总数或重复计费；有效值应满足 0 ≤ reasoning_tokens ≤ completion_tokens；④已确认没有思考 token 时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也不能按思考文本长度估算。判定标准：思考实际发生时明细字段缺失也判不通过。
+
+**请求构造**（用户确认 2026-12-02，五场景软收集——S1-S5 与 K57 场景框架同构、按 chat 参数面映射）：
+- S1 非流式正常思考：`{"model": 环境注入, "max_tokens": 2048, "messages": [{"role": "user", "content": "只回复：协议兼容测试通过"}]}`——不传思考参数（K3/K3.1 官方默认思考——K47/KT 契约）
+- S2 关闭思考：S1 + `thinking={"type": "disabled"}` + `temperature=0.6`（关思考档唯一合法温度——K5/K6/K47 契约值，非采样参数）
+- S3 输出长度截断：S1 但 `max_tokens=256`
+- S4 工具调用：单工具强制调用（chat tools 形态 get_weather 北京 + `tool_choice` 强制）
+- S5 流式正常思考：S1 + `stream=true` + `stream_options={"include_usage": true}`
+- model 环境注入；seed 未指定不注入
+
+**断言**（软收集 k61_failures 末尾汇总断言——任一失败即 FAIL；断言仅认约定点名字段 `completion_tokens_details.reasoning_tokens`，其他拼写如顶层 `usage.reasoning_tokens` 仅观察留证）：
+1. 断言1：HTTP 200（5 场景通用）
+2. 断言2（核心）：usage（S5 为 [DONE] 前最终 usage 帧）的 `completion_tokens_details.reasoning_tokens` 存在且为整数（缺失=缺陷复现——判定标准「缺失也判不通过」）
+3. 断言3（语义分场景）：S1/S4/S5（正常/工具/流式）> 0 且 ≤ completion_tokens（子集——约定 3）；S2（关闭思考）== 0 且无思考文本（reasoning_content/reasoning 均空）；S3（截断）0 ≤ reasoning_tokens ≤ completion_tokens（任意 finish 形态）
+4. S1 前提异常：无思考文本且 rt 非正——思考未发生（模型默认应思考），标注无法判定计数上报缺陷面
+
+**判定矩阵**：
+- 任一场景 HTTP 非 200 → FAIL（前置失败）
+- S1/S4 rt 缺失或非整数 → FAIL（**缺陷复现——思考 Token 明细缺失**）
+- S5 最终 usage 帧 rt 缺失/非整数（含仅中间帧有值）→ FAIL（**缺陷复现——约定 2「不能仅中间帧有值、最终帧丢失」**）
+- S2 rt 缺失或 != 0，或仍有思考文本 → FAIL（关闭思考语义/返回形态违约——约定 4）
+- S1/S3/S5 rt > completion_tokens 或 S3 rt < 0 → FAIL（子集关系违约——约定 3）
+- 全部通过 → PASS（nexus/router 打通后预期）
+
+**设计决策记录**：
+- **与 K57 同构**（用户确认 2026-12-02）：同一约定双协议分腿落地——K57 Messages（output_tokens_details.thinking_tokens）、K61 chat（completion_tokens_details.reasoning_tokens），字段名差异按约定原文各自点名字段断言
+- **断言仅认点名字段**：约定明确 `usage.completion_tokens_details.reasoning_tokens`——顶层 `usage.reasoning_tokens` 等其他拼写不计判据仅留证（避免拼写兼容放宽掩盖「点名字段缺失」缺陷面）
+- **S2 关闭思考 == 0 且不得缺失**：约定 4 要求「已确认没有思考 token 时返回整数 0」——K5（接受 0/缺失）在本约定口径下收紧为字段必须存在且 == 0
+- **S2 temperature=0.6 为契约值**：关思考档唯一合法温度（K5/K6/K47 契约），非采样参数——test_k 套件 RAW_SAMPLING_EXEMPT_FILES 模块级整体豁免自动适用
+- **S5 流式判「最终帧」**：usage 帧逐帧计数（usage_frame_count）+最后携带 usage 的帧作为最终帧断言对象——仅中间帧有值、最终帧丢失即 FAIL（K57 S5 同口径）
+- **S4 tool_calls 缺失仅观察**：本用例判思考计数上报，工具支持域留证复核（K50 域），不引入判据惯性
+- **预期当前 FAIL**（明细缺失——缺陷复现），nexus/router 打通后转 PASS——缺陷复现用例定位与 K54/K56/K57 同类
+
+**注意事项**：
+- 本用例为缺陷复现用例：router 打通前预期 FAIL（rt 明细缺失/最终帧缺失），打通后转 PASS
+- 与 K47 的关系：K47 判「思考开关契约」（enabled/disabled 行为与温度档联动），本用例判「计数上报明细」（点名字段+子集+最终帧），判据独立不共享惯性
+- 不进 smoke 集：新用例首跑观察期；5 请求
+

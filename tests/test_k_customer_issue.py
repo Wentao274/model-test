@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1375,6 +1375,38 @@ K36-K40、K42、K45-K55、K57-K59 为 P0（任何失败应阻断发布），K4/K
   "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配
   避免 kimi-k3.1 子串误判）。KimiK31（kimi-k3.1）。无新增数
   据文件。（不进 smoke 集：新用例首跑观察期；1 请求）
+- K61: /v1/chat/completions 思考 Token 计数上报核验（流式最终
+  usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，
+  AGDC2-88 失败项 1 chat 腿） [P0]
+  开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未通；
+  K57 为同约定 Messages 腿，本用例按约定原文落地 chat 腿）：①非
+  流式在最终 JSON 的 usage.completion_tokens_details.reasoning_
+  tokens 返回本次请求的累计思考 token 数；②流式 stream_options.
+  include_usage=true 时，在 [DONE] 前最终 usage 帧返回同样的累计
+  计数——不能仅中间帧有值、最终帧丢失；③reasoning_tokens 是
+  completion_tokens 的子集，不额外累加到输出总数或重复计费（0 ≤
+  reasoning_tokens ≤ completion_tokens）；④已确认没有思考 token
+  时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也
+  不能按思考文本长度估算。判定标准：思考实际发生时明细字段缺失
+  也判不通过；断言仅认约定点名字段 completion_tokens_details.
+  reasoning_tokens（其他拼写仅观察留证）。5 场景软收集（用户确
+  认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射，流式+
+  非流式）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼
+  容测试通过」——不传思考参数，官方默认思考；约定 1，断言字段存
+  在为整数>0 且 ≤ completion_tokens）；S2 关闭思考（thinking
+  disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；
+  约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断
+  （max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_
+  tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计
+  数>0——tool_calls 缺失仅观察留证）；S5 流式正常思考（stream=
+  true+stream_options.include_usage=true——约定 2 断言 [DONE] 前
+  最终 usage 帧含字段为整数>0 且 ≤ completion_tokens，仅中间帧有
+  值最终帧丢失即 FAIL）；软收集末尾汇总断言任一失败即 FAIL。
+  model 环境注入；seed 未指定不注入；S2 temperature=0.6 为思考开
+  关契约值非采样参数（K5 先例）。预期当前 FAIL（明细缺失——缺陷
+  复现），nexus/router 打通后转 PASS。chat 单协议；KimiK3+
+  KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标先例）。
+  无新增数据文件。（不进 smoke 集：新用例首跑观察期；5 请求）
 """
 
 import base64
@@ -18290,4 +18322,382 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: presence_penalty=-2 被拒 400 且错"
             "误文案输出请求模型自身正确名——校验文案模型名误写缺陷"
             "未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_chat_thinking_token_reported_agdc2_88(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K61 [P0]: 客户问题 - /v1/chat/completions 思考 Token
+        计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens
+        明细缺失缺陷，正常/关闭/截断/工具/流式五场景，AGDC2-88
+        失败项 1 chat 腿）
+
+        开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未
+        通；K57 为同一约定的 Messages 腿，本用例按约定原文落地
+        chat 腿——字段名差异：约定点名 usage.completion_tokens_
+        details.reasoning_tokens，断言仅认该字段，其他拼写仅观察
+        留证）：
+        ① 非流式在最终 JSON 的 usage.completion_tokens_details.
+        reasoning_tokens 返回本次请求的累计思考 token 数；
+        ② 流式 stream_options.include_usage=true 时，在 [DONE] 前
+        最终 usage 帧返回同样的累计计数——不能仅中间帧有值、最
+        终帧丢失；
+        ③ reasoning_tokens 是 completion_tokens 的子集，不额外累
+        加到输出总数或重复计费；有效值应满足
+        0 ≤ reasoning_tokens ≤ completion_tokens；
+        ④ 已确认没有思考 token 时返回整数 0；无法计量时省略字
+        段，不能用默认 0 冒充已测量，也不能按思考文本长度估算。
+        判定标准：思考实际发生时明细字段缺失也判不通过（K57 同
+        口径）。
+
+        请求构造（用户确认 2026-12-02，五场景软收集；S1-S5 与
+        K57 场景框架同构、按 chat 参数面映射）：
+        - S1 非流式正常思考：{"model": 环境, "max_tokens": 2048,
+          "messages": [{"role": "user", "content": "只回复：协议
+          兼容测试通过"}]}——不传思考参数（K3/K3.1 官方默认思
+          考——K47/KT 契约）——约定 1
+        - S2 关闭思考：S1+thinking={"type": "disabled"}+
+          temperature=0.6（关思考档唯一合法温度——K5/K6/K47 契
+          约）——约定 4：返回整数 0
+        - S3 输出长度截断：S1 但 max_tokens=256——约定 3：截断
+          形态下子集关系仍须成立
+        - S4 工具调用：单工具强制调用（chat tools+tool_choice）
+          ——工具轮次思考计数 > 0
+        - S5 流式正常思考：S1+stream=true+stream_options=
+          {"include_usage": true}——约定 2：[DONE] 前最终 usage
+          帧返回累计计数（仅中间帧有值、最终帧丢失即 FAIL）
+        model 环境注入；seed 未指定不注入；S2 temperature=0.6 为
+        思考开关契约值非采样参数（K5 先例）。
+
+        每场景断言（软收集末尾汇总断言——任一断言失败即用例
+        FAIL）：
+        1. 断言1：HTTP 200
+        2. 断言2（核心）：usage（S5 为 [DONE] 前最终 usage 帧）
+           的 completion_tokens_details.reasoning_tokens 存在
+           且为整数（缺失=缺陷复现——判定标准「缺失也判不通
+           过」）
+        3. 断言3（语义）：S1/S4/S5（正常/工具/流式）> 0 且
+           ≤ completion_tokens（子集——约定 3）；S2（关闭思考）
+           == 0 且无思考文本（reasoning_content/reasoning 均
+           空）；S3（截断）0 ≤ reasoning_tokens ≤
+           completion_tokens（任意 finish 形态）
+        观察（不计判据）：usage 全量键（顶层 reasoning_tokens
+        等其他拼写留证）、completion_tokens、finish_reason、思考
+        文本长度、S4 tool_calls 形态、S5 中间帧/最终帧 usage 差
+        异。chat 单协议；KimiK3+KimiK31 双标记（用户口径「K3/
+        K3.1」均核查——K49 双标先例）。无新增数据文件。（不进
+        smoke 集：新用例首跑观察期；5 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - /v1/chat/completions 思考 "
+            "Token 计数上报核验（工单 AGDC2-88 失败项 1 chat 腿："
+            "流式最终 usage 帧与非流式 reasoning_tokens 明细缺失"
+            "缺陷；正常/关闭/截断/工具/流式五场景软收集末尾汇总断"
+            "言）==="
+        )
+
+        K61_BASE_MESSAGES = [
+            {"role": "user", "content": "只回复：协议兼容测试通过"}
+        ]
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        k61_failures: List[str] = []
+
+        def _k61_send(payload: Dict[str, Any],
+                      stream: bool) -> Dict[str, Any]:
+            """单发请求：非流式解析最终 JSON，流式聚合 SSE 并记
+            录 [DONE] 前最终 usage 帧（含 usage 的帧逐帧计数）。"""
+            headers: Dict[str, Any] = {"Content-Type": "application/json"}
+            if api_client.api_key:
+                headers["Authorization"] = f"Bearer {api_client.api_key}"
+            start_time = time.time()
+            response = api_client.session.post(
+                chat_url, json=payload, headers=headers,
+                timeout=api_client.timeout, stream=True,
+            )
+            elapsed = time.time() - start_time
+            out: Dict[str, Any] = {
+                "status": response.status_code, "elapsed": elapsed,
+                "usage": {}, "final_usage_frame": None,
+                "usage_frame_count": 0, "content": "", "reasoning": "",
+                "finish": None, "tool_calls": [], "text": "",
+            }
+            if not stream:
+                out["text"] = response.text
+                try:
+                    data = response.json()
+                except ValueError:
+                    return out
+                out["usage"] = data.get("usage") or {}
+                choice0 = ((data.get("choices") or [{}])[0]) or {}
+                message = choice0.get("message") or {}
+                out["content"] = message.get("content") or ""
+                for field in ("reasoning_content", "reasoning"):
+                    if isinstance(message.get(field), str):
+                        out["reasoning"] += message[field]
+                out["finish"] = choice0.get("finish_reason")
+                out["tool_calls"] = message.get("tool_calls") or []
+                return out
+            raw_lines = []
+            for raw in response.iter_lines():
+                if raw:
+                    raw_lines.append(raw.decode("utf-8")
+                                     if isinstance(raw, bytes) else raw)
+            out["text"] = "\n".join(raw_lines)
+            for line in raw_lines:
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:]
+                if data_str.strip() == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_str)
+                except ValueError:
+                    continue
+                choices = event.get("choices") or []
+                if choices:
+                    delta = (choices[0] or {}).get("delta") or {}
+                    if isinstance(delta.get("content"), str):
+                        out["content"] += delta["content"]
+                    for field in ("reasoning_content", "reasoning"):
+                        if isinstance(delta.get(field), str):
+                            out["reasoning"] += delta[field]
+                    if (choices[0] or {}).get("finish_reason"):
+                        out["finish"] = choices[0]["finish_reason"]
+                if isinstance(event.get("usage"), dict):
+                    out["usage"].update(event["usage"])
+                    out["final_usage_frame"] = dict(event["usage"])
+                    out["usage_frame_count"] += 1
+            return out
+
+        def _k61_rt(usage: Dict[str, Any]) -> Any:
+            """约定点名字段：usage.completion_tokens_details.
+            reasoning_tokens（其他拼写仅观察留证，不参与判据）。"""
+            details = usage.get("completion_tokens_details")
+            if isinstance(details, dict):
+                return details.get("reasoning_tokens")
+            return None
+
+        def _k61_check_common(tag: str, r: Dict[str, Any]) -> bool:
+            if r["status"] != 200:
+                k61_failures.append(
+                    f"[{tag}] 断言1失败: HTTP {r['status']}（应 200），"
+                    f"响应: {r['text'][:300]}")
+                return False
+            return True
+
+        def _k61_check_rt_exists(tag: str, usage: Dict[str, Any]) -> Any:
+            rt = _k61_rt(usage)
+            if not isinstance(rt, int):
+                k61_failures.append(
+                    f"[{tag}] 断言2失败（核心）: usage.completion_"
+                    f"tokens_details.reasoning_tokens={rt!r}（应存在"
+                    f"且为整数——缺陷复现：思考 Token 明细缺失，判定"
+                    f"标准「缺失也判不通过」），usage={usage!r}")
+            return rt
+
+        # ---- S1 非流式正常思考（约定 1）----
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K61_BASE_MESSAGES,
+        }
+        TestLogger.log_request(test_logger, K61_BASE_MESSAGES, {
+            "endpoint": "/v1/chat/completions", "stream": False,
+            "max_tokens": 2048, "scene": "S1 非流式正常思考（约定 1）"})
+        r1 = _k61_send(payload, False)
+        test_logger.info(
+            f"[S1 非流式] HTTP {r1['status']}, usage={r1['usage']!r}, "
+            f"finish={r1['finish']!r}, 思考文本长度="
+            f"{len(r1['reasoning'])}")
+        if _k61_check_common("S1 非流式", r1):
+            rt1 = _k61_check_rt_exists("S1 非流式", r1["usage"])
+            if not r1["reasoning"].strip() and not (
+                    isinstance(rt1, int) and rt1 > 0):
+                k61_failures.append(
+                    "[S1 非流式] 前提异常: 思考未发生（无思考文本且"
+                    "reasoning_tokens 非正——模型默认应思考，无法判定"
+                    "计数上报缺陷面）")
+            if isinstance(rt1, int):
+                if rt1 <= 0:
+                    k61_failures.append(
+                        f"[S1 非流式] 断言3失败: reasoning_tokens="
+                        f"{rt1}（思考实际发生应 > 0）")
+                else:
+                    ct1 = r1["usage"].get("completion_tokens")
+                    if isinstance(ct1, int) and rt1 > ct1:
+                        k61_failures.append(
+                            f"[S1 非流式] 断言3失败: reasoning_tokens="
+                            f"{rt1} > completion_tokens={ct1}（违反子"
+                            f"集关系——约定 3）")
+
+        # ---- S2 关闭思考（约定 4：整数 0）----
+        payload2: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K61_BASE_MESSAGES,
+            "thinking": {"type": "disabled"},
+            "temperature": 0.6,
+        }
+        TestLogger.log_request(test_logger, K61_BASE_MESSAGES, {
+            "endpoint": "/v1/chat/completions", "stream": False,
+            "thinking": "disabled",
+            "temperature": "0.6（关思考档唯一合法温度——K5/K6/K47 契约）",
+            "scene": "S2 关闭思考（约定 4）"})
+        r2 = _k61_send(payload2, False)
+        test_logger.info(
+            f"[S2 关闭思考] HTTP {r2['status']}, usage={r2['usage']!r}, "
+            f"finish={r2['finish']!r}")
+        if _k61_check_common("S2 关闭思考", r2):
+            rt2 = _k61_rt(r2["usage"])
+            if rt2 is None:
+                k61_failures.append(
+                    "[S2 关闭思考] 断言2失败: reasoning_tokens 字段缺"
+                    "失（约定 4：已确认没有思考 token 时须返回整数 0"
+                    "——不得省略冒充），usage=" + repr(r2["usage"]))
+            elif rt2 != 0:
+                k61_failures.append(
+                    f"[S2 关闭思考] 断言3失败: reasoning_tokens={rt2}"
+                    f"（关闭思考应为整数 0）")
+            if r2["reasoning"].strip():
+                k61_failures.append(
+                    "[S2 关闭思考] 断言3失败: 仍有思考文本输出（长"
+                    f"度 {len(r2['reasoning'])}——关闭思考语义未生"
+                    f"效）")
+
+        # ---- S3 输出长度截断（约定 3：子集关系）----
+        payload3: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 256,
+            "messages": K61_BASE_MESSAGES,
+        }
+        TestLogger.log_request(test_logger, K61_BASE_MESSAGES, {
+            "endpoint": "/v1/chat/completions", "stream": False,
+            "max_tokens": 256, "scene": "S3 输出长度截断（约定 3）"})
+        r3 = _k61_send(payload3, False)
+        test_logger.info(
+            f"[S3 截断] HTTP {r3['status']}, usage={r3['usage']!r}, "
+            f"finish={r3['finish']!r}")
+        if _k61_check_common("S3 截断", r3):
+            rt3 = _k61_rt(r3["usage"])
+            if not isinstance(rt3, int):
+                k61_failures.append(
+                    "[S3 截断] 断言2失败: reasoning_tokens 字段缺失"
+                    "（判定标准「缺失也判不通过」），usage="
+                    + repr(r3["usage"]))
+            else:
+                ct3 = r3["usage"].get("completion_tokens")
+                if rt3 < 0 or (isinstance(ct3, int) and rt3 > ct3):
+                    k61_failures.append(
+                        f"[S3 截断] 断言3失败: reasoning_tokens={rt3} "
+                        f"不满足 0 ≤ rt ≤ completion_tokens={ct3}"
+                        f"（违反子集关系——约定 3）")
+
+        # ---- S4 工具调用（工具轮次思考计数 > 0）----
+        k61_tool = {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "查询指定城市天气",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                },
+            },
+        }
+        payload4: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": [
+                {"role": "user", "content": "调用工具查询北京天气，"
+                                            "只调用一次"}
+            ],
+            "tools": [k61_tool],
+            "tool_choice": {"type": "function",
+                            "function": {"name": "get_weather"}},
+        }
+        TestLogger.log_request(test_logger, payload4["messages"], {
+            "endpoint": "/v1/chat/completions", "stream": False,
+            "tools": "单工具强制调用", "scene": "S4 工具调用"})
+        r4 = _k61_send(payload4, False)
+        test_logger.info(
+            f"[S4 工具调用] HTTP {r4['status']}, usage={r4['usage']!r},"
+            f" finish={r4['finish']!r}, tool_calls={r4['tool_calls']!r}")
+        if _k61_check_common("S4 工具调用", r4):
+            rt4 = _k61_rt(r4["usage"])
+            if not (isinstance(rt4, int) and rt4 > 0):
+                k61_failures.append(
+                    f"[S4 工具调用] 断言2/3失败（核心）: reasoning_"
+                    f"tokens={rt4!r}（工具轮次思考计数应 > 0——缺陷"
+                    f"复现：思考 Token 明细缺失），usage="
+                    f"{r4['usage']!r}")
+            if not r4["tool_calls"]:
+                # tool_calls 缺失仅观察不判——本用例判据为思考计数
+                # 上报；强制调用未生效属工具支持域（K50 域）留证复核
+                test_logger.info(
+                    "[S4 工具调用] 观察: 未返回 tool_calls（不计判"
+                    "据——留证复核）")
+
+        # ---- S5 流式正常思考（约定 2：[DONE] 前最终 usage 帧）----
+        payload5: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 2048,
+            "messages": K61_BASE_MESSAGES,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        TestLogger.log_request(test_logger, K61_BASE_MESSAGES, {
+            "endpoint": "/v1/chat/completions", "stream": True,
+            "stream_options": "include_usage=true（约定 2）",
+            "scene": "S5 流式正常思考（最终 usage 帧——约定 2）"})
+        r5 = _k61_send(payload5, True)
+        test_logger.info(
+            f"[S5 流式] HTTP {r5['status']}, usage 帧数="
+            f"{r5['usage_frame_count']}, 合并usage={r5['usage']!r}, "
+            f"最终帧usage={r5['final_usage_frame']!r}, finish="
+            f"{r5['finish']!r}, 思考文本长度={len(r5['reasoning'])}")
+        if _k61_check_common("S5 流式", r5):
+            final_frame = r5["final_usage_frame"] or {}
+            rt5 = _k61_rt(final_frame)
+            if not isinstance(rt5, int):
+                k61_failures.append(
+                    "[S5 流式] 断言2失败（核心）: [DONE] 前最终 usage "
+                    f"帧 reasoning_tokens={rt5!r}（应存在且为整数——"
+                    f"缺陷复现：最终帧思考计数缺失，约定 2「不能仅中"
+                    f"间帧有值、最终帧丢失」），最终帧={final_frame!r}，"
+                    f"合并usage={r5['usage']!r}")
+            else:
+                if rt5 <= 0:
+                    k61_failures.append(
+                        f"[S5 流式] 断言3失败: 最终 usage 帧 "
+                        f"reasoning_tokens={rt5}（思考实际发生应 > 0）")
+                ct5 = final_frame.get("completion_tokens")
+                if isinstance(ct5, int) and rt5 > ct5:
+                    k61_failures.append(
+                        f"[S5 流式] 断言3失败: 最终帧 reasoning_tokens="
+                        f"{rt5} > completion_tokens={ct5}（违反子集关"
+                        f"系——约定 3）")
+
+        # 末尾汇总断言（用户确认 2026-12-02）：任一场景断言失败即
+        # 用例 FAIL
+        if k61_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k61_failures))
+            for failure in k61_failures:
+                test_logger.info("  - %s", failure)
+        assert not k61_failures, (
+            f"K61 汇总断言失败: 共 {len(k61_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k61_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: /v1/chat/completions 五场景思考 "
+            "Token 计数均正确上报（非流式/工具/流式最终帧 >0 且子集"
+            "成立、关闭=0、截断子集成立）——流式思考 token 明细缺失"
+            "缺陷未复现"
         )

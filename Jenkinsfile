@@ -243,6 +243,7 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_stream_cache_write_header_agdc2_88',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_glm53_assistant_marker_leak_agdc2_89',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_presence_penalty_error_model_name_agdc2_90',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_thinking_token_reported_agdc2_88',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_01_chat_logic_basic',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_02_chat_logic_multi_turn',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_03_chat_retry_on_hit',
