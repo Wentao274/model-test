@@ -16,7 +16,8 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - 缓存 TTL：回读命中−写入侧前置命中==写入量（K54 已验证语义——报
   告失败「命中 5504≠写入 5440」即 +64 前置命中同口径）；
 - 403「无可用渠道」：即为用例失败（渠道未开通缺陷复现证据）；
-- 6 个评估子条目（报告「无逐请求记录」）：pytest.skip 标注。
+- 评估子条目（报告「无逐请求记录」）：pytest.skip 标注（33/34/39/40；
+  35/41 经镜像构造转可回放，见下）。
 
 断言口径修订（2026-12-02 复测后按原报告实测逐条校准，用户确认
 2026-12-02，原则：与客户原始报告断言尽量一致）：
@@ -42,7 +43,16 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - idx4/5/6 input_tokens 与官号基准（报告实测值）偏差 ≤±1%——客户
   反馈 2026-12-02 官方判定口径（response_consistency 基准 86 超 1%
   即不合格；短请求逐条 ±1% 容差）；evidence.usage 由提取器花括号
-  配对解析填充（原正则遇嵌套对象截断恒为 None，断言曾空转）。
+  配对解析填充（原正则遇嵌套对象截断恒为 None，断言曾空转）；
+- idx22 请求1 加严为原文实测形态（tool_calls 且 finish=tool_calls
+  且函数 get_weather）——客户反馈「存在未满足的断言」对应加严；
+- idx31 请求1/2 加严为 tool_use 块计数==1（原文「恰好 1 次调用」）；
+- idx35/41（Messages/Responses 缓存 TTL 流式）：客户反馈失败签名与
+  idx28 逐字相同，经用户批准 2026-12-02 按 idx28 蓝本镜像构造协议
+  原生请求体（提取器 _mirror_ttl_stream_requests；anthropic 用
+  cache_control ephemeral ttl、responses 用 prompt_cache_options
+  ttl），转可回放并套用 idx28 同款双头断言——skip 集收缩为
+  {33, 34, 39, 40}。
 
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
@@ -76,8 +86,10 @@ with open(_CASES_PATH, encoding="utf-8") as _f:
     _CASES: List[Dict[str, Any]] = json.load(_f)
 _BY_IDX: Dict[int, Dict[str, Any]] = {c["idx"]: c for c in _CASES}
 
-# 报告「无逐请求记录」评估条目（通过）——无请求体可重放，skip 标注
-_SKIP_IDX = {33, 34, 35, 39, 40, 41}
+# 报告「无逐请求记录」评估条目（通过）——无请求体可重放，skip 标注。
+# 注：idx35/41 原属此类，经用户批准 2026-12-02 按 idx28 蓝本镜像构造
+# 协议原生请求体（提取器 _mirror_ttl_stream_requests），转为可回放。
+_SKIP_IDX = {33, 34, 39, 40}
 _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时回读）
 
 # 原文实测/官号对齐口径预期 HTTP 400 的负向校验请求（原文判通过或矩阵
@@ -481,16 +493,38 @@ def _kind_cache_ttl(case, api_client, test_logger):
     return failures
 
 
+def _payload_ttl(payload: Dict[str, Any]) -> str:
+    """读取请求的缓存 TTL 档：chat/responses→prompt_cache_options.ttl；
+    anthropic→content 块 cache_control.ttl；缺省 5m。"""
+    ttl = (payload.get("prompt_cache_options") or {}).get("ttl")
+    if isinstance(ttl, str):
+        return ttl
+    for msg in payload.get("messages") or []:
+        content = msg.get("content")
+        if isinstance(content, list):
+            for blk in content:
+                if isinstance(blk, dict):
+                    t = (blk.get("cache_control") or {}).get("ttl")
+                    if isinstance(t, str):
+                        return t
+    return "5m"
+
+
 def _kind_cache_ttl_stream(case, api_client, test_logger):
-    """流式缓存 TTL：响应头 5m+1h 均存在+正整数（报告缺失=缺陷复现）。"""
+    """流式缓存 TTL：响应头 5m+1h 均存在+正整数（报告缺失=缺陷复现）。
+    端点按用例（idx28=chat；idx35=anthropic、idx41=responses 镜像用
+    例——客户反馈 2026-12-02 同款失败签名）。"""
     failures: List[str] = []
+    endpoint = case.get("endpoint") or "chat"
     for n, payload in enumerate(case["requests"], 1):
-        ttl = (payload.get("prompt_cache_options") or {}).get("ttl", "5m")
+        ttl = _payload_ttl(payload)
         tag = f"{case['slug']} 参数{ttl}"
-        TestLogger.log_request(test_logger, payload.get("messages") or [],
-                               {"endpoint": "/v1/chat/completions",
-                                "stream": True, "ttl": ttl})
-        w = _send(api_client, "chat", payload, True)
+        TestLogger.log_request(
+            test_logger,
+            payload.get("messages") or payload.get("input") or [],
+            {"endpoint": _url(endpoint, api_client),
+             "stream": True, "ttl": ttl})
+        w = _send(api_client, endpoint, payload, True)
         h5 = _header_int(w["headers"], "Msh-Usage-Cache-Write-Tokens-5m")
         h1 = _header_int(w["headers"], "Msh-Usage-Cache-Write-Tokens-1h")
         test_logger.info(f"[{tag} 流式写入] HTTP {w['status']}, 5m头={h5!r},"
@@ -577,8 +611,8 @@ def _kind_tool_loop(case, results, fail):
 
 def _kind_messages_tool_loop(case, results, fail):
     """idx31 原文口径：403 即失败；预期 400 的负向校验不判失败；强制
-    工具调用（tool_choice=any，请求1/2）应返回 tool_use 块（原文：
-    强制工具调用应返回恰好 1 次调用）。"""
+    工具调用（tool_choice=any，请求1/2）应返回恰好 1 次调用（tool_use
+    块计数==1）。"""
     expected400 = _EXPECTED_400_REQUESTS.get(case["idx"], set())
     for n, r in enumerate(results, 1):
         if not _a_not_403(fail, f"请求{n}", r):
@@ -587,9 +621,11 @@ def _kind_messages_tool_loop(case, results, fail):
             continue  # 原文口径预期 400，_run_basic 已记录
         if r["status"] != 200:
             continue  # 基础断言已记录，不重复追加
-        if n in (1, 2) and "tool_use" not in r["block_types"]:
-            fail.append("请求%d 强制工具调用应返回 tool_use 块（原文口"
-                        "径：恰好 1 次调用）" % n)
+        if n in (1, 2):
+            cnt = r["block_types"].count("tool_use")
+            if cnt != 1:
+                fail.append("请求%d 强制工具调用应返回恰好 1 次调用"
+                            "（实测 tool_use 块 %d 个——缺陷复现）" % (n, cnt))
 
 
 def _kind_tool_choice_matrix(case, results, fail):
@@ -692,6 +728,30 @@ def _extra_tool_loop_answer(case):
     return check
 
 
+def _extra_stream_tool_closed_loop(case):
+    """idx22 原文实测形态：请求1 流式 tool_calls（finish=tool_calls、
+    函数 get_weather——客户反馈 2026-12-02「存在未满足的断言」对应加
+    严）；请求2 闭环最终回答「27」。"""
+
+    def check(tag, r, fail, n):
+        if r["status"] != 200:
+            return
+        if n == 1:
+            tcs = r.get("tool_calls") or []
+            if r["finish"] != "tool_calls" or not tcs:
+                fail.append("请求1 应返回 tool_calls 且 finish=tool_calls"
+                            "（原文实测形态——缺陷复现）")
+            elif not any((t.get("function") or {}).get("name")
+                         == "get_weather" for t in tcs):
+                fail.append("请求1 工具调用函数应为 get_weather（原文实"
+                            "测形态——缺陷复现）")
+        if n == 2 and "27" not in r["content"]:
+            fail.append("请求2 闭环最终答案应含工具结果「27」（原文实"
+                        "测口径；实测 %r）" % r["content"][:80])
+
+    return check
+
+
 def _extra_thinking_disabled_scenes(case):
     """idx18：仅 thinking.type=disabled 场景断言无思考（原文官号对齐
     口径）；请求1 为 reasoning_effort=low 基线（原文实测含思考判通
@@ -716,8 +776,10 @@ def _extra_for(case):
         return _extra_instruction_check(case)
     if idx == 15:
         return _extra_chat_tool_choice(case)
-    if idx in (21, 22):
+    if idx == 21:
         return _extra_tool_loop_answer(case)
+    if idx == 22:
+        return _extra_stream_tool_closed_loop(case)
     if idx == 18:
         return _extra_thinking_disabled_scenes(case)
     table = {
@@ -765,7 +827,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
         if idx == 26:
             failures = _kind_cache_ttl(case, api_client, test_logger)
             results = []
-        elif idx == 28:
+        elif idx in (28, 35, 41):
             failures = _kind_cache_ttl_stream(case, api_client, test_logger)
             results = []
         else:

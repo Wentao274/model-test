@@ -167,6 +167,54 @@ while i < len(lines):
     else:
         i += 1
 
+# ---------------------------------------------------------------------
+# idx35/idx41 镜像构造（用户批准 2026-12-02）
+# 源报告「Kimi · Messages/Responses 缓存 TTL 写入（流式）」为无逐请求记
+# 录评估条目；客户反馈 2026-12-02 的失败签名与 idx28 逐字相同（流式响
+# 应头缺失 Msh-Usage-Cache-Write-Tokens-5m/1h）。以 idx28 请求为蓝本镜
+# 像到协议原生形态，套用同款双头断言：
+# - anthropic：user content 块携带 cache_control ephemeral ttl=5m/1h；
+# - responses：prompt_cache_options implicit ttl=5m/1h（同 chat 形态）。
+def _mirror_ttl_stream_requests():
+    src = next((c for c in cases
+                if c["title"] == "protocol_kimi_chat_cache_ttl_stream"), None)
+    if not src or not src["requests"]:
+        return
+    by_title = {c["title"]: c for c in cases}
+    for title, ep in (("Kimi · Messages 缓存 TTL 写入（流式）", "anthropic"),
+                      ("Kimi · Responses 缓存 TTL 写入（流式）", "responses")):
+        c = by_title.get(title)
+        if c is None or c["requests"]:
+            continue
+        mirrored = []
+        for p in src["requests"]:
+            ttl = (p.get("prompt_cache_options") or {}).get("ttl", "5m")
+            text = (p.get("messages") or [{}])[0].get("content") or ""
+            if ep == "anthropic":
+                mirrored.append({
+                    "model": p.get("model"),
+                    "max_tokens": p.get("max_tokens", 4096),
+                    "stream": True,
+                    "messages": [{"role": "user", "content": [
+                        {"type": "text", "text": text,
+                         "cache_control": {"type": "ephemeral",
+                                           "ttl": ttl}}]}],
+                })
+            else:
+                mirrored.append({
+                    "model": p.get("model"),
+                    "max_output_tokens": 4096,
+                    "stream": True,
+                    "store": False,
+                    "prompt_cache_options": {"mode": "implicit", "ttl": ttl},
+                    "input": [{"role": "user", "content": text}],
+                })
+        c["requests"] = mirrored
+        c["stream"] = True
+
+
+_mirror_ttl_stream_requests()
+
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w", encoding="utf-8", newline="\n") as f:
     json.dump(cases, f, ensure_ascii=False, indent=2)
