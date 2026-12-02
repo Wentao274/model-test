@@ -53,6 +53,26 @@ _TITLE = "# 北京九章kimi-k3.1-pro文本 / kimi-k3.1 模型测试报告（AGD
 _BATCH = "- 测试批次：AGDC2-87 报告回放（tests/test_shjb_k31_agdc2_87.py）"
 _STANDARD = "- 测试标准：kimi-k3.1-pro V6（源报告口径）"
 
+# 流水线汇总「备注」列（用户指定 2026-12-02）：协议思考参数测试流水线
+# 存在失败时，附 AGDC2-114《Kimi K3.1 思考模式规则核验报告》（48/48 通
+# 过，2026-12-01）规则口径说明——关闭形态无思考/非法形态 400 符合规则，
+# 非缺陷。
+_THINKING_PIPELINE = "协议思考参数测试"
+_THINKING_PIPELINE_REMARK = (
+    "思考类失败按 AGDC2-114 思考模式规则判定：关闭形态"
+    "（thinking.type=disabled、Messages 原生 output_config.effort=none、"
+    "Responses 原生 reasoning.effort=none）响应无思考符合规则2/规则3；"
+    "enable_thinking=false 被 400 拒绝属不支持形态（规则4 同口径）——"
+    "均非缺陷；HTTP 500 等其他形态失败仍为真实问题。")
+
+
+def _pipeline_remark(pname: str, items: List[dict]) -> str:
+    """流水线汇总备注列：协议思考参数测试有失败时附思考规则口径说明。"""
+    if pname == _THINKING_PIPELINE and any(
+            x.get("verdict") != "PASS" for x in items):
+        return _THINKING_PIPELINE_REMARK
+    return "—"
+
 
 def _esc(s: Any) -> str:
     return (str(s).replace("&", "&amp;").replace("<", "&lt;")
@@ -190,14 +210,15 @@ def build_markdown(records: List[dict], skipped: int, model_name: str,
     lines.append("")
     lines.append("## 流水线汇总")
     lines.append("")
-    lines.append("| 流水线 | 执行结果 | 用例结果 | 测试时间 |")
-    lines.append("|---|---|---:|---|")
+    lines.append("| 流水线 | 执行结果 | 用例结果 | 测试时间 | 备注 |")
+    lines.append("|---|---|---:|---|---|")
     for pname, items in by_pipeline.items():
         p_pass = sum(1 for x in items if x.get("verdict") == "PASS")
         t0 = min(_hhmmss(x.get("started", "")) for x in items)
         t1 = max(_hhmmss(x.get("finished", "")) for x in items)
         lines.append(f"| {pname} | {'通过' if p_pass == len(items) else '部分用例未通过'} "
-                     f"| {p_pass}/{len(items)} | {t0} ～ {t1} |")
+                     f"| {p_pass}/{len(items)} | {t0} ～ {t1} "
+                     f"| {_pipeline_remark(pname, items)} |")
     lines.append("")
     bad = [r for r in records if r.get("verdict") != "PASS"]
     if bad:
@@ -277,7 +298,8 @@ def build_html(records: List[dict], skipped: int, model_name: str,
                   else "<span class='FAIL'>部分用例未通过</span>")
         pipe_rows.append(f"<tr><td>{_esc(pname)}</td><td>{result}</td>"
                          f"<td>{p_pass}/{len(items)}</td>"
-                         f"<td>{t0} ～ {t1}</td></tr>")
+                         f"<td>{t0} ～ {t1}</td>"
+                         f"<td>{_esc(_pipeline_remark(pname, items))}</td></tr>")
     focus_html = ""
     bad = [r for r in records if r.get("verdict") != "PASS"]
     if bad:
@@ -362,7 +384,7 @@ def build_html(records: List[dict], skipped: int, model_name: str,
 Responses {base_url}/v1/chat/completions；kimi-k3.1-pro V6（源报告口径）；
 模型 {model_name}</p></section>
 <section><h2>流水线汇总</h2>
-<table><tr><th>流水线</th><th>执行结果</th><th>用例结果</th><th>测试时间</th></tr>
+<table><tr><th>流水线</th><th>执行结果</th><th>用例结果</th><th>测试时间</th><th>备注</th></tr>
 {''.join(pipe_rows)}
 </table></section>
 {focus_html}
