@@ -1,4 +1,4 @@
-"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（48 用例）。
+"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（54 用例）。
 
 来源：开发同步《Kimi K3.1 思考模式使用说明》（2026-12-01，K3 同规则，
 用户指定建套），适用于 Chat Completions（/v1/chat/completions）、
@@ -17,15 +17,36 @@ Messages（/anthropic/v1/messages）与 Responses（/v1/responses）：
    思考只接受 1.0，关闭思考只接受 0.6；温度与最终思考模式不匹配，
    或档位非法，均返回 HTTP 400。
 
-用例矩阵（48 = Chat 14 + Messages 17 + Responses 17，非流式单
-请求）：4 条款 × 3 接口全交叉 + 每接口「默认模式温度变体」2 例。
+用例矩阵（54 = Chat 18 + Messages 17 + Responses 19，非流式单
+请求）：4 条款 × 3 接口全交叉 + 每接口「默认模式温度变体」2 例
++ AGDC2-130 官号对齐 6 例（C15-C18/R18-R19）。
 判定口径：开 = HTTP 200 且（思考正文非空 ∨ 思考类 token>0——
 递归扫描 thinking/reasoning/thoughts 计数字段）；关 = HTTP 200
-且两者皆无；400 例仅断状态码，错误体全文留证不判文案。短提问
+且两者皆无；400 例仅断状态码——不同供应商对同一用例的 HTTP
+状态码应与官方对齐，但响应错误信息可能有区别，错误体全文留证
+不判文案（用户指定 2026-12-03）。短提问
 控制时长；不注入规则未提及的参数（Messages max_tokens /
 Responses max_output_tokens 为协议结构字段按 cyts 口径固定
 4096）；model 环境注入。请求体套件内自建直发，不经全局采样注入
 链（同 cxkj/cyts/shjb 口径，无需豁免登记）。
+
+官号对齐修订（界云 AGDC2-130 思考参数不一致报告 + 2026-12-03
+官号 api.moonshot.cn 实测复核，用户指定 2026-12-03 只改本套件）：
+- R3/R7/R11：官号对 reasoning.effort=none 参数级拒绝（400
+  "reasoning.effort value \"none\" is not supported"——显式开启
+  优先/原生优先均无豁免），期望由 200 改为 400；
+- R5：官号 Responses 端 thinking.type=disabled 被忽略、思考照常
+  开启（200+reasoning 块+reasoning_tokens=38——九章警示修复时不
+  得误改为关闭），期望由 200 关闭改为 200 开启；
+- R4：disabled 被忽略后等价默认开启+temperature=0.6，按规则4 温
+  度不匹配 400——2026-12-03 官号实测复核确认（"invalid
+  temperature: only 1 is allowed for this model"）；
+- 新增 6 例覆盖 AGDC2-130 矩阵未覆盖行：C15 reasoning_effort=
+  off（官号 200 忽略照常开启）、C16 thinking.type=auto（400）、
+  C17 thinking.effort=none（400）、C18/R19 enable_thinking=false
+  （官号 200 忽略照常开启）、R18 reasoning.summary=none（400）；
+- 附录三项（input_file/n=0/+3 token）与思考模式无关，不纳入（用
+  户指定 2026-12-03）。
 
 Jenkins：仅 marker 执行（不进 SPECIFIC_TEST，用户指定 2026-12-01）。
 报告构造同 cxkj 套件口径（用户指定 2026-12-01）：全量请求录制
@@ -415,37 +436,37 @@ _CASES: List[Dict[str, Any]] = [
      "params": {"thinking": {"type": "enabled"}, "temperature": 1.0},
      "mode": "on",
      "expect": "HTTP 200 且有思考输出（规则1：显式开启标准形态）"},
-    {"cid": "R3", "rule": "规则1 开启思考·显式开启优先",
-     "title": "enabled+1.0 同时原生 reasoning.effort=none（开启优先）",
+    {"cid": "R3", "rule": "官号对齐·原生 none 字段级非法",
+     "title": "enabled+1.0 同时原生 reasoning.effort=none（官号 400）",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"thinking": {"type": "enabled"}, "temperature": 1.0,
                 "reasoning": {"effort": "none"}},
-     "mode": "on",
-     "expect": "HTTP 200 且有思考输出（规则1：显式开启优先于 none 档位）"},
-    {"cid": "R4", "rule": "规则2 关闭思考·显式关闭",
-     "title": "thinking.type=disabled + temperature=0.6",
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 2026-12-03：reasoning.effort value \"none\" is not supported——字段级非法，显式开启优先不豁免）"},
+    {"cid": "R4", "rule": "官号对齐·Responses disabled 被忽略",
+     "title": "disabled+0.6（官号忽略 disabled 按开启处理，0.6 温度不匹配）",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"thinking": {"type": "disabled"}, "temperature": 0.6},
-     "mode": "off",
-     "expect": "HTTP 200 且无思考输出（规则2：显式关闭标准形态）"},
-    {"cid": "R5", "rule": "规则4 温度·可省略",
-     "title": "thinking.type=disabled 省略 temperature",
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 2026-12-03：disabled 被忽略→按开启处理，0.6 温度不匹配 \"invalid temperature: only 1 is allowed for this model\"）"},
+    {"cid": "R5", "rule": "官号对齐·Responses disabled 被忽略",
+     "title": "thinking.type=disabled 省略 temperature（官号 200 思考照常开启）",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"thinking": {"type": "disabled"}},
-     "mode": "off",
-     "expect": "HTTP 200 且无思考输出（规则4：temperature 可省略由上游默认）"},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（官号实测 2026-12-03：Responses 端 disabled 被忽略——reasoning 块 + reasoning_tokens>0，修复时不得误改为关闭）"},
     {"cid": "R6", "rule": "规则2 关闭思考·顶层 none",
      "title": "仅顶层 reasoning_effort=none",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"reasoning_effort": "none"},
      "mode": "off",
      "expect": "HTTP 200 且无思考输出（规则2：只传 reasoning_effort=none 即关闭）"},
-    {"cid": "R7", "rule": "规则3 思考档位·Responses 原生档",
-     "title": "仅原生 reasoning.effort=none",
+    {"cid": "R7", "rule": "官号对齐·原生 none 字段级非法",
+     "title": "仅原生 reasoning.effort=none（官号 400 拒绝）",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"reasoning": {"effort": "none"}},
-     "mode": "off",
-     "expect": "HTTP 200 且无思考输出（规则3：Responses 原生档位 none 即关闭）"},
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 2026-12-03：reasoning.effort value \"none\" is not supported——Responses 原生档不接受 none）"},
     {"cid": "R8", "rule": "规则2 关闭思考·档位随后被忽略",
      "title": "disabled+0.6 同时 reasoning_effort=low（合法档被忽略）",
      "protocol": "responses", "path": "/v1/responses",
@@ -466,13 +487,13 @@ _CASES: List[Dict[str, Any]] = [
      "params": {"reasoning": {"effort": "max"}},
      "mode": "on",
      "expect": "HTTP 200 且有思考输出（规则3：Responses 原生档位合法枚举）"},
-    {"cid": "R11", "rule": "规则3 思考档位·以原生档位为准",
-     "title": "顶层 low + 原生 none（均合法，原生优先→关闭）",
+    {"cid": "R11", "rule": "官号对齐·原生 none 字段级非法",
+     "title": "顶层 low + 原生 none（官号 400——原生 none 字段级非法）",
      "protocol": "responses", "path": "/v1/responses",
      "params": {"reasoning_effort": "low",
                 "reasoning": {"effort": "none"}},
-     "mode": "off",
-     "expect": "HTTP 200 且无思考输出（规则3：顶层与原生同时提供时以接口原生档位为准）"},
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 2026-12-03：reasoning.effort value \"none\" is not supported——双档场景同拒）"},
     {"cid": "R12", "rule": "规则3 思考档位·双档均须合法（顶层非法）",
      "title": "顶层 banana + 原生 low（顶层非法→拒绝）",
      "protocol": "responses", "path": "/v1/responses",
@@ -511,6 +532,43 @@ _CASES: List[Dict[str, Any]] = [
      "params": {"temperature": 0.6},
      "mode": "400",
      "expect": "HTTP 400（规则4：默认开启最终模式为思考，温度 0.6 不匹配拒绝）"},
+    # -------- 官号对齐新增（AGDC2-130 未覆盖行，用户指定 2026-12-03）----
+    {"cid": "C15", "rule": "官号对齐·A 类过度拒绝",
+     "title": "顶层 reasoning_effort=off（官号 200 忽略照常开启）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"reasoning_effort": "off"},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（官号实测 AGDC2-130：off 取值被忽略、思考照常开启——渠道 400 为 A 类过度拒绝缺陷）"},
+    {"cid": "C16", "rule": "官号对齐·B 类过度放行",
+     "title": "thinking.type=auto（官号 400 拒绝）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "auto"}},
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 AGDC2-130：Chat 端 auto 取值拒绝——渠道 200 为 B 类过度放行缺陷）"},
+    {"cid": "C17", "rule": "官号对齐·B 类过度放行",
+     "title": "thinking.effort=none（官号 400 拒绝）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"effort": "none"}},
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 AGDC2-130：thinking.effort 形态非法拒绝——AGDC2-130 一致项回归守护）"},
+    {"cid": "C18", "rule": "官号对齐·A 类过度拒绝",
+     "title": "enable_thinking=false（官号 200 忽略照常开启）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"enable_thinking": False},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（官号实测 AGDC2-130：enable_thinking 被忽略、思考照常开启——渠道 400 为 A 类过度拒绝缺陷）"},
+    {"cid": "R18", "rule": "官号对齐·B 类过度放行",
+     "title": "reasoning.summary=none（官号 400 拒绝）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"reasoning": {"summary": "none"}},
+     "mode": "400",
+     "expect": "HTTP 400（官号实测 AGDC2-130：summary 该取值拒绝——渠道 200 为 B 类过度放行缺陷）"},
+    {"cid": "R19", "rule": "官号对齐·A 类过度拒绝",
+     "title": "enable_thinking=false（官号 200 忽略照常开启）",
+     "protocol": "responses", "path": "/v1/responses",
+     "params": {"enable_thinking": False},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（官号实测 AGDC2-130：enable_thinking 被忽略、思考照常开启——渠道 400 为 A 类过度拒绝缺陷）"},
 ]
 _BY_CID: Dict[str, Dict[str, Any]] = {c["cid"]: c for c in _CASES}
 
@@ -819,3 +877,37 @@ class TestKimiThinkingAGDC2_114:
     def test_r17_default_mode_temp_0_6(self, api_client, test_logger):
         """[R17] 规则4·默认模式温度不匹配：默认开启+temperature=0.6 → 400。"""
         self._run_case(api_client, test_logger, "R17")
+
+    # -------- 官号对齐新增（AGDC2-130 未覆盖行，用户指定 2026-12-03）----
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c15_top_reasoning_effort_off(self, api_client, test_logger):
+        """[C15] 官号对齐：reasoning_effort=off → 200 忽略照常开启（A 类）。"""
+        self._run_case(api_client, test_logger, "C15")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c16_thinking_type_auto_rejected(self, api_client, test_logger):
+        """[C16] 官号对齐：thinking.type=auto → 400（B 类）。"""
+        self._run_case(api_client, test_logger, "C16")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c17_thinking_effort_none_rejected(self, api_client,
+                                               test_logger):
+        """[C17] 官号对齐：thinking.effort=none → 400（一致项守护）。"""
+        self._run_case(api_client, test_logger, "C17")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c18_enable_thinking_false_ignored(self, api_client, test_logger):
+        """[C18] 官号对齐：enable_thinking=false → 200 忽略照常开启（A 类）。"""
+        self._run_case(api_client, test_logger, "C18")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r18_reasoning_summary_none_rejected(self, api_client,
+                                                 test_logger):
+        """[R18] 官号对齐：reasoning.summary=none → 400（B 类）。"""
+        self._run_case(api_client, test_logger, "R18")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_r19_enable_thinking_false_ignored(self, api_client, test_logger):
+        """[R19] 官号对齐：enable_thinking=false → 200 忽略照常开启（A 类）。"""
+        self._run_case(api_client, test_logger, "R19")
