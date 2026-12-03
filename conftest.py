@@ -908,7 +908,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "sjtw_agdc2_97: SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 缓存未通过项回放 21 用例（13 失败步骤行+定向探测表 8 行每行一用例：64 token 模板头恒计入 cached_tokens/切档不重写/流式 usage 缺失三项缺陷正向断言复现）",
+        "sjtw_agdc2_97: SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 全量用例回放 70 用例（xlsx 35 用例 62 步骤行+未通过项报告探测表 8 行每行一用例，断言严格按 xlsx 断言明细；含 64 token 模板头/切档不重写/流式 usage 缺失三项缺陷复现面）",
     )
     config.addinivalue_line(
         "markers",

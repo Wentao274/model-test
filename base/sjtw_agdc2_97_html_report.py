@@ -50,6 +50,38 @@ details>pre{margin-top:8px}
 
 _TITLE = "kimi-k3.1-pro 缓存用例未通过项 回放报告（AGDC2-97）"
 
+# 客户反馈三项缺陷（未通过项报告口径）及其修复情况判定标签——套件失
+# 败信息携带对应标签（【缺陷1/2/3】），本报告按标签扫描汇总
+_DEFECTS = [
+    ("问题 1",
+     "固定 64 token 模板头恒计入 cached_tokens（冷启动 cached_tokens=0"
+     " 不成立——期望冷启动为 0、模板头单独字段体现）",
+     "【缺陷1】"),
+    ("问题 2",
+     "prompt_cache_options 不参与缓存键（切档命中旧条目不重写——期望"
+     "切档必须重新写入 write>800）",
+     "【缺陷2】"),
+    ("问题 3",
+     "流式 include_usage=false 末块 usage 缺失（计量头存在但 usage."
+     "prompt_tokens_details.cache_write_tokens 取不到——期望流式以响"
+     "应头为准并文档明确，或末块带 usage）",
+     "【缺陷3】"),
+]
+
+
+def _defect_status(records: List[dict]) -> List[dict]:
+    """三项缺陷修复情况：按各用例失败信息中的缺陷标签统计复现处数；
+    无复现=本次已修复（用户确认 2026-12-03——报告显式呈现）。"""
+    result = []
+    for name, desc, tag in _DEFECTS:
+        cases: List[str] = []
+        for r in records:
+            if any(tag in f for f in (r.get("failures") or [])):
+                cases.append(r.get("title", ""))
+        result.append({"name": name, "desc": desc,
+                       "fixed": not cases, "cases": cases})
+    return result
+
 
 def _esc(s: Any) -> str:
     return (str(s).replace("&", "&amp;").replace("<", "&lt;")
@@ -210,6 +242,21 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             f"{expect_html}"
             f"{fail_html}</section>")
     overall = '全部通过' if failed == 0 else '未全部通过'
+    defect_rows = []
+    for d in _defect_status(records):
+        st = ('<span class="badge PASS">已修复（本次未复现）</span>'
+              if d["fixed"] else
+              f'<span class="badge FAIL">未修复（{len(d["cases"])} '
+              f'处复现）</span>')
+        cases = "；".join(dict.fromkeys(d["cases"])) or "—"
+        defect_rows.append(
+            f"<tr><td>{_esc(d['name'])}</td><td>{_esc(d['desc'])}</td>"
+            f"<td>{st}</td><td>{_esc(cases)}</td></tr>")
+    defects_html = (
+        "<section><h2>客户反馈三项缺陷修复情况</h2>"
+        "<table><tr><th>缺陷</th><th>描述</th><th>本次复测</th>"
+        "<th>复现用例</th></tr>"
+        + "".join(defect_rows) + "</table></section>")
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>{_TITLE}</title>
@@ -224,12 +271,14 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 <div class="metric"><b class="FAIL">{failed}</b>未通过</div>
 <div class="metric"><b>{overall}</b></div>
 </div>
-<p>本次共包含 {total} 个缓存未通过项回放用例（13 个失败步骤行 + 2 张定
-向探测表 8 行，每行一个用例）；其中 {passed} 个通过、{failed} 个未通过。
-三项缺陷：①固定 64 token 模板头恒计入 cached_tokens（冷启动
-cached=0 不成立）；②prompt_cache_options 不参与缓存键（切档命中不
-重写）；③流式 include_usage=false 末块 usage 缺失。</p>
+<p>本次共包含 {total} 个回放用例（xlsx 全量 35 用例 62 步骤行 + 未通
+过项报告 2 张定向探测表 8 行，每行一个用例）；其中 {passed} 个通过、
+{failed} 个未通过。三项缺陷（未通过项报告口径）：①固定 64 token 模
+板头恒计入 cached_tokens（冷启动 cached=0 不成立）；②prompt_cache_
+options 不参与缓存键（切档命中不重写）；③流式 include_usage=false 末
+块 usage 缺失。</p>
 </section>
+{defects_html}
 <section><h2>用例结果总览</h2>
 <table><tr><th>追溯</th><th>用例</th><th>端点</th><th>HTTP</th><th>判定</th></tr>
 {''.join(rows)}
@@ -249,7 +298,7 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         f"# {_TITLE}",
         "",
         f"- 测试时间：{now}（北京时间）",
-        "- 测试批次：AGDC2-97 缓存未通过项回放（tests/test_sjtw_agdc2_97.py）",
+        "- 测试批次：AGDC2-97 全量用例回放（xlsx 62 步骤行 + 探测表 8 行，tests/test_sjtw_agdc2_97.py）",
         f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}",
         f"- 测试模型：{model_name}",
         f"- 芯片平台：{chip_name}",
@@ -257,9 +306,21 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         "",
         "## 总体结论",
         "",
-        f"本次共包含 {total} 个缓存未通过项回放用例（13 个失败步骤行 + "
-        f"2 张定向探测表 8 行，每行一个用例）；其中 {passed} 个通过、"
-        f"{failed} 个未通过。",
+        f"本次共包含 {total} 个回放用例（xlsx 全量 35 用例 62 步骤行 + "
+        f"未通过项报告 2 张定向探测表 8 行，每行一个用例）；其中 "
+        f"{passed} 个通过、{failed} 个未通过。",
+        "",
+        "## 客户反馈三项缺陷修复情况",
+        "",
+        "| 缺陷 | 描述 | 本次复测 | 复现用例 |",
+        "|---|---|---|---|",
+    ]
+    for d in _defect_status(records):
+        st = ("✅ 已修复（本次未复现）" if d["fixed"]
+              else f"❌ 未修复（{len(d['cases'])} 处复现）")
+        cases = "；".join(dict.fromkeys(d["cases"])) or "—"
+        lines.append(f"| {d['name']} | {d['desc']} | {st} | {cases} |")
+    lines += [
         "",
         "## 未通过用例",
         "",
