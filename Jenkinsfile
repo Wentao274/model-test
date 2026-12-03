@@ -60,7 +60,7 @@ pipeline {
         choice(name: 'ENGINE', choices: ['sglang', 'vllm'], description: '推理框架（必填）')
         choice(name: 'PD', choices: ['agg', 'disagg'], description: 'PD分离模式（agg表示非PD分离，disagg表示PD分离）')
         string(name: 'MODEL', defaultValue: 'glm-5.3', description: '模型服务名称 (必填)')
-        string(name: 'BASE_URL', defaultValue: 'https://codingplan-staging.alayanew.com:26443', description: 'API 地址（必填）；非 /v1 网关需带版本号段，如智谱官方 https://open.bigmodel.cn/api/paas/v4')
+        string(name: 'BASE_URL', defaultValue: 'http://10.220.75.84:19090', description: 'API 地址（必填）；非 /v1 网关需带版本号段，如智谱官方 https://open.bigmodel.cn/api/paas/v4')
         password(name: 'API_KEY', defaultValue: '', description: 'API Key (可选，无需认证时留空)')
         booleanParam(name: 'THINKING_MODE', defaultValue: true, description: '启用思考模式')
         choice(name: 'REASONING_EFFORT', choices: ['', 'max', 'high', 'low'], description: '全局 reasoning_effort 参数（空值表示不传该参数；选择 max/high/low 时所有对话请求均携带该参数）')
@@ -87,7 +87,7 @@ pipeline {
         booleanParam(name: 'MARKER_CXKJ_AGDC2_101', defaultValue: false, description: 'CX类测试 - 辰希科技工单 AGDC2-101 P0 测试异常结果回放 17 用例（#81 必填缺失应 4xx/#82 类型错误/#31 非法 thinking 枚举/#35 budget 阈值/#37 temperature 越界/#42 max_tokens=0/#84 首条 assistant/#44 Responses stop 截断/Partial 前缀续写/TTL-1 1h 档生效/TTL-4 观察/#99-103 多模态容错；yqzl 逻辑与样式，期望结果正向断言；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_KIMI_THINKING_AGDC2_114', defaultValue: false, description: 'KT类测试 - Kimi K3.1 思考模式规则核验 AGDC2-114 48 用例（开发使用说明 4 条款 × Chat/Messages/Responses 三接口全交叉：1 开启思考默认开启/enabled 优先于 none 档；2 关闭思考 disabled+0.6/顶层 reasoning_effort=none/关闭时档位校验后忽略；3 档位枚举/Messages 原生 output_config.effort 含 xhigh/Responses 原生 reasoning.effort/原生档位优先/双档均须合法；4 温度省略/开启只接受 1.0/关闭只接受 0.6/不匹配或非法 400；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_SJTW_AGDC2_97', defaultValue: false, description: 'SJ类测试 - 世捷通网络工单 AGDC2-97 kimi-k3.1-pro 缓存未通过项回放 21 用例（13 失败步骤行 + 定向探测表 8 行每行一用例：#3 主干链路 4 步/#4 档位语义 6 步/#5 参数边界 3 步/随机短句 4 行/切档矩阵 4 行；三项缺陷正向断言复现：①64 token 模板头恒计入 cached_tokens ②prompt_cache_options 不参与缓存键切档不重写 ③流式 include_usage=false 末块 usage 缺失；断言口径=全量测试用例期望值；不进 SPECIFIC_TEST，用户指定）')
-        booleanParam(name: 'MARKER_VIDEO_UNDERSTANDING_K31', defaultValue: false, description: 'VM类测试 - kimi-k3.1 视频理解能力核验 18 用例（按自部署视频理解开发文档：V1 base64/V2 公网 URL/V3 单请求双视频/V6 流式理解正向断言（200+正文非空+无不支持自述）；V4 文件上传/V5 非法内容负向 4xx；V7-V17 共 11 种视频格式逐一真实文件校验（mp4/mpeg/mov/avi/x-flv/mpg/webm/wmv/3gpp/x-matroska/ogg）；V18 格式声明软观察非 5xx；cyts 四要素报告；不进 SPECIFIC_TEST，用户指定）')
+        booleanParam(name: 'MARKER_VIDEO_UNDERSTANDING_K31', defaultValue: false, description: 'VM类测试 - kimi-k3.1 视频理解能力核验 33 用例（按自部署视频理解开发文档：V1 base64/V2 公网 URL/V3 单请求双视频/V6 流式理解正向断言（200+正文非空+无不支持自述）；V4 文件上传/V5 非法内容负向 4xx；V7-V17 共 11 种视频格式逐一真实文件校验（mp4/mpeg/mov/avi/x-flv/mpg/webm/wmv/3gpp/x-matroska/ogg）；V19-V24 mountain 30s 与 V25-V30 water-15 5.2s 各 6 格式校验；V31 抽帧定量口径/V32 超预算全片减采样/V33 观测指标探测（第四五章覆盖）；cyts 四要素报告；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_AIYI_AGDC2_74', defaultValue: false, description: 'AY类测试 - API易工单 AGDC2-74 minimax-h3 视频生成接口 11 用例（multipart 提交/任务轮询/400 非法矩阵修复验证/并发限流 429/直链行为与过期；T11 直链过期慢用例经 AGDC2_74_LINK_EXPIRY 参数开启；生成任务成本约 8 个、典型时长 25-45 分钟）')
         booleanParam(name: 'MARKER_GLM52', defaultValue: false, description: 'GLM-5.2 模型缺陷相关用例（K套件按模型分组标记）')
         booleanParam(name: 'MARKER_GLM53', defaultValue: false, description: 'GLM-5.3 模型缺陷相关用例（K套件按模型分组标记）')
@@ -248,6 +248,7 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_glm53_assistant_marker_leak_agdc2_89',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_presence_penalty_error_model_name_agdc2_90',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_thinking_token_reported_agdc2_88',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_stop_sequences_empty_array_agdc2_121',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_01_chat_logic_basic',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_02_chat_logic_multi_turn',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_03_chat_retry_on_hit',
