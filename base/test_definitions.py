@@ -2252,6 +2252,14 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0）",
             ),
+            (
+                "K62",
+                "stop 空数组应被接受核验（三协议 chat/messages/responses，400 拒绝缺陷，AGDC2-121）",
+                "客户问题（工单 AGDC2-121 · 九天智算，2026-12-03）：请求带 stop 空数组时报 Provider API error: Validation: Stop sequences array cannot be empty——停止序列空数组不应失败，预期允许为空（正常响应）。三协议各一轮非流式单发软收集（用户确认 2026-12-03；stop 写法按各协议通用写法：OpenAI chat \"stop\": []、Messages \"stop_sequences\": []、Responses \"stop\": []——cxkj #44 先例该字段被 Responses 接受；其余参数给通用请求即可，主要验证 stop 序列为空的场景）：S1 chat（messages user「只回复OK。」+stop=[]）；S2 messages（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概率+stop_sequences=[]）；S3 responses（input user+stop=[]）；断言：HTTP 200（核心唯一硬断言——空数组应被接受，400 拒绝=缺陷复现，错误体含 \"Stop sequences array cannot be empty\" 时失败信息点名缺陷形态）；正文非空仅观察（思考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）；软收集末尾汇总断言任一失败即 FAIL；finish/stop_reason/status 与 usage 仅观察留证；model 环境注入；除 stop/stop_sequences=[] 与 messages 必需 max_tokens 外不带其他参数（未提供不注入）；预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS。KimiK31（用户指定）。无新增数据文件",
+                "stop_sequences_empty_array_agdc2_121",
+                "P0",
+                "验证 stop 空数组被接受（不应 400 拒绝）：chat \"stop\": []、Messages \"stop_sequences\": []、Responses \"stop\": [] 三协议均应 HTTP 200 正常响应（正文非空仅观察——思考耗尽预算致空属预期）",
+            ),
         ],
     },
 }

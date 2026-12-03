@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K61
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K62
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61、K62 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -108,6 +108,7 @@
 | K60 | presence_penalty 拒绝错误文案模型名应输出请求模型自身（kimi-k3.1 误写为 kimi-k3 缺陷，单发，AGDC2-90） | presence_penalty 非法值被拒（400）时错误文案应输出请求模型自身的正确名称（kimi-k3.1 不得误写为 kimi-k3），拒绝行为本身正确（allowed: 0） | 单发非流式（用户确认 2026-11-30）：自拟最小请求体（presence_penalty=-2+最小 user 消息「请回复：收到。」；model 环境注入；max_tokens/stream 未指定不注入）；断言 HTTP 400（拒绝行为正确——前置判据）+错误体可解析含错误信息+错误信息含请求模型自身正确名（核心——k3.1 校验文案应输出自身模型名）+不含独立模型名 "kimi-k3"（核心——移除请求模型名后仍出现即误写，精确匹配避免 kimi-k3.1 子串误判）；预期当前 FAIL（错误文案误写 kimi-k3——缺陷复现），文案更新后转 PASS；仅 KimiK31 | P1  |
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 | K61 | /v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿） | 验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0） | 5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数官方默认思考；约定 1 断言字段存在为整数>0 且≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段>0 且≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；断言仅认约定点名字段 completion_tokens_details.reasoning_tokens（其他拼写仅观察留证）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入；预期当前 FAIL（明细缺失——缺陷复现）nexus/router 打通后转 PASS；KimiK3+KimiK31 双标记 | P0 |
+| K62 | stop 空数组应被接受核验（三协议 chat/messages/responses，400 拒绝缺陷，AGDC2-121） | 验证 stop 空数组被接受（不应 400 拒绝）：chat "stop": []、Messages "stop_sequences": []、Responses "stop": [] 三协议均应 HTTP 200 正常响应且正文非空 | 3 轮软收集（用户确认 2026-12-03；stop 写法按各协议通用写法，其余参数通用最小请求——user「只回复OK。」，model 环境注入，未提供参数不注入）：S1 chat stop=[]、S2 messages stop_sequences=[]（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概率）、S3 responses stop=[]（字段被接受——cxkj #44 先例）；断言1（核心唯一硬断言）HTTP 200（400=缺陷复现，错误体含 "Stop sequences array cannot be empty" 时失败信息点名缺陷形态）；正文非空仅观察（思考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）；软收集末尾汇总断言任一失败即 FAIL；finish/stop_reason/status 与 usage 仅观察留证；预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；3 请求） | P0 |
 
 
 ## 运行方式
@@ -4965,4 +4966,42 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为缺陷复现用例：router 打通前预期 FAIL（rt 明细缺失/最终帧缺失），打通后转 PASS
 - 与 K47 的关系：K47 判「思考开关契约」（enabled/disabled 行为与温度档联动），本用例判「计数上报明细」（点名字段+子集+最终帧），判据独立不共享惯性
 - 不进 smoke 集：新用例首跑观察期；5 请求
+
+### test_stop_sequences_empty_array_agdc2_121 (K62)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_stop_sequences_empty_array_agdc2_121`
+- **优先级**：P0（用户确认 2026-12-03——基础参数校验错误阻断正常调用，客户报障必测）
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：chat / messages / responses 三协议各一轮（非流式单发）
+- **工单号**：AGDC2-121（拼接于方法名）
+
+**背景**（工单 AGDC2-121 · 九天智算）：请求带 stop 空数组时平台报错 `Provider API error: Validation: Stop sequences array cannot be empty`——停止序列传空数组不应失败，客户预期允许为空（正常响应）。同缺陷域已有 K41（AGDC2-53，GLM53，chat 单协议，P1——错误文案同为 "Stop sequences array cannot be empty"，另含 max_tokens 上限形态的双错误归类）；本工单为九天智算 kimi-k3.1 环境再报，按用户口径三协议覆盖、P0。
+
+**请求构造**（用户确认 2026-12-03：stop 写法按各协议通用写法——OpenAI chat `"stop": []`、Messages `"stop_sequences": []`、Responses `"stop": []`；其余参数给通用请求即可，主要验证 stop 序列为空的场景）：
+- S1 chat：`{"model": 环境注入, "messages": [{"role": "user", "content": "只回复OK。"}], "stop": []}`（非流式）
+- S2 messages：`{"model": 环境注入, "max_tokens": 4096, "messages": [同 user], "stop_sequences": []}`（Anthropic 协议 max_tokens 必填；x-api-key + anthropic-version 头；预算提高降低思考耗尽概率——用户确认 2026-12-03）
+- S3 responses：`{"model": 环境注入, "input": [同 user], "stop": []}`（Responses 接受 stop 字段——cxkj AGDC2-101 #44 先例：被接受但不生效属另一实现遗漏域）
+- 除 stop/stop_sequences=[] 与 messages 必需 max_tokens 外不带其他参数；model 环境注入；未提供参数不注入
+
+**断言**（软收集 k62_failures 末尾汇总断言——任一失败即 FAIL）：
+1. 断言1（核心，唯一硬断言）：HTTP 200——空数组应被接受；400 拒绝=缺陷复现（错误体含 "Stop sequences array cannot be empty" 时失败信息点名缺陷形态）
+2. 断言2（观察项，不计判据——用户确认 2026-12-03）：正文非空仅日志留证——思考链可能耗尽 token 预算致正文为空（finish=length 属预期行为，非 stop 空数组缺陷面）；S2 max_tokens 提至 4096 降低耗尽概率
+3. 观察（不计判据）：正文非空（同上）、finish/stop_reason/status 结束形态、usage、400 时错误体全文留证
+
+**判定矩阵**：
+- 任一轮 HTTP 非 200 → FAIL（**缺陷复现——stop 空数组被拒**）
+- 任一轮 HTTP 200 → 该轮通过（正文为空仅观察留证——思考耗尽预算致空属预期，不计判据）
+- 三轮全部 200 → PASS（修复后预期）
+
+**设计决策记录**：
+- **与 K41 同缺陷域但独立用例**（test_k 用例独立性规则）：K41 为 AGDC2-53 GLM53 chat 单协议 P1（另覆盖 max_tokens 上限形态与双错误形态归类）；本案为 AGDC2-121 九天智算 KimiK31 三协议 P0，仅判「空数组应被允许」——不迁移 K41 的 finish=stop 判据与错误形态双归类（判定口径以用户对本票的明确需求「允许为空」为准）
+- **三协议覆盖**：用户明确要求覆盖 chat/messages/responses；Responses 侧经仓库先例确认 stop 字段被接受（cxkj AGDC2-101 #44「Responses stop 参数被忽略」——接受但不生效属另一域），故正常添加第三轮
+- **断言止于接受**：用户口径「主要验证 stop 序列为空的场景」——不注入 finish/usage 判据（结束形态与计数仅观察留证）
+- **断言2 观察化 + 提高预算**（用户确认 2026-12-03）：初版断言2「正文非空」为硬断言，因思考链可能耗尽 max_tokens 预算致正文为空（finish=length 属预期行为，非 stop 空数组缺陷面）存在与本案无关的误 FAIL 风险——降级为观察项（硬判据只留 HTTP 200 接受性），同时 S2 max_tokens 1024→4096 降低耗尽概率；S1/S3 维持不传 max_tokens（未提供不注入，走平台缺省路径）
+- **预期当前 FAIL**（空数组被拒——缺陷复现），修复后转 PASS——缺陷复现用例定位与 K41/K54/K61 同类
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复前预期 FAIL（400 Provider API error），修复后转 PASS
+- Responses 协议 stop 生效与否（截断语义）不在本案判据——cxkj #44 已覆盖该实现遗漏域
+- 不进 smoke 集：新用例首跑观察期；3 请求
 

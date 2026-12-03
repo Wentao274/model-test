@@ -33,9 +33,9 @@
 | F. API 兼容性 | `f_api` | 7 | OpenAI 接口兼容（Chat/Completions/Models/SDK/错误码，含 /v1/responses 新一代接口） |
 | G. Chat Completions API 质量评估 | `g_quality_chat_completions` | 13 | 生成质量、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | `h_clear_thinking` | 11 | 多轮对话下历史思考的清除/保留、参数正交性、reasoning_content 字段、多 assistant 边界、默认行为探测、行为级验证、last_user 边界 |
-| K. 反馈问题验证 | `k_customer_issue` | 61 | 客户实测反馈相关问题（缺陷复现与官方行为对齐核验），P0 为主持续追加 |
+| K. 反馈问题验证 | `k_customer_issue` | 62 | 客户实测反馈相关问题（缺陷复现与官方行为对齐核验），P0 为主持续追加 |
 
-> 总计：147 个测试点（P0: 71 / P1: 59 / P2: 17）
+> 总计：148 个测试点（P0: 72 / P1: 59 / P2: 17）
 
 ---
 
@@ -281,7 +281,7 @@ pytest -m slow -v                           # 慢速测试
 
 豁免机制（用户口径）：以下用例全局覆盖对其**不生效**，始终按用例自身参数执行——
 
-- **test_k 全部用例（K1-K61，模块级规则——见 `conftest.py` 的 `RAW_SAMPLING_EXEMPT_FILES`）**：整套件保持原始测试参数，工单/原始请求含采样参数的原样保留（K1 temperature=0.1、K2 temperature=1+top_p=0.95、K5-K9 思考档契约温度、K10/K11/K12 脚本 temperature=0、K24 temperature=0.0、K32 temperature=0.5/1.5/2.0/2.5/-0.5——chat/msg 双协议），未含参数的用例一律不注入（无全局注入口）；
+- **test_k 全部用例（K1-K62，模块级规则——见 `conftest.py` 的 `RAW_SAMPLING_EXEMPT_FILES`）**：整套件保持原始测试参数，工单/原始请求含采样参数的原样保留（K1 temperature=0.1、K2 temperature=1+top_p=0.95、K5-K9 思考档契约温度、K10/K11/K12 脚本 temperature=0、K24 temperature=0.0、K32 temperature=0.5/1.5/2.0/2.5/-0.5——chat/msg 双协议），未含参数的用例一律不注入（无全局注入口）；
 - **test_lexin_agdc2_65 全部 72 用例 / test_zjxm_agdc2_61 全部 45 用例 / test_sksn_agdc2_57 全部 38 用例 / test_yqzl_agdc2_75 全部 239 用例 / test_aiyi_agdc2_74 全部 11 用例（同模块级规则）**：客户卷子/功能对比报告原始报文原样重放（含采样参数的保留原值，未含参数的不注入）；aiyi 为视频生成接口（multipart 异步任务）无采样参数概念，不注入；
 - 测试点即采样参数行为的 a-h 用例：A6 `test_temperature_control`、A7 `test_top_p_top_k_sampling`、A10 `test_seed_reproducibility`、E3 `test_invalid_parameters`、G2 `test_generation_consistency`（见 `conftest.py` 的 `RAW_SAMPLING_PARAM_TESTS`）。
 

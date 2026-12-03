@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61、K62 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1407,6 +1407,22 @@ K36-K40、K42、K45-K55、K57-K59、K61 为 P0（任何失败应阻断发布）�
   复现），nexus/router 打通后转 PASS。chat 单协议；KimiK3+
   KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标先例）。
   无新增数据文件。（不进 smoke 集：新用例首跑观察期；5 请求）
+- K62: stop 空数组应被接受核验（三协议 chat/messages/responses，
+  400 拒绝缺陷，AGDC2-121） [P0]
+  客户问题（工单 AGDC2-121 · 九天智算）：请求带 stop 空数组时报
+  Provider API error: Validation: Stop sequences array cannot be
+  empty——停止序列空数组不应失败，预期允许为空正常响应。三协议
+  各一轮非流式单发软收集（用户确认 2026-12-03；stop 写法按各协
+  议通用写法）：S1 chat "stop": []、S2 messages "stop_sequences":
+  []（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概
+  率）、S3 responses "stop": []（字段被接受——cxkj #44 先例）；
+  其余参数通用最小请求（user「只回复OK。」，model 环境注入，未
+  提供参数不注入）；断言 HTTP 200（核心唯一硬断言——400=缺陷
+  复现，错误体含点名词条时失败信息点名）；正文非空仅观察（思
+  考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）。
+  预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS。
+  KimiK31（用户指定）。无新增数据文件。（不进 smoke 集：新用
+  例首跑观察期；3 请求）
 """
 
 import base64
@@ -18700,4 +18716,184 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "Token 计数均正确上报（非流式/工具/流式最终帧 >0 且子集"
             "成立、关闭=0、截断子集成立）——流式思考 token 明细缺失"
             "缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_stop_sequences_empty_array_agdc2_121(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K62 [P0]: 客户问题 - stop 空数组应被接受（三协议
+        chat/messages/responses，400 拒绝缺陷，AGDC2-121）
+
+        客户问题（工单 AGDC2-121 · 九天智算）：请求带 stop 空数组
+        时平台报错 Provider API error: Validation: Stop sequences
+        array cannot be empty——停止序列空数组不应失败，预期允许为
+        空（正常响应）。用户口径（2026-12-03）：stop 写法按各协议
+        通用写法（OpenAI chat "stop": []、Messages
+        "stop_sequences": []、Responses "stop": []——cxkj #44 先例
+        该字段被 Responses 接受），其余参数给通用请求即可，主要验
+        证 stop 序列为空的场景；KimiK31 标记（用户指定）。
+
+        请求构造（三协议各一轮非流式单发；model 环境注入；除
+        stop/stop_sequences=[] 与 messages 必需 max_tokens 外不带
+        其他参数——通用最小请求）：
+        - S1 chat：{"model": 环境, "messages": [{"role": "user",
+          "content": "只回复OK。"}], "stop": []}
+        - S2 messages：{"model": 环境, "max_tokens": 4096,
+          "messages": [同 user], "stop_sequences": []}（Anthropic
+          协议 max_tokens 必填；预算提高降低思考耗尽概率——用户确
+          认 2026-12-03）
+        - S3 responses：{"model": 环境, "input": [同 user],
+          "stop": []}
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. 断言1（核心，唯一硬断言）：HTTP 200（空数组应被接受；
+           400 拒绝=缺陷复现——错误体含 "Stop sequences array
+           cannot be empty" 时失败信息点名缺陷形态）
+        2. 断言2（观察项，不计判据——用户确认 2026-12-03）：正文
+           非空仅日志留证——思考链可能耗尽 token 预算致正文为空
+           （finish=length 属预期行为，非 stop 空数组缺陷面）；
+           S2 max_tokens 提至 4096 降低耗尽概率
+        观察（不计判据）：正文非空（同上）、finish/stop_reason/
+        status 结束形态、usage、400 时错误体全文留证。预期当前
+        FAIL（空数组被拒——缺陷复现），修复后转 PASS。KimiK31
+        （用户指定）。无新增数据文件。（不进 smoke 集：新用例首
+        跑观察期；3 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - stop 空数组应被接受（工单 "
+            "AGDC2-121：Provider API error: Validation: Stop "
+            "sequences array cannot be empty——预期允许为空正常响应；"
+            "chat/messages/responses 三协议软收集末尾汇总断言）==="
+        )
+
+        K62_PROMPT = "只回复OK。"
+        k62_failures: List[str] = []
+
+        def _k62_send(url: str, payload: Dict[str, Any],
+                      anthropic: bool) -> Dict[str, Any]:
+            """单发非流式：三协议统一聚合（status/text/content/结束
+            形态/usage）；anthropic 走 x-api-key 头。"""
+            headers: Dict[str, Any] = {"Content-Type": "application/json"}
+            if anthropic:
+                headers["anthropic-version"] = "2023-06-01"
+                if api_client.api_key:
+                    headers["x-api-key"] = api_client.api_key
+            elif api_client.api_key:
+                headers["Authorization"] = f"Bearer {api_client.api_key}"
+            start_time = time.time()
+            response = api_client.session.post(
+                url, json=payload, headers=headers,
+                timeout=api_client.timeout,
+            )
+            elapsed = time.time() - start_time
+            out: Dict[str, Any] = {
+                "status": response.status_code, "elapsed": elapsed,
+                "text": response.text, "content": "", "finish": None,
+                "usage": {},
+            }
+            try:
+                data = response.json()
+            except ValueError:
+                return out
+            out["usage"] = data.get("usage") or {}
+            if anthropic:
+                for blk in data.get("content") or []:
+                    if isinstance(blk, dict) and blk.get("type") == "text":
+                        out["content"] += str(blk.get("text") or "")
+                out["finish"] = data.get("stop_reason")
+            elif url.endswith("/responses"):
+                for item in data.get("output") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("type") == "message":
+                        for blk in item.get("content") or []:
+                            if (isinstance(blk, dict)
+                                    and blk.get("type") == "output_text"):
+                                out["content"] += str(blk.get("text") or "")
+                out["finish"] = data.get("status")
+            else:
+                choices = data.get("choices") or []
+                if choices:
+                    msg = choices[0].get("message") or {}
+                    out["content"] = str(msg.get("content") or "")
+                    out["finish"] = choices[0].get("finish_reason")
+            return out
+
+        def _k62_check(tag: str, r: Dict[str, Any]) -> None:
+            if r["status"] != 200:
+                defect_note = (
+                    "（错误体已点名缺陷形态：Stop sequences array "
+                    "cannot be empty）"
+                    if "Stop sequences array cannot be empty" in r["text"]
+                    else ""
+                )
+                k62_failures.append(
+                    f"[{tag}] 断言1失败（核心）: HTTP {r['status']}（应 "
+                    f"200——stop 空数组应被允许；缺陷复现：AGDC2-121 "
+                    f"Provider API error: Validation: Stop sequences "
+                    f"array cannot be empty{defect_note}），响应: "
+                    f"{r['text'][:300]}")
+                return
+            # 断言2 观察化（用户确认 2026-12-03）：正文为空不计判
+            # 据——思考链可能耗尽 token 预算致正文为空（finish=
+            # length 属预期行为，非 stop 空数组缺陷面），仅日志留证
+            if not r["content"].strip():
+                test_logger.info(
+                    f"[{tag}] 观察: HTTP 200 但正文为空（finish="
+                    f"{r['finish']!r}——思考耗尽预算致空属预期行为，"
+                    f"不计判据——硬判据仅 HTTP 200 接受性）")
+
+        k62_rounds = [
+            ("S1 chat", f"{api_client.api_prefix}/chat/completions",
+             {"model": api_client.model_name,
+              "messages": [{"role": "user", "content": K62_PROMPT}],
+              "stop": []},
+             False, "/v1/chat/completions", '"stop": []'),
+            ("S2 messages", f"{api_client.base_url}/anthropic/v1/messages",
+             {"model": api_client.model_name,
+              "max_tokens": 4096,
+              "messages": [{"role": "user", "content": K62_PROMPT}],
+              "stop_sequences": []},
+             True, "/anthropic/v1/messages", '"stop_sequences": []'),
+            ("S3 responses", f"{api_client.api_prefix}/responses",
+             {"model": api_client.model_name,
+              "input": [{"role": "user", "content": K62_PROMPT}],
+              "stop": []},
+             False, "/v1/responses", '"stop": []'),
+        ]
+        for tag, url, payload, anthropic, endpoint, stop_desc in k62_rounds:
+            TestLogger.log_request(
+                test_logger,
+                payload.get("messages") or payload.get("input"),
+                {"endpoint": endpoint, "stream": False,
+                 "stop": stop_desc + "（空数组应被允许——AGDC2-121）",
+                 "scene": tag})
+            r = _k62_send(url, payload, anthropic)
+            test_logger.info(
+                f"[{tag}] HTTP {r['status']}, elapsed={r['elapsed']:.1f}s,"
+                f" finish={r['finish']!r}, usage={r['usage']!r}, "
+                f"正文长度={len(r['content'])}")
+            _k62_check(tag, r)
+
+        # 末尾汇总断言（用户确认 2026-12-03）：任一轮断言失败即用例
+        # FAIL
+        if k62_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k62_failures))
+            for failure in k62_failures:
+                test_logger.info("  - %s", failure)
+        assert not k62_failures, (
+            f"K62 汇总断言失败: 共 {len(k62_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k62_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: stop 空数组三协议（chat "
+            "\"stop\": [] / messages \"stop_sequences\": [] / "
+            "responses \"stop\": []）均被接受并正常响应——空数组被"
+            "拒缺陷未复现"
         )
