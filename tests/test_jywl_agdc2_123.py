@@ -1,4 +1,4 @@
-"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（30 用例）。
+"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（32 用例）。
 
 来源：ones工单/界云网络/AGDC2-123/kimi-k3.1-jz_20261202-1004_未通过
 节点.md（kimi-k3.1-pro @ realmdrama.com，通过 165/已运行 190；A 必
@@ -36,6 +36,13 @@
   ——原报告 8 探针合计同形态）
 - P38 响应参数回显（1 例，C 建议）：max_output_tokens=777 应在响
   应顶层回显 777（文档实际 None）
+- P25 补充 max_tokens=0（2 例，客户补充 2026-12-04）：chat 应
+  HTTP 400 且错误信息含 "max_tokens must be at least 1"、messages
+  应 HTTP 400 且错误信息含 max_tokens 字段名——**本例响应信息需
+  校验**（用户指定，后续用例是否校验文案由用户逐例判定；实测返
+  回 200=缺陷复现）。max_tokens 协议支持：chat 兼容（官方弃用仍
+  接受）、messages 为必填字段、responses 不支持该字段（用
+  max_output_tokens——不在本场景参数面）
 
 重建约定（脱敏与编造）：缓存类文本=「虚构城市「澄海」基建描述」
 重复段（文档原文句式，前缀带 10 位大写随机 tag——doc 同形态）；
@@ -479,8 +486,9 @@ def _finish(title: str, failures: List[str], test_logger,
 # ---------------------------------------------------------------- 套件类
 
 class TestJywlAGDC2_123:
-    """界云网络 AGDC2-123 未通过节点回放（30 用例——P25/P31/P33/
-    P35/P38 五节全覆盖，P09 已由 KT 套件闭环不重复覆盖）。"""
+    """界云网络 AGDC2-123 未通过节点回放（32 用例——P25/P31/P33/
+    P35/P38 五节全覆盖 + P25 补充 max_tokens=0 双协议，P09 已由
+    KT 套件闭环不重复覆盖）。"""
 
     # ------------------------------------------- P25 错误语义（4 例）
 
@@ -1175,3 +1183,64 @@ class TestJywlAGDC2_123:
         _finish("P38 max_output_tokens 应回显 777", fail, test_logger,
                 ref="AGDC2-123 P38 响应参数回显（C 建议，判据=拟定）",
                 expect="HTTP 200 且响应顶层 max_output_tokens == 777")
+
+    # --------------------- P25 补充：max_tokens=0（2 例，客户补充 2026-12-04）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_31_p25_max_tokens_zero_chat(self, api_client, test_logger):
+        """P25 补充 [A 必改族] max_tokens=0（chat）——应 HTTP 400 且
+        错误信息含 "max_tokens must be at least 1"（客户补充 2026-
+        12-04：实测返回 200=缺陷复现；**本例响应信息需校验**——用
+        户指定，后续用例是否校验文案由用户逐例判定）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=0)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 max_tokens=0 chat] HTTP {r['status']}, "
+                         f"响应截300={r['text'][:300]!r}")
+        _ok_400(fail, "P25 max_tokens=0 chat", r,
+                "——实测 200=缺陷复现，0 越下界应 400")
+        if r["status"] == 400:
+            if "max_tokens must be at least 1" not in r["text"]:
+                fail.append(
+                    "[P25 max_tokens=0 chat] HTTP 400 但错误信息未含 "
+                    "\"max_tokens must be at least 1\"（本例响应信息需"
+                    "校验——用户指定 2026-12-04），响应: "
+                    f"{r['text'][:300]}")
+        _finish("P25 max_tokens=0（chat）应 400 且文案含 at least 1",
+                fail, test_logger,
+                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
+                expect="HTTP 400 且错误信息含 \"max_tokens must be at "
+                       "least 1\"（本例校验响应信息——用户指定；实测 200"
+                       "=缺陷复现）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_32_p25_max_tokens_zero_messages(self, api_client, test_logger):
+        """P25 补充 [A 必改族] max_tokens=0（messages）——应 HTTP
+        400 且错误信息含 max_tokens 字段名（Anthropic 协议 max_tokens
+        为必填字段、下限 1；字段名级文案校验——具体措辞随协议/网关
+        可能不同，仅字段名硬断言、全文留证）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=0)
+        r = _send(api_client, "anthropic", payload, False)
+        test_logger.info(f"[P25 max_tokens=0 messages] HTTP {r['status']},"
+                         f" 响应截300={r['text'][:300]!r}")
+        _ok_400(fail, "P25 max_tokens=0 messages", r,
+                "——必填字段 0 越下界应 400")
+        if r["status"] == 400:
+            if "max_tokens" not in r["text"]:
+                fail.append(
+                    "[P25 max_tokens=0 messages] HTTP 400 但错误信息未含 "
+                    "max_tokens 字段名（字段名级文案校验——用户指定本例校"
+                    "验），响应: "
+                    f"{r['text'][:300]}")
+        _finish("P25 max_tokens=0（messages）应 400 且文案含字段名",
+                fail, test_logger,
+                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
+                expect="HTTP 400 且错误信息含 max_tokens 字段名（Anthropic "
+                       "必填字段 0 越下界；字段名级文案校验，全文留证）")
