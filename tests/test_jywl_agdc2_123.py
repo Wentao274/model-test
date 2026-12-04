@@ -1,0 +1,1177 @@
+"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（30 用例）。
+
+来源：ones工单/界云网络/AGDC2-123/kimi-k3.1-jz_20261202-1004_未通过
+节点.md（kimi-k3.1-pro @ realmdrama.com，通过 165/已运行 190；A 必
+改 8 项、B 对齐官号 10 项、C 建议 7 项）。覆盖 P25/P31/P33/P35/P38
+五节全部子用例（P09 思考参数 3 项已由 KT 套件（AGDC2-114）闭环，
+不重复覆盖——用户指定 2026-12-03）：
+
+- P25 §11 错误语义（4 例，chat，A 必改，判据来源=手册）：缺
+  messages、max_tokens=-5、max_tokens="lots"、tools 为字符串——
+  均期望 HTTP 400（文档实际 500=请求体格式错误被当成服务端错误）
+- P25 max_token（单数弃用字段）兼容规则（用户补充 2026-12-03，与
+  官方兼容策略一致，8 例）：①数值→200；②null→200；③object→
+  400、array→400；④true→400、false→400；⑤max_token+max_tokens
+  并存以 max_tokens 为主（200 且输出不受 max_token 上限约束）；
+  ⑥max_token+max_completion_tokens 并存以 max_completion_tokens
+  为主（同⑤口径）
+- P31 缓存写法矩阵（8 例，B 对齐官号）：prompt_cache_breakpoint
+  （responses 非流式/流式、chat 流式/非流式）期望 HTTP 400（官方
+  暂不支持显式缓存断点，文档实际 200=资源方放行）；messages 块内
+  cache_control（system 非流式/流式、user 非流式/流式）期望写入
+  5m 桶（官方规定消息体内 cache_control 被忽略写入默认 5m，文档
+  实际写入 1h 桶）
+- P33 Messages 流式 message_start 与最终 usage 一致（4 例，C 建
+  议）：TTL 5m/1h × 写入/回读——message_start 用量须与最终一
+  致或不给（全 0），不得给出与最终不符的非零值（文档实际
+  message_start=(6824,0,0) 与最终 (107,4096,0)/(107,0,4096) 不
+  符）；请求为套件编造（文档无请求记录——用户指定 2026-12-03，
+  形态按 P31 同组 cache_control 请求复用：长前缀 + cache_control
+  指定档 + stream=true，回读=同请求间隔 5 秒再发一次）
+- P35 尾部变化矩阵（5 例，A–F × 2K/58K 前缀）：2K·B 只换 user
+  问题（≥0.80）、2K·F system 末尾与 user 同时变（≥0.80）、58K·F
+  （≥0.85）、2K·D system 末尾改一句（≥0.80）、58K·D（≥0.85）
+  ——整体覆盖率=探测请求 cached_tokens/写入请求 cache_write_
+  tokens（文档实际 0.1199/0.0/0.7997/0.0/0.7996；单探针复现口径
+  ——原报告 8 探针合计同形态）
+- P38 响应参数回显（1 例，C 建议）：max_output_tokens=777 应在响
+  应顶层回显 777（文档实际 None）
+
+重建约定（脱敏与编造）：缓存类文本=「虚构城市「澄海」基建描述」
+重复段（文档原文句式，前缀带 10 位大写随机 tag——doc 同形态）；
+2K 前缀≈90 段（约 2000 token，与文档 write=1792 同量级）；58K 前
+缀≈2600 段（约 5.8 万 token）；写入与探测间隔 5 秒（缓存默认 5m
+过期内）；model 环境注入；错误文案仅留证不判（不同供应商文案可
+能有别——仅断状态码/用量/回显）；覆盖率为比率口径自归一。
+
+录制与报告（同 cyts/sjtw 口径）：全轮次录制——_send 每调用追加
+一轮至 _PENDING_ROUNDS，_finish 随记录收口；conftest 会话末导出
+jywl_records.json（alluredir 同级）并由 base/jywl_agdc2_123_
+html_report.py 生成 HTML+MD 至 --summary-report-dir。
+
+Jenkins：仅 marker 执行（jywl_agdc2_123，不进 SPECIFIC_TEST——用
+户指定；conftest 默认收集排除，仅显式点名时执行）。
+"""
+
+import json
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from base.api_client import ModelAPIClient
+from base.logger import TestLogger
+
+# 全量用例录制（报告数据源）：每用例一条（含全轮次 rounds），内存态；
+# conftest 在会话末导出 JSON 并生成 HTML/MD 报告
+# （base/jywl_agdc2_123_html_report.py）。
+_JYWL_RECORDER: List[Dict[str, Any]] = []
+# 当前用例的轮次暂存（_send 每调用追加一轮；_record 随记录收口清空）
+_PENDING_ROUNDS: List[Dict[str, Any]] = []
+# 当前轮次场景标签（_log_payload 每次调用更新）
+_CURRENT_SCENE: str = ""
+# 写入与探测/回读的步骤间隔（缓存默认 5m 过期内）
+_STEP_WAIT_SECONDS = 5
+
+
+# ---------------------------------------------------------------- 引擎
+
+def _url(endpoint: str, api_client: ModelAPIClient) -> str:
+    if endpoint == "anthropic":
+        return f"{api_client.base_url}/anthropic/v1/messages"
+    if endpoint == "responses":
+        return f"{api_client.api_prefix}/responses"
+    return f"{api_client.api_prefix}/chat/completions"
+
+
+def _append_round(endpoint: str, payload: Dict[str, Any],
+                  out: Dict[str, Any]) -> None:
+    """追加一轮收发录制（scene 取最近一次 _log_payload 标签）。"""
+    _PENDING_ROUNDS.append({
+        "scene": _CURRENT_SCENE,
+        "endpoint": endpoint,
+        "req_body": payload,
+        "resp_body": {
+            "status": out.get("status"),
+            "finish": out.get("finish"),
+            "done": out.get("done"),
+            "usage": out.get("usage"),
+            "content": (out.get("content") or "")[:600],
+            "reasoning": (out.get("reasoning") or "")[:300],
+            "text_head": (out.get("text") or "")[:400],
+        },
+        "status": out.get("status"),
+        "elapsed": round(out.get("elapsed") or 0, 2),
+    })
+
+
+def _send(api_client: ModelAPIClient, endpoint: str,
+          payload: Dict[str, Any], stream: bool,
+          timeout: Optional[int] = None) -> Dict[str, Any]:
+    """发送单请求并聚合（chat/anthropic/responses × 非流式/流式；
+    流式含 [DONE]/message_stop/response.completed 检测、usage 帧合
+    并、响应头捕获、anthropic message_start 与最终 usage 捕获）。"""
+    headers = {"Content-Type": "application/json"}
+    if endpoint == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+    elif api_client.api_key:
+        headers["Authorization"] = f"Bearer {api_client.api_key}"
+    start = time.time()
+    resp = api_client.session.post(
+        _url(endpoint, api_client), json=payload, headers=headers,
+        timeout=timeout or api_client.timeout, stream=True)
+    elapsed = time.time() - start
+    out: Dict[str, Any] = {
+        "status": resp.status_code, "headers": dict(resp.headers),
+        "text": "", "usage": {}, "content": "", "reasoning": "",
+        "finish": None, "done": False, "elapsed": elapsed, "json": None,
+        "ms_usage": None, "final_usage": None,
+    }
+    if not stream:
+        out["text"] = resp.text
+        try:
+            data = resp.json()
+        except ValueError:
+            _append_round(endpoint, payload, out)
+            return out
+        out["json"] = data
+        out["usage"] = data.get("usage") or {}
+        if endpoint == "responses":
+            for item in data.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                itype = item.get("type")
+                if itype == "message":
+                    for blk in item.get("content") or []:
+                        if (isinstance(blk, dict)
+                                and blk.get("type") == "output_text"):
+                            out["content"] += str(blk.get("text") or "")
+                elif itype == "reasoning":
+                    for blk in item.get("summary") or []:
+                        if isinstance(blk, dict):
+                            out["reasoning"] += str(blk.get("text") or "")
+            out["finish"] = data.get("status")
+        elif endpoint == "anthropic":
+            for b in data.get("content") or []:
+                if isinstance(b, dict):
+                    if b.get("type") == "text":
+                        out["content"] += str(b.get("text") or "")
+                    elif b.get("type") == "thinking":
+                        out["reasoning"] += str(b.get("thinking") or "")
+            out["finish"] = data.get("stop_reason")
+        else:
+            choices = data.get("choices") or []
+            if choices:
+                msg = choices[0].get("message") or {}
+                out["content"] = str(msg.get("content") or "")
+                out["reasoning"] = str(msg.get("reasoning_content") or "")
+                out["finish"] = choices[0].get("finish_reason")
+        _append_round(endpoint, payload, out)
+        return out
+    raw_lines = []
+    for raw in resp.iter_lines():
+        if raw:
+            raw_lines.append(raw.decode("utf-8")
+                             if isinstance(raw, bytes) else raw)
+    out["text"] = "\n".join(raw_lines)
+    cur_event = ""
+    for line in raw_lines:
+        if line.startswith("event:"):
+            cur_event = line[6:].strip()
+            continue
+        if not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if data_str == "[DONE]":
+            out["done"] = True
+            continue
+        try:
+            frame = json.loads(data_str)
+        except ValueError:
+            continue
+        ftype = frame.get("type") or cur_event
+        if endpoint == "responses":
+            if ftype == "response.completed":
+                r = frame.get("response") or {}
+                out["done"] = True
+                out["finish"] = r.get("status")
+                out["json"] = r
+                ru = r.get("usage")
+                if isinstance(ru, dict):
+                    out["usage"].update(ru)
+                for item in r.get("output") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    itype = item.get("type")
+                    if itype == "message":
+                        for blk in item.get("content") or []:
+                            if (isinstance(blk, dict)
+                                    and blk.get("type") == "output_text"):
+                                out["content"] += str(blk.get("text") or "")
+                    elif itype == "reasoning":
+                        for blk in item.get("summary") or []:
+                            if isinstance(blk, dict):
+                                out["reasoning"] += str(blk.get("text") or "")
+            elif ftype == "response.output_text.delta":
+                out["content"] += str(frame.get("delta") or "")
+            elif str(ftype).startswith("response.reasoning"):
+                out["reasoning"] += str(frame.get("delta") or "")
+            if isinstance(frame.get("usage"), dict):
+                out["usage"].update(frame["usage"])
+        elif endpoint == "anthropic":
+            if ftype == "message_start":
+                u = ((frame.get("message") or {}).get("usage")) or {}
+                out["ms_usage"] = {
+                    "input": u.get("input_tokens"),
+                    "write": u.get("cache_creation_input_tokens"),
+                    "read": u.get("cache_read_input_tokens"),
+                }
+                if isinstance(u, dict):
+                    out["usage"].update(u)
+            elif ftype == "content_block_delta":
+                d = frame.get("delta") or {}
+                dtype = d.get("type")
+                if dtype == "text_delta":
+                    out["content"] += str(d.get("text") or "")
+                elif dtype == "thinking_delta":
+                    out["reasoning"] += str(d.get("thinking") or "")
+            elif ftype == "message_delta":
+                out["finish"] = (frame.get("delta") or {}).get("stop_reason")
+                fu = frame.get("usage")
+                if isinstance(fu, dict):
+                    out["final_usage"] = fu
+                    out["usage"].update(fu)
+            elif ftype == "message_stop":
+                out["done"] = True
+        else:
+            choices = frame.get("choices") or []
+            if frame.get("usage"):
+                out["usage"].update(frame["usage"])
+            if choices:
+                delta = choices[0].get("delta") or {}
+                out["content"] += str(delta.get("content") or "")
+                out["reasoning"] += str(delta.get("reasoning_content") or "")
+                if choices[0].get("finish_reason"):
+                    out["finish"] = choices[0]["finish_reason"]
+    _append_round(endpoint, payload, out)
+    return out
+
+
+def _header_int(headers: Dict[str, Any], name: str) -> Optional[int]:
+    for k, v in headers.items():
+        if k.lower() == name.lower():
+            try:
+                return int(str(v).strip())
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _ptd_int(usage: Dict[str, Any], key: str) -> Optional[int]:
+    """usage.prompt_tokens_details.<key>：整数值返回、缺失或 null 返
+    回 None。"""
+    pd = usage.get("prompt_tokens_details")
+    if isinstance(pd, dict):
+        v = pd.get(key)
+        if isinstance(v, int):
+            return v
+    return None
+
+
+def _tag() -> str:
+    """缓存前缀 tag：10 位大写随机字母（文档 [RRIVTFYSQL] 同形态）。"""
+    return "".join(chr(65 + b % 26) for b in uuid.uuid4().bytes[:10])
+
+
+# ---------------------------------------------------------------- 构造
+
+_CITY_SENT = ("虚构城市「澄海」的地铁共有 9 条线路，日均客流 410 万"
+              "人次；电网由 3 座变电站环网供电；供水来自两座水库，日"
+              "供水能力 160 万吨；通信网络覆盖全部行政区。")
+
+
+def _city_text(repeats: int) -> str:
+    """缓存类长文：tag + 澄海句×repeats（90≈2K token 量级、2600≈
+    58K token 量级——与文档 write=1792/58K 前缀同形态）。"""
+    return _tag() + _CITY_SENT * repeats
+
+
+def _payload_chat(api_client: ModelAPIClient,
+                  messages: List[Dict[str, Any]],
+                  **extra: Any) -> Dict[str, Any]:
+    p: Dict[str, Any] = {"model": api_client.model_name,
+                         "messages": messages}
+    p.update(extra)
+    return p
+
+
+def _payload_responses(api_client: ModelAPIClient,
+                       input_value: Any, **extra: Any) -> Dict[str, Any]:
+    p: Dict[str, Any] = {"model": api_client.model_name,
+                         "input": input_value}
+    p.update(extra)
+    return p
+
+
+def _payload_messages(api_client: ModelAPIClient,
+                      messages: List[Dict[str, Any]],
+                      system: Any = None, **extra: Any) -> Dict[str, Any]:
+    p: Dict[str, Any] = {"model": api_client.model_name,
+                         "messages": messages}
+    if system is not None:
+        p["system"] = system
+    p.update(extra)
+    return p
+
+
+# ---------------------------------------------------------------- 断言
+
+def _log_payload(test_logger, case_tag: str, payload: Dict[str, Any],
+                 endpoint: str, stream: bool, extra: str = "") -> None:
+    global _CURRENT_SCENE
+    _CURRENT_SCENE = case_tag + (f"（{extra}）" if extra else "")
+    messages = payload.get("messages")
+    if messages is None:
+        inp = payload.get("input")
+        if isinstance(inp, list):
+            messages = inp
+        elif inp is not None:
+            messages = [{"role": "user", "content": inp}]
+        else:
+            messages = [payload]
+    TestLogger.log_request(
+        test_logger,
+        messages,
+        {"endpoint": endpoint, "stream": stream, "scene": _CURRENT_SCENE},
+    )
+
+
+def _ok_200(fail: List[str], tag: str, r: Dict[str, Any]) -> bool:
+    if r["status"] != 200:
+        fail.append(f"[{tag}] HTTP {r['status']}（应 200），"
+                    f"响应: {r['text'][:300]}")
+        return False
+    return True
+
+
+def _ok_400(fail: List[str], tag: str, r: Dict[str, Any],
+            note: str = "") -> None:
+    """期望 400（请求体格式错误/非法参数应被拒绝——错误文案仅留证
+    不判，不同供应商文案可能有别）。"""
+    if r["status"] != 400:
+        fail.append(f"[{tag}] HTTP {r['status']}（应 400{note}），"
+                    f"响应: {r['text'][:300]}")
+
+
+def _ok_ct_gt(fail: List[str], tag: str, r: Dict[str, Any],
+              floor: int, note: str) -> None:
+    """completion_tokens > floor（并存字段优先规则：max_token 的上限
+    不应生效，输出应超过其值）。"""
+    ct = r["usage"].get("completion_tokens")
+    if not (isinstance(ct, int) and ct > floor):
+        fail.append(f"[{tag}] completion_tokens={ct!r}（应 > {floor}"
+                    f"——{note}）")
+
+
+def _ok_ct_range(fail: List[str], tag: str, r: Dict[str, Any],
+                 lo: int, hi: int, note: str) -> None:
+    """completion_tokens ∈ (lo, hi]（并存字段优先规则的三态区分：
+    max_token=lo 生效 → ct ≤ lo；以 max_tokens/max_completion_
+    tokens=hi 为主 → lo < ct ≤ hi；两者皆忽略 → ct > hi）。"""
+    ct = r["usage"].get("completion_tokens")
+    if not (isinstance(ct, int) and lo < ct <= hi):
+        fail.append(f"[{tag}] completion_tokens={ct!r}（应 ∈ "
+                    f"({lo},{hi}]——{note}）")
+
+
+def _ok_write_bucket_5m(fail: List[str], tag: str,
+                        r: Dict[str, Any]) -> None:
+    """P31 cache_control 期望写入 5m 桶：响应头 5m>0 且 1h==0/缺
+    （官方规定消息体内 cache_control 被忽略写入默认 5m）。"""
+    h5 = _header_int(r["headers"], "Msh-Usage-Cache-Write-Tokens-5m")
+    h1 = _header_int(r["headers"], "Msh-Usage-Cache-Write-Tokens-1h")
+    if not (isinstance(h5, int) and h5 > 0):
+        fail.append(f"[{tag}] 期望写入 5m 桶：响应头 5m={h5!r}（应 "
+                    f"> 0——缺陷复现：cache_control 未被忽略）")
+    if isinstance(h1, int) and h1 > 0:
+        fail.append(f"[{tag}] 期望 1h 桶无写入：响应头 1h={h1!r}（应 "
+                    f"0——缺陷复现：cache_control 被当真写进 1h）")
+
+
+def _ok_ms_consistency(fail: List[str], tag: str,
+                       r: Dict[str, Any]) -> None:
+    """P33：message_start 用量须与最终一致，或不给（全 0）；不得给
+    出与最终不符的非零值。"""
+    ms = r.get("ms_usage")
+    if not ms:
+        fail.append(f"[{tag}] 流式缺少 message_start 事件（无法核验"
+                    f"一致性——按文档口径应存在）")
+        return
+    vals = [ms.get("input"), ms.get("write"), ms.get("read")]
+    if all(v in (None, 0) for v in vals):
+        return
+    fu = r.get("final_usage")
+    if not isinstance(fu, dict):
+        fail.append(f"[{tag}] message_start 给出非零用量 {ms}，但最"
+                    f"终帧未提供可核对 usage——不一致（缺陷复现：按 "
+                    f"message_start 取输入量的客户端会拿到错误值）")
+        return
+    fin = {"input": fu.get("input_tokens"),
+           "write": fu.get("cache_creation_input_tokens"),
+           "read": fu.get("cache_read_input_tokens")}
+    if (ms.get("input") == fin["input"] and ms.get("write") == fin["write"]
+            and ms.get("read") == fin["read"]):
+        return
+    fail.append(f"[{tag}] message_start 用量 {ms} 与最终 {fin} 不符"
+                f"（缺陷复现：按 message_start 取输入量的客户端会拿"
+                f"到错误值）")
+
+
+def _write_amt(r: Dict[str, Any]) -> Optional[int]:
+    return _ptd_int(r["usage"], "cache_write_tokens")
+
+
+def _cached_amt(r: Dict[str, Any]) -> int:
+    v = _ptd_int(r["usage"], "cached_tokens")
+    return v if isinstance(v, int) else 0
+
+
+# ---------------------------------------------------------------- 用例基座
+
+def _record(title: str, failures: List[str], ref: str = "",
+            expect: str = "") -> None:
+    """录制一条用例结果（含全轮次 rounds；内存态，会话末由 conftest
+    导出）。"""
+    rounds = list(_PENDING_ROUNDS)
+    del _PENDING_ROUNDS[:]
+    last = rounds[-1] if rounds else {}
+    _JYWL_RECORDER.append({
+        "title": title,
+        "ref": ref,
+        "expect": expect,
+        "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures,
+        "rounds": rounds,
+        "endpoint": last.get("endpoint"),
+        "req_body": last.get("req_body"),
+        "resp_body": last.get("resp_body"),
+        "status": last.get("status"),
+        "elapsed": last.get("elapsed"),
+    })
+
+
+def _finish(title: str, failures: List[str], test_logger,
+            ref: str = "", expect: str = "") -> None:
+    _record(title, failures, ref=ref, expect=expect)
+    if failures:
+        test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                         "过，逐条如下:", len(failures))
+        for f in failures:
+            test_logger.info("  - %s", f)
+    assert not failures, (
+        f"{title} 断言失败 {len(failures)} 项:\n"
+        + "\n".join(f"  - {f}" for f in failures))
+
+
+# ---------------------------------------------------------------- 套件类
+
+class TestJywlAGDC2_123:
+    """界云网络 AGDC2-123 未通过节点回放（30 用例——P25/P31/P33/
+    P35/P38 五节全覆盖，P09 已由 KT 套件闭环不重复覆盖）。"""
+
+    # ------------------------------------------- P25 错误语义（4 例）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_01_p25_missing_messages(self, api_client, test_logger):
+        """P25-1 [A 必改] 缺 messages：{"model","max_tokens":8} 应
+        HTTP 400（文档实际 500——请求体格式错误被当成服务端错误）。"""
+        fail: List[str] = []
+        payload = _payload_chat(api_client, [], max_tokens=8)
+        payload.pop("messages", None)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 缺 messages] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P25 缺 messages", r,
+                "——文档实际 500，请求体格式错误应 400")
+        _finish("P25 缺 messages 应 400", fail, test_logger,
+                ref="AGDC2-123 P25 §11 错误语义（A 必改，判据=手册）",
+                expect="HTTP 400（缺 messages 为请求体格式错误，不应 "
+                       "记为服务端 500）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_02_p25_max_tokens_negative(self, api_client, test_logger):
+        """P25-2 [A 必改] max_tokens=-5 应 HTTP 400（文档实际 500—
+        —Go unmarshal uint 错被当成服务端错误）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=-5)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 max_tokens=-5] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P25 max_tokens=-5", r,
+                "——文档实际 500，负数应 400")
+        _finish("P25 max_tokens=-5 应 400", fail, test_logger,
+                ref="AGDC2-123 P25 §11 错误语义（A 必改，判据=手册）",
+                expect="HTTP 400（max_tokens 负数为请求体格式错误）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_03_p25_max_tokens_string(self, api_client, test_logger):
+        """P25-3 [A 必改] max_tokens="lots" 应 HTTP 400（文档实际
+        500——字符串无法反序列化为数值被当成服务端错误）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens="lots")
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 max_tokens=lots] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P25 max_tokens=\"lots\"", r,
+                "——文档实际 500，非数值应 400")
+        _finish("P25 max_tokens=\"lots\" 应 400", fail, test_logger,
+                ref="AGDC2-123 P25 §11 错误语义（A 必改，判据=手册）",
+                expect="HTTP 400（max_tokens 非数值为请求体格式错误）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_04_p25_tools_string(self, api_client, test_logger):
+        """P25-4 [A 必改] tools 为字符串应 HTTP 400（文档实际 500—
+        —工具列表无法反序列化为数组被当成服务端错误）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            tools="get_weather", max_tokens=8)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 tools 为字符串] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P25 tools 为字符串", r,
+                "——文档实际 500，tools 非数组应 400")
+        _finish("P25 tools 为字符串应 400", fail, test_logger,
+                ref="AGDC2-123 P25 §11 错误语义（A 必改，判据=手册）",
+                expect="HTTP 400（tools 非数组为请求体格式错误）")
+
+    # --------------------------- P25 max_token 兼容规则（8 例，用户补充）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_05_p25_max_token_number(self, api_client, test_logger):
+        """P25-5 规则①：max_token 为数值（已弃用单数字段，64）——
+        官方兼容策略应 HTTP 200。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": 64})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=64] HTTP {r['status']}, "
+                         f"usage={r['usage']!r}")
+        _ok_200(fail, "max_token 为数值", r)
+        _finish("max_token 为数值应 200（规则①）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 200（已弃用单数字段数值形态兼容接受）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_06_p25_max_token_null(self, api_client, test_logger):
+        """P25-6 规则②：max_token 为 null——应 HTTP 200（视为未提
+        供忽略）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": None})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=null] HTTP {r['status']}, "
+                         f"usage={r['usage']!r}")
+        _ok_200(fail, "max_token 为 null", r)
+        _finish("max_token 为 null 应 200（规则②）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 200（null 视为未提供忽略）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_07_p25_max_token_object(self, api_client, test_logger):
+        """P25-7 规则③：max_token 为 object——应 HTTP 400。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": {"value": 64}})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=object] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "max_token 为 object", r, "——object 应 400")
+        _finish("max_token 为 object 应 400（规则③）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 400（object 非法类型拒绝）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_08_p25_max_token_array(self, api_client, test_logger):
+        """P25-8 规则③：max_token 为 array——应 HTTP 400。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": [64]})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=array] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "max_token 为 array", r, "——array 应 400")
+        _finish("max_token 为 array 应 400（规则③）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 400（array 非法类型拒绝）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_09_p25_max_token_true(self, api_client, test_logger):
+        """P25-9 规则④：max_token 为 true——应 HTTP 400。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": True})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=true] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "max_token 为 true", r, "——bool 应 400")
+        _finish("max_token 为 true 应 400（规则④）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 400（true 非法类型拒绝）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_10_p25_max_token_false(self, api_client, test_logger):
+        """P25-10 规则④：max_token 为 false——应 HTTP 400。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "只回复OK。"}],
+            **{"max_token": False})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=false] HTTP {r['status']}, "
+                         f"响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "max_token 为 false", r, "——bool 应 400")
+        _finish("max_token 为 false 应 400（规则④）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
+                expect="HTTP 400（false 非法类型拒绝）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_11_p25_max_token_with_max_tokens(self, api_client,
+                                              test_logger):
+        """P25-11 规则⑤：max_token 与 max_tokens 并存——以
+        max_tokens 为主（三态可区分：max_token=8 生效 → ct ≤ 8；
+        以 max_tokens=16 为主 → 8 < ct ≤ 16；两者皆忽略 → ct > 16；
+        用户确认 2026-12-04 区间判定）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "请用两到三句话解释什么是质数，"
+                                         "并各举一例。"}],
+            **{"max_token": 8, "max_tokens": 16})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=8+max_tokens=16] HTTP {r['status']},"
+                         f" ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token+max_tokens", r):
+            _ok_ct_range(fail, "max_token+max_tokens", r, 8, 16,
+                         "以 max_tokens=16 为主——max_token=8 上限不应"
+                         "生效，输出应落在 (8,16]")
+        _finish("max_token 与 max_tokens 并存以 max_tokens 为主（规则⑤）",
+                fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03；"
+                    "区间判定 2026-12-04）",
+                expect="HTTP 200 且 8 < completion_tokens ≤ 16（max_token "
+                       "上限被忽略，以 max_tokens=16 为主；ct ≤ 8 为 "
+                       "max_token 生效、ct > 16 为两者皆忽略——均判失败）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_12_p25_max_token_with_max_completion_tokens(self, api_client,
+                                                         test_logger):
+        """P25-12 规则⑥：max_token 与 max_completion_tokens 并存——
+        以 max_completion_tokens 为主（同规则⑤口径：8 < ct ≤ 16）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "请用两到三句话解释什么是质数，"
+                                         "并各举一例。"}],
+            **{"max_token": 8, "max_completion_tokens": 16})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=8+max_completion_tokens=16] HTTP "
+                         f"{r['status']}, ct="
+                         f"{r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token+max_completion_tokens", r):
+            _ok_ct_range(fail, "max_token+max_completion_tokens", r, 8, 16,
+                         "以 max_completion_tokens=16 为主——max_token=8 "
+                         "上限不应生效，输出应落在 (8,16]")
+        _finish("max_token 与 max_completion_tokens 并存以 "
+                "max_completion_tokens 为主（规则⑥）", fail, test_logger,
+                ref="P25 max_token 兼容规则（用户补充 2026-12-03；"
+                    "区间判定 2026-12-04）",
+                expect="HTTP 200 且 8 < completion_tokens ≤ 16（max_token "
+                       "上限被忽略，以 max_completion_tokens=16 为主；"
+                       "ct ≤ 8 为 max_token 生效、ct > 16 为两者皆忽略"
+                       "——均判失败）")
+
+    # --------------------------------------- P31 缓存写法矩阵（8 例）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_13_p31_responses_breakpoint_nonstream(self, api_client,
+                                                   test_logger):
+        """P31-1 [B] responses prompt_cache_breakpoint 非流式——期望
+        HTTP 400（官方暂不支持显式缓存断点；文档实际 200=资源方放
+        行）。"""
+        fail: List[str] = []
+        payload = _payload_responses(
+            api_client,
+            [{"role": "user", "content": [
+                {"type": "input_text", "text": _city_text(90),
+                 "prompt_cache_breakpoint": {"type": "ephemeral"}},
+                {"type": "input_text", "text": "hi"}]}],
+            max_output_tokens=1024, reasoning={"effort": "low"})
+        _log_payload(test_logger, "P31 responses 断点 非流式", payload,
+                     "responses", False)
+        r = _send(api_client, "responses", payload, False)
+        test_logger.info(f"[P31 responses 断点 非流式] HTTP {r['status']},"
+                         f" 响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P31 responses 断点 非流式", r,
+                "——官方 400，文档实际 200（资源方放行）")
+        _finish("P31 responses prompt_cache_breakpoint 非流式应 400", fail,
+                test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="HTTP 400（官方暂不支持显式缓存断点）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_14_p31_responses_breakpoint_stream(self, api_client,
+                                                test_logger):
+        """P31-2 [B] responses prompt_cache_breakpoint 流式——期望
+        HTTP 400（文档实际 200）。"""
+        fail: List[str] = []
+        payload = _payload_responses(
+            api_client,
+            [{"role": "user", "content": [
+                {"type": "input_text", "text": _city_text(90),
+                 "prompt_cache_breakpoint": {"type": "ephemeral"}},
+                {"type": "input_text", "text": "hi"}]}],
+            max_output_tokens=1024, reasoning={"effort": "low"},
+            stream=True)
+        _log_payload(test_logger, "P31 responses 断点 流式", payload,
+                     "responses", True)
+        r = _send(api_client, "responses", payload, True)
+        test_logger.info(f"[P31 responses 断点 流式] HTTP {r['status']},"
+                         f" 响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P31 responses 断点 流式", r,
+                "——官方 400，文档实际 200（资源方放行）")
+        _finish("P31 responses prompt_cache_breakpoint 流式应 400", fail,
+                test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="HTTP 400（官方暂不支持显式缓存断点）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_15_p31_chat_breakpoint_stream(self, api_client, test_logger):
+        """P31-3 [B] chat prompt_cache_breakpoint 流式——期望 HTTP
+        400（文档实际 200）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "system", "content": [
+                {"type": "text", "text": _city_text(90),
+                 "prompt_cache_breakpoint": {"type": "ephemeral"}}]},
+             {"role": "user", "content": "hi"}],
+            max_tokens=64, stream=True,
+            stream_options={"include_usage": True})
+        _log_payload(test_logger, "P31 chat 断点 流式", payload, "chat",
+                     True)
+        r = _send(api_client, "chat", payload, True)
+        test_logger.info(f"[P31 chat 断点 流式] HTTP {r['status']},"
+                         f" 响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P31 chat 断点 流式", r,
+                "——官方 400，文档实际 200（资源方放行）")
+        _finish("P31 chat prompt_cache_breakpoint 流式应 400", fail,
+                test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="HTTP 400（官方暂不支持显式缓存断点）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_16_p31_chat_breakpoint_nonstream(self, api_client, test_logger):
+        """P31-4 [B] chat prompt_cache_breakpoint 非流式——期望 HTTP
+        400（文档实际 200）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "system", "content": [
+                {"type": "text", "text": _city_text(90),
+                 "prompt_cache_breakpoint": {"type": "ephemeral"}}]},
+             {"role": "user", "content": "hi"}],
+            max_tokens=64)
+        _log_payload(test_logger, "P31 chat 断点 非流式", payload, "chat",
+                     False)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P31 chat 断点 非流式] HTTP {r['status']},"
+                         f" 响应截200={r['text'][:200]!r}")
+        _ok_400(fail, "P31 chat 断点 非流式", r,
+                "——官方 400，文档实际 200（资源方放行）")
+        _finish("P31 chat prompt_cache_breakpoint 非流式应 400", fail,
+                test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="HTTP 400（官方暂不支持显式缓存断点）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_17_p31_messages_system_cc_nonstream(self, api_client,
+                                                 test_logger):
+        """P31-5 [B] messages system 块内 cache_control 非流式——期
+        望写入 5m 桶（官方规定消息体内 cache_control 被忽略写入默
+        认 5m；文档实际写入 1h 桶）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            max_tokens=64)
+        _log_payload(test_logger, "P31 messages system cache_control 非流式",
+                     payload, "anthropic", False)
+        r = _send(api_client, "anthropic", payload, False)
+        test_logger.info(f"[P31 system cc 非流式] HTTP {r['status']}, "
+                         f"5m头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-5m')!r},"
+                         f" 1h头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-1h')!r}")
+        if _ok_200(fail, "P31 system cc 非流式", r):
+            _ok_write_bucket_5m(fail, "P31 system cc 非流式", r)
+        _finish("P31 messages system 块内 cache_control 非流式应写 5m 桶",
+                fail, test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="写入 5m 桶（响应头 5m>0 且 1h==0——cache_control "
+                       "被忽略写入默认 5m）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_18_p31_messages_user_cc_stream(self, api_client, test_logger):
+        """P31-6 [B] messages user 块内 cache_control 流式——期望写
+        入 5m 桶（文档实际 1h）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": [
+                {"type": "text", "text": _city_text(90),
+                 "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                {"type": "text", "text": "hi"}]}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P31 messages user cache_control 流式",
+                     payload, "anthropic", True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P31 user cc 流式] HTTP {r['status']}, "
+                         f"5m头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-5m')!r},"
+                         f" 1h头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-1h')!r}")
+        if _ok_200(fail, "P31 user cc 流式", r):
+            _ok_write_bucket_5m(fail, "P31 user cc 流式", r)
+        _finish("P31 messages user 块内 cache_control 流式应写 5m 桶",
+                fail, test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="写入 5m 桶（响应头 5m>0 且 1h==0）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_19_p31_messages_user_cc_nonstream(self, api_client,
+                                               test_logger):
+        """P31-7 [B] messages user 块内 cache_control 非流式——期望
+        写入 5m 桶（文档实际 1h）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": [
+                {"type": "text", "text": _city_text(90),
+                 "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                {"type": "text", "text": "hi"}]}],
+            max_tokens=64)
+        _log_payload(test_logger, "P31 messages user cache_control 非流式",
+                     payload, "anthropic", False)
+        r = _send(api_client, "anthropic", payload, False)
+        test_logger.info(f"[P31 user cc 非流式] HTTP {r['status']}, "
+                         f"5m头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-5m')!r},"
+                         f" 1h头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-1h')!r}")
+        if _ok_200(fail, "P31 user cc 非流式", r):
+            _ok_write_bucket_5m(fail, "P31 user cc 非流式", r)
+        _finish("P31 messages user 块内 cache_control 非流式应写 5m 桶",
+                fail, test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="写入 5m 桶（响应头 5m>0 且 1h==0）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_20_p31_messages_system_cc_stream(self, api_client,
+                                              test_logger):
+        """P31-8 [B] messages system 块内 cache_control 流式——期望
+        写入 5m 桶（文档实际 1h）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P31 messages system cache_control 流式",
+                     payload, "anthropic", True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P31 system cc 流式] HTTP {r['status']}, "
+                         f"5m头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-5m')!r},"
+                         f" 1h头={_header_int(r['headers'], 'Msh-Usage-Cache-Write-Tokens-1h')!r}")
+        if _ok_200(fail, "P31 system cc 流式", r):
+            _ok_write_bucket_5m(fail, "P31 system cc 流式", r)
+        _finish("P31 messages system 块内 cache_control 流式应写 5m 桶",
+                fail, test_logger,
+                ref="AGDC2-123 P31 缓存写法矩阵（B 对齐官号，判据=客户）",
+                expect="写入 5m 桶（响应头 5m>0 且 1h==0）")
+
+    # --------------------------------------- P33 message_start 一致（4 例）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_21_p33_ttl5m_write_consistency(self, api_client, test_logger):
+        """P33-1 [C] TTL 5m 写入：message_start 用量与最终一致或全
+        0（编造请求——文档无记录：长前缀 cache_control 5m + 流式首
+        发）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P33 TTL 5m 写入", payload, "anthropic",
+                     True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 5m 写入] HTTP {r['status']}, ms="
+                         f"{r['ms_usage']!r}, final={r['final_usage']!r}")
+        if _ok_200(fail, "P33 TTL 5m 写入", r):
+            _ok_ms_consistency(fail, "P33 TTL 5m 写入", r)
+        _finish("P33 TTL 5m 写入 message_start 一致性", fail, test_logger,
+                ref="AGDC2-123 P33（C 建议，判据=拟定；请求套件编造）",
+                expect="message_start 用量与最终一致或全 0，不得给出不"
+                       "符的非零值")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_22_p33_ttl5m_read_consistency(self, api_client, test_logger):
+        """P33-2 [C] TTL 5m 回读：同前缀 5 秒后重发，回读请求的
+        message_start 用量与最终一致或全 0。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P33 TTL 5m 回读 前置写入", payload,
+                     "anthropic", True)
+        pre = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 5m 回读 前置] HTTP {pre['status']}")
+        time.sleep(_STEP_WAIT_SECONDS)
+        _log_payload(test_logger, "P33 TTL 5m 回读", payload, "anthropic",
+                     True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 5m 回读] HTTP {r['status']}, ms="
+                         f"{r['ms_usage']!r}, final={r['final_usage']!r}")
+        if _ok_200(fail, "P33 TTL 5m 回读", r):
+            _ok_ms_consistency(fail, "P33 TTL 5m 回读", r)
+        _finish("P33 TTL 5m 回读 message_start 一致性", fail, test_logger,
+                ref="AGDC2-123 P33（C 建议，判据=拟定；请求套件编造）",
+                expect="message_start 用量与最终一致或全 0，不得给出不"
+                       "符的非零值")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_23_p33_ttl1h_write_consistency(self, api_client, test_logger):
+        """P33-3 [C] TTL 1h 写入：message_start 用量与最终一致或全
+        0（编造请求：长前缀 cache_control 1h + 流式首发）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P33 TTL 1h 写入", payload, "anthropic",
+                     True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 1h 写入] HTTP {r['status']}, ms="
+                         f"{r['ms_usage']!r}, final={r['final_usage']!r}")
+        if _ok_200(fail, "P33 TTL 1h 写入", r):
+            _ok_ms_consistency(fail, "P33 TTL 1h 写入", r)
+        _finish("P33 TTL 1h 写入 message_start 一致性", fail, test_logger,
+                ref="AGDC2-123 P33（C 建议，判据=拟定；请求套件编造）",
+                expect="message_start 用量与最终一致或全 0，不得给出不"
+                       "符的非零值")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_24_p33_ttl1h_read_consistency(self, api_client, test_logger):
+        """P33-4 [C] TTL 1h 回读：同前缀 5 秒后重发，回读请求的
+        message_start 用量与最终一致或全 0。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "hi"}],
+            system=[{"type": "text", "text": _city_text(90),
+                     "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            max_tokens=64, stream=True)
+        _log_payload(test_logger, "P33 TTL 1h 回读 前置写入", payload,
+                     "anthropic", True)
+        pre = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 1h 回读 前置] HTTP {pre['status']}")
+        time.sleep(_STEP_WAIT_SECONDS)
+        _log_payload(test_logger, "P33 TTL 1h 回读", payload, "anthropic",
+                     True)
+        r = _send(api_client, "anthropic", payload, True)
+        test_logger.info(f"[P33 1h 回读] HTTP {r['status']}, ms="
+                         f"{r['ms_usage']!r}, final={r['final_usage']!r}")
+        if _ok_200(fail, "P33 TTL 1h 回读", r):
+            _ok_ms_consistency(fail, "P33 TTL 1h 回读", r)
+        _finish("P33 TTL 1h 回读 message_start 一致性", fail, test_logger,
+                ref="AGDC2-123 P33（C 建议，判据=拟定；请求套件编造）",
+                expect="message_start 用量与最终一致或全 0，不得给出不"
+                       "符的非零值")
+
+    # --------------------------------------- P35 尾部变化矩阵（5 例）
+
+    _TAIL_A = "以上为背景资料。"
+    _TAIL_B = "以上是补充说明。"
+    _U1 = "澄海日均客流多少？"
+    _U2 = "澄海日供水能力多少？"
+
+    def _coverage_case(self, api_client, test_logger, case_tag: str,
+                       repeats: int, tail_write: str, tail_probe: str,
+                       user_write: str, user_probe: str, threshold: float,
+                       fail: List[str]) -> None:
+        """P35 单场景执行体：写入（长前缀+尾+user）→ 5 秒 → 探测
+        （变体）→ 整体覆盖率=探测 cached_tokens/写入 cache_write_
+        tokens 应 ≥ threshold（单探针复现口径——原报告 8 探针合计
+        同形态）。"""
+        prefix = _city_text(repeats)
+        w_payload = _payload_chat(
+            api_client,
+            [{"role": "system", "content": prefix + tail_write},
+             {"role": "user", "content": user_write}],
+            max_tokens=64,
+            prompt_cache_options={"mode": "implicit", "ttl": "5m"})
+        _log_payload(test_logger, f"{case_tag} 写入", w_payload, "chat",
+                     False)
+        w = _send(api_client, "chat", w_payload, False)
+        test_logger.info(f"[{case_tag} 写入] HTTP {w['status']}, "
+                         f"usage={w['usage']!r}")
+        if w["status"] != 200:
+            fail.append(f"[{case_tag}] 写入 HTTP {w['status']}（应 200—"
+                        f"—覆盖率前提不成立）")
+            return
+        w_amt = _write_amt(w)
+        if not (isinstance(w_amt, int) and w_amt > 0):
+            fail.append(f"[{case_tag}] 写入量={w_amt!r}（应 > 0——缓存"
+                        f"未写入，覆盖率不可判）")
+            return
+        time.sleep(_STEP_WAIT_SECONDS)
+        p_payload = _payload_chat(
+            api_client,
+            [{"role": "system", "content": prefix + tail_probe},
+             {"role": "user", "content": user_probe}],
+            max_tokens=64,
+            prompt_cache_options={"mode": "implicit", "ttl": "5m"})
+        _log_payload(test_logger, f"{case_tag} 探测", p_payload, "chat",
+                     False)
+        pr = _send(api_client, "chat", p_payload, False)
+        test_logger.info(f"[{case_tag} 探测] HTTP {pr['status']}, "
+                         f"usage={pr['usage']!r}")
+        if pr["status"] != 200:
+            fail.append(f"[{case_tag}] 探测 HTTP {pr['status']}（应 200）")
+            return
+        cached = _cached_amt(pr)
+        cov = cached / w_amt if w_amt else 0.0
+        test_logger.info(f"[{case_tag}] 覆盖率 {cov:.4f}（cached="
+                         f"{cached}/write={w_amt}）")
+        if cov < threshold:
+            fail.append(f"[{case_tag}] 整体覆盖率 {cov:.4f} < "
+                        f"{threshold}（cached={cached}/write={w_amt}——"
+                        f"缺陷复现）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_25_p35_cov_2k_b_user_change(self, api_client, test_logger):
+        """P35-1 [A 必改] 2K 前缀·B 只换 user 问题——整体覆盖率应
+        ≥ 80%（文档实际 0.1199）。"""
+        fail: List[str] = []
+        self._coverage_case(api_client, test_logger, "P35 2K·B", 90,
+                            self._TAIL_A, self._TAIL_A, self._U1,
+                            self._U2, 0.80, fail)
+        _finish("P35 2K 前缀·B 只换 user 问题 覆盖率≥80%", fail,
+                test_logger,
+                ref="AGDC2-123 P35 尾部变化矩阵（A 必改，判据=客户）",
+                expect="整体覆盖率 ≥ 0.80（cached/write）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_26_p35_cov_2k_f_tail_and_user_change(self, api_client,
+                                                  test_logger):
+        """P35-2 [A 必改] 2K 前缀·F system 末尾与 user 同时变——整
+        体覆盖率应 ≥ 80%（文档实际 0.0，只命中公共前缀约 64 token）。"""
+        fail: List[str] = []
+        self._coverage_case(api_client, test_logger, "P35 2K·F", 90,
+                            self._TAIL_A, self._TAIL_B, self._U1,
+                            self._U2, 0.80, fail)
+        _finish("P35 2K 前缀·F 末尾与 user 同时变 覆盖率≥80%", fail,
+                test_logger,
+                ref="AGDC2-123 P35 尾部变化矩阵（A 必改，判据=客户）",
+                expect="整体覆盖率 ≥ 0.80（cached/write）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_27_p35_cov_58k_f_tail_and_user_change(self, api_client,
+                                                   test_logger):
+        """P35-3 [A 必改] 58K 前缀·F system 末尾与 user 同时变——
+        整体覆盖率应 ≥ 85%（文档实际 0.7997）。"""
+        fail: List[str] = []
+        self._coverage_case(api_client, test_logger, "P35 58K·F", 2600,
+                            self._TAIL_A, self._TAIL_B, self._U1,
+                            self._U2, 0.85, fail)
+        _finish("P35 58K 前缀·F 末尾与 user 同时变 覆盖率≥85%", fail,
+                test_logger,
+                ref="AGDC2-123 P35 尾部变化矩阵（A 必改，判据=客户）",
+                expect="整体覆盖率 ≥ 0.85（cached/write）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_28_p35_cov_2k_d_tail_change(self, api_client, test_logger):
+        """P35-4 [C 建议] 2K 前缀·D system 末尾改一句——整体覆盖
+        率应 ≥ 80%（文档实际 0.0）。"""
+        fail: List[str] = []
+        self._coverage_case(api_client, test_logger, "P35 2K·D", 90,
+                            self._TAIL_A, self._TAIL_B, self._U1,
+                            self._U1, 0.80, fail)
+        _finish("P35 2K 前缀·D system 末尾改一句 覆盖率≥80%", fail,
+                test_logger,
+                ref="AGDC2-123 P35 尾部变化矩阵（C 建议，判据=拟定）",
+                expect="整体覆盖率 ≥ 0.80（cached/write）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_29_p35_cov_58k_d_tail_change(self, api_client, test_logger):
+        """P35-5 [C 建议] 58K 前缀·D system 末尾改一句——整体覆盖
+        率应 ≥ 85%（文档实际 0.7996）。"""
+        fail: List[str] = []
+        self._coverage_case(api_client, test_logger, "P35 58K·D", 2600,
+                            self._TAIL_A, self._TAIL_B, self._U1,
+                            self._U1, 0.85, fail)
+        _finish("P35 58K 前缀·D system 末尾改一句 覆盖率≥85%", fail,
+                test_logger,
+                ref="AGDC2-123 P35 尾部变化矩阵（C 建议，判据=拟定）",
+                expect="整体覆盖率 ≥ 0.85（cached/write）")
+
+    # --------------------------------------- P38 响应参数回显（1 例）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_30_p38_max_output_tokens_echo(self, api_client, test_logger):
+        """P38 [C 建议] max_output_tokens 回显——响应顶层
+        max_output_tokens 应 == 777（文档实际 None）。"""
+        fail: List[str] = []
+        payload = _payload_responses(
+            api_client, "只回复：OK", max_output_tokens=777,
+            prompt_cache_options={"mode": "implicit", "ttl": "1h"})
+        _log_payload(test_logger, "P38 max_output_tokens 回显", payload,
+                     "responses", False)
+        r = _send(api_client, "responses", payload, False)
+        test_logger.info(f"[P38 回显] HTTP {r['status']}, "
+                         f"max_output_tokens="
+                         f"{(r['json'] or {}).get('max_output_tokens')!r}")
+        if _ok_200(fail, "P38 max_output_tokens 回显", r):
+            echo = (r["json"] or {}).get("max_output_tokens")
+            if echo != 777:
+                fail.append(f"[P38 回显] 响应顶层 max_output_tokens="
+                            f"{echo!r}（应 == 777——缺陷复现：回显缺失）")
+        _finish("P38 max_output_tokens 应回显 777", fail, test_logger,
+                ref="AGDC2-123 P38 响应参数回显（C 建议，判据=拟定）",
+                expect="HTTP 200 且响应顶层 max_output_tokens == 777")

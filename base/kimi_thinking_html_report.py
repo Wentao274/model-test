@@ -47,6 +47,13 @@ details>summary{cursor:pointer;color:var(--mut);font-weight:600}
 details>pre{margin-top:8px}
 .expect{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin:14px 0}
 .actual{background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:12px 16px;margin:14px 0}
+.layout{display:flex;gap:18px;align-items:flex-start}
+nav.toc{position:sticky;top:16px;flex:0 0 250px;max-height:calc(100vh - 32px);overflow:auto;background:var(--card);border:1px solid var(--bd);border-radius:9px;padding:14px 12px;font-size:13px}
+nav.toc .toc-title{font-weight:600;margin-bottom:8px;color:var(--fg)}
+nav.toc a{display:flex;justify-content:space-between;gap:6px;align-items:center;color:var(--mut);text-decoration:none;padding:4px 8px;border-radius:6px}
+nav.toc a:hover{background:var(--code);color:var(--fg)}
+nav.toc a .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.content{flex:1;min-width:0}
 """
 
 
@@ -151,7 +158,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             f"<td>{_esc(r.get('expect', ''))[:140]}</td>"
             f"<td>{badge}</td></tr>")
     details = []
-    for r in records:
+    for i, r in enumerate(records):
         verdict = r.get("verdict", "")
         mark = "PASS" if verdict == "PASS" else "FAIL"
         fail_html = ""
@@ -169,7 +176,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             expect_html = (f"<div class='expect'><b>期望结果：</b>"
                            f"{_esc(r['expect'])}</div>")
         details.append(
-            f"<section><h2>{_esc(r.get('cid', ''))} · "
+            f"<section id='case-{i}'><h2>{_esc(r.get('cid', ''))} · "
             f"{_esc(r.get('title', ''))} <span class='badge {mark}'>"
             f"{'通过' if verdict == 'PASS' else '不通过'}</span></h2>"
             f"<p class='muted'>规则条款：{_esc(r.get('rule', ''))} ｜ "
@@ -187,14 +194,26 @@ def build_html(records: List[dict], model_name: str, base_url: str,
     overview_badge = ('<span class="badge PASS">全部通过</span>'
                       if failed == 0
                       else '<span class="badge FAIL">未全部通过</span>')
+    toc_links = ['<a href="#top"><span class="t">总体结论 / 用例结果总览</span></a>']
+    for i, r in enumerate(records):
+        mark = "PASS" if r.get("verdict") == "PASS" else "FAIL"
+        toc_links.append(
+            f"<a href='#case-{i}'><span class='t'>"
+            f"{_esc(r.get('title', ''))}</span>"
+            f"<span class='badge {mark}'>"
+            f"{'通过' if mark == 'PASS' else '未通过'}</span></a>")
+    toc_html = ("<nav class='toc'><div class='toc-title'>用例导航</div>"
+                + "".join(toc_links) + "</nav>")
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>AGDC2-114 Kimi K3.1 思考模式规则核验报告</title>
 <style>{_CSS}</style></head><body><main>
+<div class="layout">{toc_html}
+<div class="content">
 <h1>AGDC2-114 Kimi K3.1 思考模式规则核验报告</h1>
 <p class="meta">测试时间：{now} ｜ 芯片平台：{_esc(chip_name)} ｜ 模型：
 {_esc(model_name)} ｜ 推理框架：{_esc(engine)} ｜ 接入点：{_esc(base_url)}</p>
-<section><h2>测试结果统计</h2>
+<section id="top"><h2>测试结果统计</h2>
 <div class="metrics">
 <div class="metric"><b>{total}</b>用例总数</div>
 <div class="metric"><b class="PASS">{passed}</b>通过</div>
@@ -206,7 +225,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 {''.join(rows)}
 </table></section>
 {''.join(details)}
-</main></body></html>"""
+</div></div></main></body></html>"""
 
 
 def build_markdown(records: List[dict], model_name: str, base_url: str,
