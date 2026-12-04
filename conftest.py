@@ -1604,8 +1604,8 @@ def _generate_jywl_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
-def _generate_shjb_k31_reports(terminalreporter, config, cfg, chip_name,
-                               model_name):
+def _generate_video_k31_reports(terminalreporter, config, cfg, chip_name,
+                                model_name):
     """VM 类视频理解核验套件报告：导出请求录制记录 JSON 并生成 HTML +
     汇总 MD。
 

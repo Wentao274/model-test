@@ -228,7 +228,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
     for i, r in enumerate(records):
         mark = "PASS" if r.get("verdict") == "PASS" else "FAIL"
         toc_links.append(
-            f"<a href='#case-{i}'><span class='t'>"
+            f"<a href='#case-{i}' title=\"{_esc(r.get('title', ''))}\"><span class='t'>"
             f"{_esc(r.get('title', ''))}</span>"
             f"<span class='badge {mark}'>"
             f"{'通过' if mark == 'PASS' else '未通过'}</span></a>")
