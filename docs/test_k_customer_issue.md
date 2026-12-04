@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K62
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K63
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61、K62 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -109,6 +109,7 @@
 | K54 | 5m 长文本冷写入响应头写入量核验（chat+anthropic 双协议×非流式/流式四组，AGDC2-68） | 客户问题（工单 AGDC2-68）：「5m 长文本冷写入」用例 HTTP 200 但响应头缺失 Msh-Usage-Cache-Write-Tokens-5m，判定「写入检查失败，已跳过回读」，连续两次一致非偶发。开发方案（修复中）：SGLang 推理侧 usage 返回 cache_write_tokens/cache_write_ttl_s（PD 分离 decode 侧带回）；nexus 新增 Msh-Usage-Cache-Write-Tokens-5m/1h 响应头（Chat/Messages 两端点）。按客户设计意图（用户确认 2026-11-30）：仅测 5m——cache_control={"type":"ephemeral","ttl":"5m"} 挂长文本块（双协议同构），随机 10 大写字母前缀（每组独立）+约 27k 字符中文填充（≈15.9k tokens 对齐 probe≈15710）；写入断言 HTTP 200+响应头存在且正整数（缺失/非正整数=写入检查失败跳过该组回读——缺陷复现）；响应体 usage.cache_creation.ephemeral_5m_input_tokens 可选（存在须正整数且与响应头一致）；不请求不校验 1h；写入后等 10s 相同请求体回读——命中 cache_read_input_tokens==写入量；写入失败不回读；验证短时可读性不验证完整 TTL；Chat 字段镜像 Messages 同名；max_tokens=512（自拟）；流式 Chat 附 include_usage（协议必需）；四组软收集末尾汇总断言（任一失败即 FAIL）；预期当前 FAIL，修复后转 PASS | P0 |
 | K61 | /v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿） | 验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0） | 5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数官方默认思考；约定 1 断言字段存在为整数>0 且≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段>0 且≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；断言仅认约定点名字段 completion_tokens_details.reasoning_tokens（其他拼写仅观察留证）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入；预期当前 FAIL（明细缺失——缺陷复现）nexus/router 打通后转 PASS；KimiK3+KimiK31 双标记 | P0 |
 | K62 | stop 空数组应被接受核验（三协议 chat/messages/responses，400 拒绝缺陷，AGDC2-121） | 验证 stop 空数组被接受（不应 400 拒绝）：chat "stop": []、Messages "stop_sequences": []、Responses "stop": [] 三协议均应 HTTP 200 正常响应且正文非空 | 3 轮软收集（用户确认 2026-12-03；stop 写法按各协议通用写法，其余参数通用最小请求——user「只回复OK。」，model 环境注入，未提供参数不注入）：S1 chat stop=[]、S2 messages stop_sequences=[]（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概率）、S3 responses stop=[]（字段被接受——cxkj #44 先例）；断言1（核心唯一硬断言）HTTP 200（400=缺陷复现，错误体含 "Stop sequences array cannot be empty" 时失败信息点名缺陷形态）；正文非空仅观察（思考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）；软收集末尾汇总断言任一失败即 FAIL；finish/stop_reason/status 与 usage 仅观察留证；预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；3 请求） | P0 |
+| K63 | tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138） | 验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls） | 单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{...get_weather}]}}、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言1 HTTP 200（供应商 400「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」=缺陷复现）；断言2 tool_calls 存在且非空（官方应调用工具）；断言3（核心）全部 tool_calls 的 function.name ∈ {get_weather}——仅允许在给定工具子集内选择（出现子集外工具名即 FAIL）；断言4 finish_reason=="tool_calls"；软收集末尾汇总断言任一失败即 FAIL；arguments/reasoning_content/usage/错误文案仅观察留证（不判文案）；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；1 请求） | P0 |
 
 
 ## 运行方式
@@ -5004,4 +5005,41 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为缺陷复现用例：修复前预期 FAIL（400 Provider API error），修复后转 PASS
 - Responses 协议 stop 生效与否（截断语义）不在本案判据——cxkj #44 已覆盖该实现遗漏域
 - 不进 smoke 集：新用例首跑观察期；3 请求
+
+### test_tool_choice_allowed_tools_subset_agdc2_138 (K63)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_tool_choice_allowed_tools_subset_agdc2_138`
+- **优先级**：P0（用户指定 2026-12-04——tool_choice 合法形态被 400 拒绝阻断正常调用，客户报障必测）
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：chat（非流式单发）
+- **工单号**：AGDC2-138（拼接于方法名）
+
+**背景**（工单 AGDC2-138）：客户请求携带 `tool_choice={"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "get_weather"}}]}}` 时，被测供应商返回 HTTP 400 `{"error":{"message":"Failed to deserialize the JSON body into the target type: data did not match any variant of untagged enum ChatCompletionToolChoiceOption ...","type":"upstream_error","param":"400","code":"bad_response_status_code"}}`——反序列化层不认识 allowed_tools 形态；同请求打 Kimi 官方（api.moonshot.cn，kimi-k3.1-pro）HTTP 200 正常调用：`tool_calls=[{"function":{"name":"get_weather","arguments":"{\"city\":\"北京\"}"}}]`、`finish_reason="tool_calls"`——仅允许在给定工具子集内选择。
+
+**请求构造**（用户 curl 原样——工单唯一请求体，未提供参数不注入）：
+- `{"model": 环境注入, "max_tokens": 4096, "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}], "messages": [{"role": "user", "content": "北京今天天气怎么样？请使用工具查询。"}], "tool_choice": {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "get_weather"}}]}}}`（非流式）
+- 注意：tools 中的 function 无 `description` 字段——工单原样保留，不补写
+
+**断言**（软收集 k63_failures 末尾汇总断言——任一失败即 FAIL）：
+1. 断言1：HTTP 200——allowed_tools 形态应被接受；供应商 400 反序列化失败=缺陷复现（失败信息点名「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」形态）
+2. 断言2：tool_calls 存在且非空（官方应调用工具——allowed_tools 子集内应触发 get_weather 调用）
+3. 断言3（核心）：全部 tool_calls 的 `function.name ∈ {"get_weather"}`——仅允许在给定工具子集内选择；出现子集外工具名即 FAIL（失败信息列出越界名与全部调用名）
+4. 断言4：`finish_reason == "tool_calls"`（官方以工具调用收尾）
+5. 观察（不计判据）：arguments（官方实测 `{"city":"北京"}`）、reasoning_content、usage（prompt_tokens/cache_write_tokens 等）、400 时错误体全文留证（不判文案——不同供应商文案可能有别）
+
+**判定矩阵**：
+- HTTP ≠ 200 → FAIL（**缺陷复现——allowed_tools 形态被 400 拒绝**）
+- HTTP 200 但无 tool_calls → FAIL（未触发子集内工具调用）
+- HTTP 200 且 tool_calls 全部在子集内 + finish=tool_calls → PASS（修复后预期）
+
+**设计决策记录**：
+- **单发忠实复现**：用户仅提供一条 curl（单工具 + 同工具 allowed_tools 子集）——按 test_k 用例独立性规则不注入第二工具/干扰工具等未提供参数；「仅允许在给定工具子集内选择」以「全部调用名 ∈ 子集」判据落地（单工具子集下即全等 get_weather）
+- **官方行为为预期锚点**：断言 1/2/4 直接对齐官方实测（200 + tool_calls + finish=tool_calls）；断言3 为用户明确指定口径
+- **错误文案仅留证不判**：400 错误体全文进日志，但不以具体文案为判据（不同供应商/版本文案可能有别）——判 HTTP 状态与调用行为
+- **预期当前 FAIL**（供应商反序列化失败——缺陷复现），修复后转 PASS——缺陷复现用例定位与 K41/K54/K61/K62 同类
+
+**注意事项**：
+- 本用例为缺陷复现用例：修复前预期 FAIL（400 upstream_error），修复后转 PASS
+- 官方环境（api.moonshot.cn）实测响应可对照：tool_calls=[get_weather(city=北京)]、finish_reason=tool_calls、usage.prompt_tokens=164
+- 不进 smoke 集：新用例首跑观察期；1 请求
 

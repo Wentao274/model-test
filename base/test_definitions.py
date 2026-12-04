@@ -2260,6 +2260,14 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证 stop 空数组被接受（不应 400 拒绝）：chat \"stop\": []、Messages \"stop_sequences\": []、Responses \"stop\": [] 三协议均应 HTTP 200 正常响应（正文非空仅观察——思考耗尽预算致空属预期）",
             ),
+            (
+                "K63",
+                "tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138）",
+                "客户问题（工单 AGDC2-138，2026-12-04）：tool_choice 传 {\"type\": \"allowed_tools\", \"allowed_tools\": {\"mode\": \"auto\", \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"get_weather\"}}]}} 时，被测供应商 400「Failed to deserialize the JSON body into the target type: data did not match any variant of untagged enum ChatCompletionToolChoiceOption」（反序列化不支持该形态）；官方 200 正常调用（finish_reason=tool_calls，仅允许在给定工具子集内选择）。单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice allowed_tools 子集 get_weather、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言：HTTP 200（供应商 400=缺陷复现）+tool_calls 存在且非空（官方应调用工具）+全部 tool_calls 的 function.name ∈ {get_weather}（核心——仅允许在给定工具子集内选择，出现子集外工具名即 FAIL）+finish_reason==\"tool_calls\"；软收集末尾汇总断言任一失败即 FAIL；arguments（city=北京）/reasoning_content/usage/错误文案全文仅观察留证（不判文案——不同供应商文案可能有别）；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS。KimiK31（用户指定）。无新增数据文件",
+                "tool_choice_allowed_tools_subset_agdc2_138",
+                "P0",
+                "验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls）",
+            ),
         ],
     },
 }

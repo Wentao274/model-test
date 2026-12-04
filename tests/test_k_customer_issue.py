@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61、K62 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1423,6 +1423,26 @@ K36-K40、K42、K45-K55、K57-K59、K61、K62 为 P0（任何失败应阻断发�
   预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS。
   KimiK31（用户指定）。无新增数据文件。（不进 smoke 集：新用
   例首跑观察期；3 请求）
+- K63: tool_choice allowed_tools 子集限定核验（供应商反序列化失败
+  缺陷，AGDC2-138） [P0]
+  客户问题（工单 AGDC2-138）：tool_choice 传 {"type":
+  "allowed_tools", "allowed_tools": {"mode": "auto", "tools":
+  [{"type": "function", "function": {"name": "get_weather"}}]}} 时，
+  被测供应商 400「data did not match any variant of untagged enum
+  ChatCompletionToolChoiceOption」（反序列化不支持该形态）；官方
+  200 正常调用（finish=tool_calls，仅允许在给定工具子集内选择）。
+  单发非流式（用户 curl 原样——tools 单工具 get_weather（参数
+  city:string 必填，无 description 字段——工单原样保留）、user
+  「北京今天天气怎么样？请使用工具查询。」、tool_choice
+  allowed_tools 子集 get_weather、max_tokens=4096；model 环境注入；
+  其余未提供参数不注入）；断言：HTTP 200（供应商 400=缺陷复现）
+  +tool_calls 存在且非空（官方应调用工具）+全部 tool_calls 的
+  function.name ∈ {get_weather}（仅允许在给定工具子集内选择——
+  出现子集外工具名即 FAIL）+finish_reason=="tool_calls"；arguments
+  （city=北京）/reasoning_content/usage 仅观察留证；错误文案仅留
+  证不判。预期当前 FAIL（反序列化失败——缺陷复现），修复后转
+  PASS。KimiK31（用户指定）。无新增数据文件。（不进 smoke 集：
+  新用例首跑观察期；1 请求）
 """
 
 import base64
@@ -18896,4 +18916,173 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "\"stop\": [] / messages \"stop_sequences\": [] / "
             "responses \"stop\": []）均被接受并正常响应——空数组被"
             "拒缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_tool_choice_allowed_tools_subset_agdc2_138(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K63 [P0]: 客户问题 - tool_choice allowed_tools 子集限定
+        核验（供应商反序列化失败缺陷，AGDC2-138）
+
+        客户问题（工单 AGDC2-138）：tool_choice 传 {"type":
+        "allowed_tools", "allowed_tools": {"mode": "auto", "tools":
+        [{"type": "function", "function": {"name": "get_weather"}}]}}
+        时，被测供应商 400「Failed to deserialize the JSON body into
+        the target type: data did not match any variant of untagged
+        enum ChatCompletionToolChoiceOption」（反序列化不支持该形
+        态）；官方 200 正常调用（finish_reason=tool_calls，仅允许在
+        给定工具子集内选择）。
+
+        请求构造（用户 curl 原样——工单唯一请求体，未提供参数不注
+        入）：
+        - tools 单工具 get_weather（parameters city:string 必填，
+          无 description 字段——工单原样保留）
+        - user「北京今天天气怎么样？请使用工具查询。」
+        - tool_choice={"type": "allowed_tools", "allowed_tools":
+          {"mode": "auto", "tools": [{"type": "function",
+          "function": {"name": "get_weather"}}]}}
+        - max_tokens=4096；model 环境注入
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. 断言1：HTTP 200（供应商 400 反序列化失败=缺陷复现）
+        2. 断言2：tool_calls 存在且非空（官方应调用工具）
+        3. 断言3（核心）：全部 tool_calls 的 function.name ∈
+           {get_weather}——仅允许在给定工具子集内选择（出现子集外
+           工具名即 FAIL）
+        4. 断言4：finish_reason == "tool_calls"
+        观察（不计判据）：arguments（city=北京）、reasoning_content、
+        usage、错误文案全文留证（不判文案——不同供应商文案可能有
+        别）。预期当前 FAIL（反序列化失败——缺陷复现），修复后转
+        PASS。KimiK31（用户指定）。无新增数据文件。（不进 smoke
+        集：新用例首跑观察期；1 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - tool_choice allowed_tools 子集"
+            "限定核验（工单 AGDC2-138：供应商反序列化失败，官方 200 "
+            "子集内调用；单发非流式软收集末尾汇总断言）==="
+        )
+
+        k63_failures: List[str] = []
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_tokens": 4096,
+            "tools": [
+                {"type": "function",
+                 "function": {
+                     "name": "get_weather",
+                     "parameters": {
+                         "type": "object",
+                         "properties": {"city": {"type": "string"}},
+                         "required": ["city"],
+                     },
+                 }},
+            ],
+            "messages": [
+                {"role": "user",
+                 "content": "北京今天天气怎么样？请使用工具查询。"},
+            ],
+            "tool_choice": {
+                "type": "allowed_tools",
+                "allowed_tools": {
+                    "mode": "auto",
+                    "tools": [{"type": "function",
+                               "function": {"name": "get_weather"}}],
+                },
+            },
+        }
+
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        TestLogger.log_request(
+            test_logger,
+            payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": False,
+             "tools": "单工具 get_weather（无 description——工单原样）",
+             "tool_choice": "allowed_tools 子集 get_weather",
+             "scene": "K63 allowed_tools 子集限定"})
+
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        start_time = time.time()
+        response = api_client.session.post(
+            chat_url, json=payload, headers=headers,
+            timeout=api_client.timeout,
+        )
+        elapsed = time.time() - start_time
+        status = response.status_code
+        body_text = response.text
+        test_logger.info(
+            f"[K63] HTTP {status}, elapsed={elapsed:.1f}s, "
+            f"响应截300={body_text[:300]!r}")
+
+        # 断言1：HTTP 200（供应商 400=缺陷复现）
+        if status != 200:
+            k63_failures.append(
+                f"[K63] 断言1失败: HTTP {status}（应 200——缺陷复现："
+                f"供应商反序列化不支持 tool_choice allowed_tools 形态"
+                f"「data did not match any variant of untagged enum "
+                f"ChatCompletionToolChoiceOption」），响应: "
+                f"{body_text[:300]}")
+        else:
+            # 断言2/3/4：tool_calls 存在 + 子集限定 + finish
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            choices = (data or {}).get("choices") or []
+            if not choices:
+                k63_failures.append(
+                    "[K63] 断言2失败: HTTP 200 但响应体无 choices"
+                    f"，响应: {body_text[:300]}")
+            else:
+                message = choices[0].get("message") or {}
+                tool_calls = message.get("tool_calls") or []
+                if not tool_calls:
+                    k63_failures.append(
+                        "[K63] 断言2失败: HTTP 200 但无 tool_calls（官方"
+                        "应调用工具——allowed_tools 子集内应触发 "
+                        "get_weather 调用），message 截="
+                        f"{str(message)[:300]!r}")
+                else:
+                    names = [
+                        str(((tc or {}).get("function") or {}).get("name"))
+                        for tc in tool_calls
+                    ]
+                    out_of_subset = [n for n in names
+                                     if n != "get_weather"]
+                    if out_of_subset:
+                        k63_failures.append(
+                            f"[K63] 断言3失败（核心）: 出现子集外工具"
+                            f"调用 {out_of_subset!r}（仅允许在给定工具"
+                            f"子集 {{get_weather}} 内选择），全部调用: "
+                            f"{names!r}")
+                finish_reason = choices[0].get("finish_reason")
+                if finish_reason != "tool_calls":
+                    k63_failures.append(
+                        f"[K63] 断言4失败: finish_reason="
+                        f"{finish_reason!r}（应 \"tool_calls\"——官方"
+                        f"以工具调用收尾）")
+                test_logger.info(
+                    f"[K63] tool_calls={str(tool_calls)[:300]!r}, "
+                    f"finish={finish_reason!r}, "
+                    f"usage={(data or {}).get('usage')!r}")
+
+        if k63_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k63_failures))
+            for failure in k63_failures:
+                test_logger.info("  - %s", failure)
+        assert not k63_failures, (
+            f"K63 汇总断言失败: 共 {len(k63_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k63_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: tool_choice allowed_tools 形态被接"
+            "受且仅调用子集内工具（finish=tool_calls）——反序列化失"
+            "败缺陷未复现"
         )
