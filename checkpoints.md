@@ -250,6 +250,8 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K61 | /v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿） | 验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0） | 5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数官方默认思考；约定 1 断言 completion_tokens_details.reasoning_tokens 存在为整数>0 且 ≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤rt≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段>0 且 ≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；断言仅认约定点名字段（其他拼写仅观察留证）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入；预期当前 FAIL（明细缺失——缺陷复现），nexus/router 打通后转 PASS；KimiK3+KimiK31 双标记 | P0  |
 | K62 | stop 空数组应被接受核验（三协议 chat/messages/responses，400 拒绝缺陷，AGDC2-121） | 验证 stop 空数组被接受（不应 400 拒绝）：chat "stop": []、Messages "stop_sequences": []、Responses "stop": [] 三协议均应 HTTP 200 正常响应且正文非空 | 3 轮软收集（用户确认 2026-12-03；stop 写法按各协议通用写法，其余参数通用最小请求——user「只回复OK。」，model 环境注入，未提供参数不注入）：S1 chat stop=[]、S2 messages stop_sequences=[]（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概率）、S3 responses stop=[]（字段被接受——cxkj #44 先例）；断言1（核心唯一硬断言）HTTP 200（400=缺陷复现，错误体含 "Stop sequences array cannot be empty" 时失败信息点名缺陷形态）；正文非空仅观察（思考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）；finish/stop_reason/status 与 usage 仅观察留证；预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS；KimiK31 | P0  |
 | K63 | tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138） | 验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls） | 单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice allowed_tools 子集 get_weather、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言1 HTTP 200（供应商 400「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」=缺陷复现）；断言2 tool_calls 存在且非空；断言3（核心）全部 tool_calls 的 function.name ∈ {get_weather}（仅允许在给定工具子集内选择）；断言4 finish_reason=="tool_calls"；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS；KimiK31 | P0  |
+| K64 | response_consistency 输入 Token 官基比对核验（渠道计数漂移缺陷，100 次串行，AGDC2-124） | 验证输入 Token 计数与官号基准一致：prompt="Hi"（max_tokens=2048 非流式）100 次请求的 usage.prompt_tokens 均应在基准 86 的 ±1% 容差内 | 100 次串行非流式单发（用户确认 2026-12-04 串行；请求体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens 判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或 prompt_tokens 缺失/非正整数同计失败；超差次数、分布、最值与最大偏差写入失败信息；软收集末尾汇总断言任一失败即 FAIL；跨客户复现（数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，疑似渠道模板前缀多计）；预期当前 FAIL（计数漂移——缺陷复现），对齐后转 PASS；KimiK31 | P1  |
+| K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31 | P1  |
 
 
 ---
@@ -287,7 +289,7 @@ K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 S2/S3/S4 历史被吞无从复述=多轮变体缺陷复现）；严格相等与
 reasoning_content 留观察。
 
-### P1（选测，59 项）
+### P1（选测，61 项）
 
 ```
 A6, A7, A9-A12              基础推理 6 项
@@ -298,7 +300,7 @@ E2, E5-E8                   稳定性 5 项
 F2, F5                      API 兼容 2 项
 G2, G3, G10, G11            Chat Completions API 质量评估 4 项
 H1, H2, H4, H5, H6, H7      clear_thinking 参数行为 6 项
-K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60   反馈问题验证 17 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察），按客户工单/经重要性重划 P1）
+K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60, K64, K65   反馈问题验证 19 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察）/response_consistency 输入 Token 官基比对（渠道计数漂移，100 次串行）/短请求输入 Token 逐条官基比对（渠道计数漂移，12 条），按客户工单/经重要性重划 P1；K64/K65 于 2026-12-04 追加）
 ```
 
 ### P2（低优，17 项）

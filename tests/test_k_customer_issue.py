@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65 为 P1，K33/K34 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1443,6 +1443,34 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布
   证不判。预期当前 FAIL（反序列化失败——缺陷复现），修复后转
   PASS。KimiK31（用户指定）。无新增数据文件。（不进 smoke 集：
   新用例首跑观察期；1 请求）
+- K64: response_consistency 输入 Token 官基比对核验（渠道计数漂移
+  缺陷，AGDC2-124） [P1]
+  客户问题（工单 AGDC2-124 · 贵州词元宝，标准准入测试 Run#18375）：
+  response_consistency 输入 Token 检查未通过——官号基准 86（prompt
+  "Hi"+max_tokens=2048 非流式），渠道 100 次全部 89（+3.49%）超过
+  ±1% 容差。100 次串行非流式单发（用户确认 2026-12-04 串行；请求
+  体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，
+  model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens
+  判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或
+  prompt_tokens 缺失/非正整数同计失败；分布统计（次数/最值/最大
+  偏差）写入失败信息；软收集末尾汇总断言。跨客户复现（数据宝
+  AGDC2-87/界云 AGDC2-122 同 86→89 签名），恒定 +3 疑似渠道模板
+  前缀多计。预期当前 FAIL（计数漂移——缺陷复现），对齐后转
+  PASS。KimiK31。无新增数据文件。（不进 smoke 集：100 请求）
+- K65: 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，
+  AGDC2-124） [P1]
+  客户问题（同工单 Run#18375）：短请求输入 Token 逐条对比未通过
+  ——0/12 条在 ±1% 容差内。12 条短请求各单发非流式（max_tokens=
+  2048、stream=false，model 环境注入，未提供参数不注入；用户确认
+  2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 为准入原样
+  本（生僻字/会议安排/对话标点/繁体中文，官基 180/127/134/170 取
+  自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：
+  渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 为自拟（中英
+  混文/长数字/JSON/英文/代码/标点/排期/极短——官基缺失，仅判
+  prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；
+  HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言。预期当前
+  FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS。KimiK31。无
+  新增数据文件。（不进 smoke 集：12 请求）
 """
 
 import base64
@@ -19085,4 +19113,302 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: tool_choice allowed_tools 形态被接"
             "受且仅调用子集内工具（finish=tool_calls）——反序列化失"
             "败缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_response_consistency_input_token_baseline_agdc2_124(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K64 [P1]: 客户问题 - response_consistency 输入 Token 官基
+        比对核验（渠道计数漂移缺陷，AGDC2-124）
+
+        客户问题（工单 AGDC2-124 · 贵州词元宝，标准准入测试
+        Run#18375）：response_consistency 输入 Token 检查未通过——
+        官号基准 86（prompt "Hi"+max_tokens=2048 非流式），渠道 100
+        次全部 89（+3.49%），超过允许的 ±1%。
+
+        请求构造（与准入工具证据一致——界云 AGDC2-122 同工具报告
+        请求体原文）：{"model": 环境注入, "stream": false,
+        "max_tokens": 2048, "messages": [{"role": "user",
+        "content": "Hi"}]}，串行 100 次非流式单发（用户确认
+        2026-12-04 串行；未提供参数不注入）。
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. 逐次读 usage.prompt_tokens，判官号基准 86 的 ±1% 容差
+           （|实测-86|/86≤1%——整数有效域即 ==86）；超差次数、分布
+           （各值出现次数）、最值与最大偏差写入失败信息
+        2. HTTP 非 200 计失败（状态分布写入失败信息）
+        3. usage.prompt_tokens 缺失或非正整数计失败
+        观察（不计判据）：finish/正文/其余 usage 字段。跨客户复现
+        （数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，
+        疑似渠道模板前缀多计）。预期当前 FAIL（计数漂移——缺陷复
+        现），对齐后转 PASS。KimiK31。无新增数据文件。（不进
+        smoke 集：100 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - response_consistency 输入 "
+            "Token 官基比对核验（工单 AGDC2-124：官基 86 ±1%，渠道"
+            "实测 89×100；100 次串行软收集末尾汇总断言）==="
+        )
+
+        k64_failures: List[str] = []
+        baseline = 86
+        tol_pct = 1.0
+        total = 100
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "stream": False,
+            "max_tokens": 2048,
+            "messages": [{"role": "user", "content": "Hi"}],
+        }
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": False,
+             "max_tokens": 2048,
+             "scene": "K64 输入 Token 官基比对（×100）"})
+
+        token_dist: Dict[int, int] = {}
+        http_dist: Dict[int, int] = {}
+        http_err = 0
+        invalid_usage = 0
+        valid_count = 0
+        out_of_tol = 0
+        min_tok: Any = None
+        max_tok: Any = None
+        worst_dev = 0.0
+
+        for idx in range(1, total + 1):
+            response = api_client.session.post(
+                chat_url, json=payload, headers=headers,
+                timeout=api_client.timeout,
+            )
+            status = response.status_code
+            if status != 200:
+                http_err += 1
+                http_dist[status] = http_dist.get(status, 0) + 1
+                if http_err <= 3:
+                    test_logger.info(
+                        f"[K64 #{idx}] HTTP {status}，响应截200="
+                        f"{response.text[:200]!r}")
+                continue
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            pt = ((data or {}).get("usage") or {}).get("prompt_tokens")
+            if not isinstance(pt, int) or pt <= 0:
+                invalid_usage += 1
+                if invalid_usage <= 3:
+                    test_logger.info(
+                        f"[K64 #{idx}] usage.prompt_tokens 缺失或非"
+                        f"正整数: {pt!r}")
+                continue
+            valid_count += 1
+            token_dist[pt] = token_dist.get(pt, 0) + 1
+            dev = (pt - baseline) / baseline * 100.0
+            min_tok = pt if min_tok is None else min(min_tok, pt)
+            max_tok = pt if max_tok is None else max(max_tok, pt)
+            if abs(dev) > abs(worst_dev):
+                worst_dev = dev
+            if abs(dev) > tol_pct:
+                out_of_tol += 1
+            if idx % 20 == 0:
+                test_logger.info(
+                    f"[K64] 进度 {idx}/{total}：有效 {valid_count}，"
+                    f"超差 {out_of_tol}，分布 {token_dist}")
+
+        if http_err:
+            k64_failures.append(
+                f"[K64] HTTP 非 200: 共 {http_err}/{total} 次（状态分"
+                f"布 {http_dist}）")
+        if invalid_usage:
+            k64_failures.append(
+                f"[K64] usage.prompt_tokens 缺失或非正整数: 共 "
+                f"{invalid_usage}/{total} 次")
+        if out_of_tol:
+            k64_failures.append(
+                f"[K64] 输入 Token 超官号基准: 共 {out_of_tol}/"
+                f"{valid_count} 次有效请求超出基准 {baseline} 的 "
+                f"±1% 容差，prompt_tokens 分布 {token_dist}，min="
+                f"{min_tok}，max={max_tok}，最大偏差 {worst_dev:+.2f}"
+                f"%——渠道 token 计数漂移缺陷复现")
+
+        if k64_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k64_failures))
+            for failure in k64_failures:
+                test_logger.info("  - %s", failure)
+        assert not k64_failures, (
+            f"K64 汇总断言失败: 共 {len(k64_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k64_failures)
+        )
+        test_logger.info(
+            f"客户问题整改验证通过: 100 次请求输入 Token 全部在官号"
+            f"基准 {baseline} 的 ±1% 容差内（分布 {token_dist}）——"
+            f"计数漂移缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_short_request_input_token_per_sample_agdc2_124(
+        self, api_client: ModelAPIClient, test_logger
+    ):
+        """K65 [P1]: 客户问题 - 短请求输入 Token 逐条官基比对核验
+        （渠道计数漂移缺陷，AGDC2-124）
+
+        客户问题（工单 AGDC2-124 · 贵州词元宝，标准准入测试
+        Run#18375）：短请求输入 Token 逐条对比未通过——0/12 条短
+        请求在 ±1% 容差内。
+
+        请求构造（用户确认 2026-12-04「4 原样本硬断言+8 新造观察」；
+        每条 {"model": 环境注入, "stream": false, "max_tokens": 2048,
+        "messages": [{"role": "user", "content": 样本}]}) 单发非流式，
+        未提供参数不注入：
+        - 样本 1-4（准入原样本，官基取自北京九章官号报告
+          20261125-102117）：生僻字（官基 180）、会议安排（127）、
+          对话标点（134）、繁体中文（170）——硬断言 ±1%（缺陷必复
+          现：渠道实测 183/130=+1.67%/+2.36% 超差）
+        - 样本 5-12（自拟——官基缺失）：中英混文/长数字/JSON/英
+          文/代码片段/多标点/排期混文/极短——仅判 prompt_tokens 为
+          正整数，实测值观察留证（待官基后升级硬断言）
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. HTTP 200（非 200 计失败）
+        2. usage.prompt_tokens 为正整数（缺失/非正整数计失败）
+        3.（核心，样本 1-4）|实测-官基|/官基 ≤1%；超差样本与偏差写
+           入失败信息
+        观察（不计判据）：样本 5-12 实测 prompt_tokens、finish/正
+        文/其余 usage 字段。预期当前 FAIL（样本 1/2 超差——缺陷复
+        现），对齐后转 PASS。KimiK31。无新增数据文件。（不进
+        smoke 集：12 请求）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 短请求输入 Token 逐条官基比对"
+            "核验（工单 AGDC2-124：0/12 在 ±1% 容差内；4 原样本硬断"
+            "言+8 新造观察，软收集末尾汇总断言）==="
+        )
+
+        k65_failures: List[str] = []
+        samples = [
+            ("样本1 生僻字",
+             "龘、靐、齉、爨、麤、鱻、羴、猋、骉、犇、垚、淼、焱、"
+             "森、鑫、赑、掱、毳、矗、磊。饕餮、耄耋、踟蹰、蹀躞、"
+             "魑魅魍魉、沆瀣一气、鳞次栉比、醍醐灌顶。", 180),
+            ("样本2 会议安排",
+             "今天下午三点，项目组将在会议室讨论接口升级方案。请提"
+             "前整理昨天的调用记录，包括请求时间、响应状态、输入长"
+             "度和输出长度。会议结束后，各负责人分别确认自己负责的"
+             "事项。", 127),
+            ("样本3 对话标点",
+             "他说：“这个问题，需要再确认一下。”她回答：‘可以，"
+             "但不要修改原始记录。’随后，大家依次检查了请求、响应、"
+             "日志……最终发现——两次结果并不完全一致；原因尚待核实"
+             "（暂不下结论）。", 134),
+            ("样本4 繁体中文",
+             "這份測試資料包含繁體中文、標點符號與技術詞彙。請保留"
+             "原始內容，不要轉換成簡體字。伺服器、資料庫、快取、佇"
+             "列、執行緒、網路連線與錯誤處理，都是系統設計的一部分"
+             "。", 170),
+            ("样本5 中英混文",
+             "请将这句话翻译成英文：缓存写入令牌与缓存命中令牌是两"
+             "个不同的计费维度。", None),
+            ("样本6 长数字",
+             "请核对这组数字的位数并求和：12345678901234567890、"
+             "98765432109876543210、55555555555555555555。", None),
+            ("样本7 JSON",
+             "请检查这段 JSON 是否合法：{\"order_id\": \"A-1024\", "
+             "\"items\": [{\"sku\": \"K9\", \"qty\": 2}], \"paid\": "
+             "false}。", None),
+            ("样本8 英文",
+             "Explain in one sentence why streaming responses need a "
+             "final usage chunk.", None),
+            ("样本9 代码片段",
+             "指出这段 Python 的错误：def add(a, b):\n    retrun a + b",
+             None),
+            ("样本10 多标点",
+             "标点压力测试：逗号，句号。问号？叹号！冒号：分号；引"
+             "号“”‘’括号（）【】省略号……破折号——。", None),
+            ("样本11 排期混文",
+             "排期：2026-12-05 09:30 评审，12:00 前提交 v2.1 版本；"
+             "负责人：张三/李四；风险等级：中。", None),
+            ("样本12 极短", "你好", None),
+        ]
+
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+
+        for label, content, base in samples:
+            payload: Dict[str, Any] = {
+                "model": api_client.model_name,
+                "stream": False,
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": content}],
+            }
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": False,
+                 "max_tokens": 2048,
+                 "scene": f"K65 {label}"})
+            response = api_client.session.post(
+                chat_url, json=payload, headers=headers,
+                timeout=api_client.timeout,
+            )
+            status = response.status_code
+            if status != 200:
+                k65_failures.append(
+                    f"[K65] {label}: HTTP {status}（应 200），响应截"
+                    f"200={response.text[:200]!r}")
+                continue
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            pt = ((data or {}).get("usage") or {}).get("prompt_tokens")
+            if not isinstance(pt, int) or pt <= 0:
+                k65_failures.append(
+                    f"[K65] {label}: usage.prompt_tokens 缺失或非正"
+                    f"整数: {pt!r}")
+                continue
+            if base is not None:
+                dev = (pt - base) / base * 100.0
+                test_logger.info(
+                    f"[K65] {label}: prompt_tokens={pt}，官基={base}"
+                    f"，偏差 {dev:+.2f}%（容差 ±1%）")
+                if abs(dev) > 1.0:
+                    k65_failures.append(
+                        f"[K65] {label} 输入 Token 超官号基准: "
+                        f"prompt_tokens={pt} 超出基准 {base} 的 ±1% "
+                        f"容差（偏差 {dev:+.2f}%——渠道 token 计数漂"
+                        f"移缺陷复现）")
+            else:
+                test_logger.info(
+                    f"[K65] {label}: prompt_tokens={pt}（观察留证——"
+                    f"自拟样本官基缺失，待官基后升级 ±1% 硬断言）")
+
+        if k65_failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                "过，逐条如下:", len(k65_failures))
+            for failure in k65_failures:
+                test_logger.info("  - %s", failure)
+        assert not k65_failures, (
+            f"K65 汇总断言失败: 共 {len(k65_failures)} 项断言未过"
+            f"（判定口径——任一断言失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in k65_failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 12 条短请求输入 Token 全部在各自"
+            "官号基准的 ±1% 容差内（样本 1-4 硬断言，样本 5-12 观察"
+            "留证）——计数漂移缺陷未复现"
         )

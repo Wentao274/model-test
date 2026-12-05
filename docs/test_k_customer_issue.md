@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K63
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K65
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60 为 P1，K33/K34 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65 为 P1，K33/K34 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -110,6 +110,8 @@
 | K61 | /v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿） | 验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0） | 5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数官方默认思考；约定 1 断言字段存在为整数>0 且≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段>0 且≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；断言仅认约定点名字段 completion_tokens_details.reasoning_tokens（其他拼写仅观察留证）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入；预期当前 FAIL（明细缺失——缺陷复现）nexus/router 打通后转 PASS；KimiK3+KimiK31 双标记 | P0 |
 | K62 | stop 空数组应被接受核验（三协议 chat/messages/responses，400 拒绝缺陷，AGDC2-121） | 验证 stop 空数组被接受（不应 400 拒绝）：chat "stop": []、Messages "stop_sequences": []、Responses "stop": [] 三协议均应 HTTP 200 正常响应且正文非空 | 3 轮软收集（用户确认 2026-12-03；stop 写法按各协议通用写法，其余参数通用最小请求——user「只回复OK。」，model 环境注入，未提供参数不注入）：S1 chat stop=[]、S2 messages stop_sequences=[]（Anthropic max_tokens=4096 必填——提高预算降低思考耗尽概率）、S3 responses stop=[]（字段被接受——cxkj #44 先例）；断言1（核心唯一硬断言）HTTP 200（400=缺陷复现，错误体含 "Stop sequences array cannot be empty" 时失败信息点名缺陷形态）；正文非空仅观察（思考耗尽预算致空属预期，不计判据——用户确认 2026-12-03）；软收集末尾汇总断言任一失败即 FAIL；finish/stop_reason/status 与 usage 仅观察留证；预期当前 FAIL（空数组被拒——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；3 请求） | P0 |
 | K63 | tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138） | 验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls） | 单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{...get_weather}]}}、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言1 HTTP 200（供应商 400「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」=缺陷复现）；断言2 tool_calls 存在且非空（官方应调用工具）；断言3（核心）全部 tool_calls 的 function.name ∈ {get_weather}——仅允许在给定工具子集内选择（出现子集外工具名即 FAIL）；断言4 finish_reason=="tool_calls"；软收集末尾汇总断言任一失败即 FAIL；arguments/reasoning_content/usage/错误文案仅观察留证（不判文案）；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；1 请求） | P0 |
+| K64 | response_consistency 输入 Token 官基比对核验（渠道计数漂移缺陷，100 次串行，AGDC2-124） | 验证输入 Token 计数与官号基准一致：prompt="Hi"（max_tokens=2048 非流式）100 次请求的 usage.prompt_tokens 均应在基准 86 的 ±1% 容差内 | 100 次串行非流式单发（用户确认 2026-12-04 串行；请求体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens 判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或 prompt_tokens 缺失/非正整数同计失败；超差次数、分布、最值与最大偏差写入失败信息；软收集末尾汇总断言任一失败即 FAIL；跨客户复现（数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，疑似渠道模板前缀多计）；预期当前 FAIL（计数漂移——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；100 请求） | P1 |
+| K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；12 请求） | P1 |
 
 
 ## 运行方式
@@ -5042,4 +5044,73 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为缺陷复现用例：修复前预期 FAIL（400 upstream_error），修复后转 PASS
 - 官方环境（api.moonshot.cn）实测响应可对照：tool_calls=[get_weather(city=北京)]、finish_reason=tool_calls、usage.prompt_tokens=164
 - 不进 smoke 集：新用例首跑观察期；1 请求
+
+### test_response_consistency_input_token_baseline_agdc2_124 (K64)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_response_consistency_input_token_baseline_agdc2_124`
+- **优先级**：P1（用户确认 2026-12-04——token 计数漂移不阻断功能，降级观察）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：chat（非流式，100 次串行）
+- **工单号**：AGDC2-124（拼接于方法名）
+
+**背景**（工单 AGDC2-124 · 贵州词元宝，标准准入测试 Run#18375）：`response_consistency`（标准准入测试）输入 Token 检查未通过——**输入Token超过官号基准：基准86，渠道最高89，超出3.49%，超过允许的1%**；输入 Token 分布 89〔100 次〕。跨客户复现：数据宝 AGDC2-87 shjb 复测、界云 AGDC2-122 准入报告同为 86→89（+3.49%）签名——渠道侧 prompt_tokens 恒定 +3，疑似渠道模板/系统前缀多计。
+
+**请求构造**（与准入工具证据一致——界云 AGDC2-122 同工具报告请求体原文）：`{"model": 环境注入, "stream": false, "max_tokens": 2048, "messages": [{"role": "user", "content": "Hi"}]}`，串行 100 次（用户确认 2026-12-04 串行；token 计数为服务端确定性值，执行方式不影响判定）；未提供参数不注入。
+
+**断言**（软收集 k64_failures 末尾汇总断言——任一失败即 FAIL）：
+1. 断言1（核心）：逐次读 `usage.prompt_tokens`，判官号基准 86 的 ±1% 容差（|实测−86|/86 ≤ 1%——整数有效域即 ==86）；超差次数、prompt_tokens 分布（各值出现次数）、min/max 与最大偏差写入失败信息
+2. 断言2：HTTP 非 200 计失败（状态分布写入失败信息）
+3. 断言3：`usage.prompt_tokens` 缺失或非正整数计失败
+4. 观察（不计判据）：finish/正文/其余 usage 字段
+
+**判定矩阵**：
+- 任一次超差/HTTP 非 200/usage 异常 → FAIL（**缺陷复现——渠道 token 计数漂移**；失败信息含分布与最值，如「共 100/100 次有效请求超出基准 86 的 ±1% 容差，分布 {89: 100}，min=89，max=89，最大偏差 +3.49%」）
+- 100 次全部在容差内 → PASS（对齐后预期）
+
+**设计决策记录**：
+- **请求体对齐准入证据**：界云 AGDC2-122 同工具报告中的请求体原文（user「Hi」、max_tokens=2048、stream=false）；准入工具说明文字「默认 max_tokens=1」与实际证据（2048）不符——以证据为准
+- **基准 86 硬编码**：官号基准来自准入工具判定口径（图片文字+界云报告+数据宝复测三方一致）；±1% 整数有效域即 ==86（85.14~86.86 区间唯一整数）
+- **串行 100 次**（用户确认 2026-12-04）：串行日志时序直观；token 计数服务端确定性与并发无关
+- **分布聚合式失败信息**：100 次逐条列失败会淹没报告——聚合为「超差次数+分布+最值+最大偏差」单条（HTTP 错误同样聚合格式），样本前 3 条单独留证
+- **预期当前 FAIL**（渠道 89×100——缺陷复现），对齐后转 PASS——缺陷复现用例定位
+
+**注意事项**：
+- 本用例为缺陷复现用例：对齐前预期 FAIL（分布 {89: 100}），对齐后转 PASS
+- 运行耗时约 3~5 分钟（100 次串行 × 单次约 2~3s 思考模型）——不进 smoke 集
+- 该缺陷为跨客户复现（AGDC2-87/AGDC2-122/AGDC2-124 同签名），修复收益面广
+
+### test_short_request_input_token_per_sample_agdc2_124 (K65)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_short_request_input_token_per_sample_agdc2_124`
+- **优先级**：P1（用户确认 2026-12-04——token 计数漂移不阻断功能，降级观察）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：chat（非流式，12 条各单发）
+- **工单号**：AGDC2-124（拼接于方法名）
+
+**背景**（同工单 Run#18375）：**短请求输入 Token 逐条对比（标准准入测试）——0/12 条短请求在 ±1% 容差内**。与 K64 同一渠道 token 计数漂移缺陷面的 12 样本展开：准入工具对 12 条短请求逐条读 `usage.prompt_tokens` 对照官号基准判 ±1%。
+
+**请求构造**（用户确认 2026-12-04「4 原样本硬断言+8 新造观察」；每条 `{"model": 环境注入, "stream": false, "max_tokens": 2048, "messages": [{"role": "user", "content": 样本}]}` 单发，未提供参数不注入）：
+- **样本 1-4（准入原样本，官基硬断言）**——官基取自北京九章官号报告（kimi-k3.1，20261125-102117）：样本1 生僻字（龘、靐、齉……醍醐灌顶。官基 180，渠道实测 183=+1.67% 超差）、样本2 会议安排（今天下午三点……官基 127，渠道实测 130=+2.36% 超差）、样本3 对话标点（他说：……官基 134）、样本4 繁体中文（這份測試資料……官基 170）
+- **样本 5-12（自拟，观察留证）**：中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短（你好）——官基缺失（准入工具不在本机、官方报告仅展示 4 条），仅判 prompt_tokens 为正整数，实测值观察留证，待官基后升级 ±1% 硬断言
+
+**断言**（软收集 k65_failures 末尾汇总断言——任一失败即 FAIL）：
+1. 断言1：HTTP 200（非 200 计失败，逐样本记录）
+2. 断言2：`usage.prompt_tokens` 为正整数（缺失/非正整数计失败）
+3. 断言3（核心，样本 1-4）：|实测−官基|/官基 ≤ 1%；超差样本与偏差写入失败信息（如「样本1 生僻字 输入 Token 超官号基准: prompt_tokens=183 超出基准 180 的 ±1% 容差（偏差 +1.67%——渠道 token 计数漂移缺陷复现）」）
+4. 观察（不计判据）：样本 5-12 实测 prompt_tokens、finish/正文/其余 usage 字段
+
+**判定矩阵**：
+- 样本 1-4 任一超差、任一样本 HTTP 非 200 或 usage 异常 → FAIL（**缺陷复现**）
+- 样本 1-4 全部在容差内且 12 条全部 200+正整数 → PASS（对齐后预期）
+
+**设计决策记录**：
+- **「4 原样本硬断言+8 新造观察」**（用户确认 2026-12-04）：准入 12 条原始样本仅 4 条有官方基准可查（官方/渠道报告均只展示代表条）；新造 8 条覆盖准入样本类型面（混文/长数字/JSON 等）作观察留证——既忠实工单 12 请求口径，又保证用例自含可判（样本 1/2 已知超差 → 缺陷必复现）
+- **官基硬编码 180/127/134/170**：取自北京九章官号报告（kimi-k3.1，20261125-102117）usage.prompt_tokens 实测值——官号基准的权威来源
+- **预期当前 FAIL**（样本 1/2 超差——缺陷复现），对齐后转 PASS
+
+**注意事项**：
+- 本用例为缺陷复现用例：对齐前预期 FAIL（样本 1 +1.67%、样本 2 +2.36% 超差），对齐后转 PASS
+- 样本 5-12 待官基：获取官方 prompt_tokens 后将其升级为 ±1% 硬断言（填入 samples 表 baseline 字段即可）
+- 生僻字样本可能触发长思考链（max_tokens=2048 内 finish=length 属预期——判据仅看 prompt_tokens，不看正文）
+- 不进 smoke 集：新用例首跑观察期；12 请求
 
