@@ -57,10 +57,10 @@ pipeline {
 
     parameters {
         string(name: 'TESTER', defaultValue: 'liwt', description: '测试人员名称（必填）')
-        string(name: 'CHIP', defaultValue: 'nvidia-h100', description: '芯片平台名称（必填）')
+        string(name: 'CHIP', defaultValue: 'nvidia-b300', description: '芯片平台名称（必填）')
         choice(name: 'ENGINE', choices: ['sglang', 'vllm'], description: '推理框架（必填）')
         choice(name: 'PD', choices: ['agg', 'disagg'], description: 'PD分离模式（agg表示非PD分离，disagg表示PD分离）')
-        string(name: 'MODEL', defaultValue: 'glm-5.3', description: '模型服务名称 (必填)')
+        string(name: 'MODEL', defaultValue: 'kimi-k3.1', description: '模型服务名称 (必填)')
         string(name: 'BASE_URL', defaultValue: 'http://10.220.75.84:19090', description: 'API 地址（必填）；非 /v1 网关需带版本号段，如智谱官方 https://open.bigmodel.cn/api/paas/v4')
         password(name: 'API_KEY', defaultValue: '', description: 'API Key (可选，无需认证时留空)')
         booleanParam(name: 'THINKING_MODE', defaultValue: true, description: '启用思考模式')
