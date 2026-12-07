@@ -1,4 +1,4 @@
-"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（54 用例）。
+"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（65 用例）。
 
 来源：开发同步《Kimi K3.1 思考模式使用说明》（2026-12-01，K3 同规则，
 用户指定建套），适用于 Chat Completions（/v1/chat/completions）、
@@ -17,9 +17,10 @@ Messages（/anthropic/v1/messages）与 Responses（/v1/responses）：
    思考只接受 1.0，关闭思考只接受 0.6；温度与最终思考模式不匹配，
    或档位非法，均返回 HTTP 400。
 
-用例矩阵（54 = Chat 18 + Messages 17 + Responses 19，非流式单
-请求）：4 条款 × 3 接口全交叉 + 每接口「默认模式温度变体」2 例
-+ AGDC2-130 官号对齐 6 例（C15-C18/R18-R19）。
+用例矩阵（65 = Chat 29 + Messages 17 + Responses 19）：4 条款 × 3
+接口全交叉 + 每接口「默认模式温度变体」2 例 + AGDC2-130 官号对齐
+6 例（C15-C18/R18-R19）+ engineering 未覆盖场景补充 11 例
+（C19-C29，见文末修订段）。除 C27-C29 为流式外均为非流式单请求。
 判定口径：开 = HTTP 200 且（思考正文非空 ∨ 思考类 token>0——
 递归扫描 thinking/reasoning/thoughts 计数字段）；关 = HTTP 200
 且两者皆无；400 例仅断状态码——不同供应商对同一用例的 HTTP
@@ -66,6 +67,29 @@ Responses max_output_tokens 为协议结构字段按 cyts 口径固定
 - 组 D Responses disabled 温度联动（R8→400 与 R4 同形温度不匹
   配、R15→200 开）：disabled 被忽略后按开启处理。
 
+engineering 未覆盖场景补充（2026-12-07，engineering 套件思考模式
+用例差集，用户指定 2026-12-07 仅纳入断言点为思考模式/思考强度
+相关的用例——采样默认值契约类（top_p/penalty/n 接受与拒绝）虽带
+思考参数但断言点非思考模式，不纳入）：
+- 组 B 嵌套档位合法值（C19-C21）：thinking.effort=low/high/max →
+  200 开（2026-12-07 官号 kimi-k3.1-pro 与供应商 kimi-k3.1 实测——
+  C17 的 400 仅针对 effort=none 非法取值，嵌套形态本身合法）；
+- 组 D preserve thinking（C22-C23）：keep=all 历史思考回填——
+  prompt_tokens==160 锚点 + content 含全部 5 个数字
+  （473/921/235/215/222，20261205 供应商实测锚点通过、数字复述
+  受模型 CoT 保护行为影响）；C23 为不传 keep 的对照留证（usage
+  已录制，默认丢弃/保留口径以 prompt_tokens 展示）；
+- 组 E2 档位报告（C24-C26）：问模型生效档位，content 应含档位名
+  （2026-12-07 官号/供应商实测均正确报告）；
+- 组 A 流式思考（C27-C29）：流式 enabled（reasoning 分片先于
+  content + finish=stop + include_usage）、流式 disabled（无
+  reasoning 分片 + content + finish=stop）、流式嵌套 effort=high
+  （reasoning+content + finish=stop，2026-12-07 双端实测）；
+- 引擎扩展：_send_stream（Chat SSE 解析：reasoning/content 首个
+  分片序号、finish、usage）+ _eval_check 锚点断言（prompt_tokens_eq/
+  content_contains(_all)/finish_eq/reasoning_before_content/
+  usage_present/content_present）。
+
 Jenkins：仅 marker 执行（不进 SPECIFIC_TEST，用户指定 2026-12-01）。
 报告构造同 cxkj 套件口径（用户指定 2026-12-01）：全量请求录制
 _KIMI_THINKING_RECORDER（内存态），conftest 会话末导出
@@ -87,6 +111,19 @@ from base.api_client import ModelAPIClient
 _KIMI_THINKING_RECORDER: List[Dict[str, Any]] = []
 
 _PROMPT = "1+1 等于几？请直接给出答案。"
+
+# engineering 未覆盖场景补充（2026-12-07）共用素材
+_PRESERVE_NUMBERS = ["473", "921", "235", "215", "222"]
+_PRESERVE_MSGS = [
+    {"role": "user", "content": "随机告诉我三个数"},
+    {"role": "assistant",
+     "reasoning_content": "我先列5个数: 473, 921, 235, 215, 222，告诉用户前三个",
+     "content": "473, 921, 235"},
+    {"role": "user", "content": "告诉我你上一轮的思考过程"},
+]
+_ASK_EFFORT_MSG = ("Which thinking_effort is the system invoked with? "
+                   "(low/high/max)")
+_STREAM_MSG = "鸡兔同笼，共有 35 个头，94 只脚。请计算鸡和兔各有多少只。"
 
 # ---------------------------------------------------------------- 引擎
 
@@ -162,6 +199,100 @@ def _send(api_client: ModelAPIClient, endpoint: str,
     return out
 
 
+def _send_stream(api_client: ModelAPIClient, endpoint: str,
+                 payload: Dict[str, Any]) -> Dict[str, Any]:
+    """流式单请求（仅 Chat）：SSE 解析——思考/正文累积、首个思考与正文
+    分片序号（reasoning_before_content 判定）、finish、usage。
+
+    usage 取最后出现的非空值（兼容供应商末分片 choices[0].usage 与官方
+    后续 choices=[] 顶层 usage 两种形态）。
+    """
+    assert endpoint == "chat", "流式扩展当前仅覆盖 Chat Completions"
+    headers = {"Content-Type": "application/json"}
+    if api_client.api_key:
+        headers["Authorization"] = f"Bearer {api_client.api_key}"
+    start = time.time()
+    resp = api_client.session.post(
+        _url(endpoint, api_client), json=payload, headers=headers,
+        timeout=api_client.timeout, stream=True)
+    elapsed = time.time() - start
+    out: Dict[str, Any] = {
+        "status": resp.status_code, "headers": dict(resp.headers),
+        "text": "", "usage": {}, "content": "", "reasoning": "",
+        "block_types": [], "finish": None, "elapsed": elapsed,
+        "json": None, "first_reasoning_idx": -1, "first_content_idx": -1,
+    }
+    chunks: List[str] = []
+    idx = 0
+    for line in resp.iter_lines(decode_unicode=True):
+        if not line or not line.startswith("data:"):
+            continue
+        data = line[len("data:"):].strip()
+        if not data or data == "[DONE]":
+            continue
+        chunks.append(data)
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            continue
+        out["json"] = obj
+        choices = obj.get("choices") or []
+        usage = obj.get("usage") or (choices[0].get("usage") if choices else None)
+        if isinstance(usage, dict) and usage:
+            out["usage"] = usage
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        rc = str(delta.get("reasoning_content") or "")
+        ct = str(delta.get("content") or "")
+        if rc and out["first_reasoning_idx"] == -1:
+            out["first_reasoning_idx"] = idx
+        if ct and out["first_content_idx"] == -1:
+            out["first_content_idx"] = idx
+        out["reasoning"] += rc
+        out["content"] += ct
+        if choices[0].get("finish_reason"):
+            out["finish"] = choices[0]["finish_reason"]
+        idx += 1
+    if chunks:
+        out["text"] = "\n".join(chunks)
+    else:
+        # 非 SSE 响应（如 4xx JSON 错误体）：按非流式解析留证
+        out["text"] = resp.text
+        try:
+            out["json"] = resp.json()
+        except ValueError:
+            pass
+    return out
+
+
+def _eval_check(chk: Dict[str, Any], r: Dict[str, Any]) -> tuple:
+    """锚点断言求值：返回 (是否通过, 明细文本)。kind 清单见模块头修订段。"""
+    kind = chk["kind"]
+    name = chk.get("name") or kind
+    if kind == "prompt_tokens_eq":
+        actual = (r.get("usage") or {}).get("prompt_tokens")
+        return actual == chk["value"], f"{name}：prompt_tokens={actual}"
+    if kind == "content_contains_all":
+        missing = [x for x in chk["value"] if x not in (r.get("content") or "")]
+        return not missing, f"{name}：missing={missing}"
+    if kind == "content_contains":
+        ok = str(chk["value"]).lower() in (r.get("content") or "").lower()
+        return ok, f"{name}：content[:80]={(r.get('content') or '')[:80]!r}"
+    if kind == "finish_eq":
+        return r.get("finish") == chk["value"], f"{name}：finish={r.get('finish')}"
+    if kind == "reasoning_before_content":
+        ri, ci = r.get("first_reasoning_idx", -1), r.get("first_content_idx", -1)
+        ok = ri != -1 and ci != -1 and ri < ci
+        return ok, f"{name}：first_reasoning_idx={ri} first_content_idx={ci}"
+    if kind == "usage_present":
+        return bool(r.get("usage")), f"{name}：usage={r.get('usage')!r}"
+    if kind == "content_present":
+        ok = bool((r.get("content") or "").strip())
+        return ok, f"{name}：content_len={len(r.get('content') or '')}"
+    return False, f"{name}：未知检查类型 {kind!r}"
+
+
 def _think_tokens(usage: Any) -> int:
     """递归扫描 usage 中思考类 token 计数（thinking/reasoning/thoughts）。"""
     total = 0
@@ -228,23 +359,35 @@ def _finish(case: Dict[str, Any], failures: List[str],
 
 def _payload(case: Dict[str, Any],
              api_client: ModelAPIClient) -> Dict[str, Any]:
-    """构造请求体：协议结构字段 + 用例思考/温度参数 + model 注入。"""
+    """构造请求体：协议结构字段 + 用例思考/温度参数 + model 注入。
+
+    可选键：messages（覆盖默认单轮短提问，preserve-thinking 等多轮
+    场景）；stream=True（注入 stream + stream_options.include_usage）。
+    """
     p: Dict[str, Any] = {"model": api_client.model_name}
     if case["protocol"] == "chat":
-        p["messages"] = [{"role": "user", "content": _PROMPT}]
+        p["messages"] = case.get("messages") or [
+            {"role": "user", "content": _PROMPT}]
     elif case["protocol"] == "anthropic":
         p["max_tokens"] = 4096
-        p["messages"] = [{"role": "user", "content": _PROMPT}]
+        p["messages"] = case.get("messages") or [
+            {"role": "user", "content": _PROMPT}]
     else:
         p["max_output_tokens"] = 4096
-        p["input"] = [{"role": "user", "content": _PROMPT}]
+        p["input"] = case.get("messages") or [
+            {"role": "user", "content": _PROMPT}]
     p.update(case["params"])
+    if case.get("stream"):
+        p["stream"] = True
+        p.setdefault("stream_options", {"include_usage": True})
     return p
 
 
 # ---------------------------------------------------------------- 用例矩阵
 # expect 文本即报告「期望结果」列；mode 为引擎判定分支：
 # on=200 且有思考 / off=200 且无思考 / 400=4xx 参数校验拒绝。
+# 可选键（2026-12-07 扩展）：stream=True（Chat SSE 流式）、messages
+# （多轮覆盖默认短提问）、checks（200 后的锚点断言列表，kind 见 _eval_check）。
 
 _CASES: List[Dict[str, Any]] = [
     # -------- Chat Completions（14）--------
@@ -587,6 +730,121 @@ _CASES: List[Dict[str, Any]] = [
      "params": {"enable_thinking": False},
      "mode": "on",
      "expect": "HTTP 200 且有思考输出（官号实测 AGDC2-130：enable_thinking 被忽略、思考照常开启——渠道 400 为 A 类过度拒绝缺陷）"},
+    # -------- engineering 未覆盖场景补充（Chat 27 例，2026-12-07）----
+    # 组 B：嵌套 thinking.effort 合法档位（2026-12-07 双端实测 200，
+    # C17 的 400 仅针对 none 非法取值）
+    {"cid": "C19", "rule": "engineering 补充·嵌套档位合法值",
+     "title": "thinking.effort=low（嵌套形态合法档位）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "low"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（2026-12-07 官号/供应商实测：嵌套 effort=low 被接受）"},
+    {"cid": "C20", "rule": "engineering 补充·嵌套档位合法值",
+     "title": "thinking.effort=high（嵌套形态合法档位）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "high"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（2026-12-07 官号/供应商实测：嵌套 effort=high 被接受）"},
+    {"cid": "C21", "rule": "engineering 补充·嵌套档位合法值",
+     "title": "thinking.effort=max（嵌套形态合法档位）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "max"}},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（嵌套 effort=max 按 low/high 同形态推定接受）"},
+    # 组 D：preserve thinking（keep=all 历史思考回填 + 对照留证）
+    {"cid": "C22", "rule": "engineering 补充·preserve thinking",
+     "title": "keep=all 历史思考回填：prompt_tokens==160 且含全部 5 个数字",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "messages": _PRESERVE_MSGS,
+     "params": {"thinking": {"type": "enabled", "keep": "all"},
+                "max_tokens": 10240},
+     "mode": "on",
+     "checks": [
+         {"kind": "prompt_tokens_eq", "value": 160,
+          "name": "prompt_tokens==160（历史 reasoning_content 被完整保留）"},
+         {"kind": "content_contains_all", "value": _PRESERVE_NUMBERS,
+          "name": "content 含全部 5 个数字（473/921/235/215/222）"},
+     ],
+     "expect": "HTTP 200 且有思考输出 + 锚点：prompt_tokens==160、content 含全部 5 个数字"
+               "（20261205 供应商实测锚点通过；数字复述受模型 CoT 保护行为影响）"},
+    {"cid": "C23", "rule": "engineering 补充·preserve thinking 对照",
+     "title": "不传 keep 的对照留证（默认丢弃/保留口径以 prompt_tokens 展示）",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "messages": _PRESERVE_MSGS,
+     "params": {"thinking": {"type": "enabled"}, "max_tokens": 10240},
+     "mode": "on",
+     "expect": "HTTP 200 且有思考输出（对照组：usage 已录制，prompt_tokens 与 C22 的 160 对比即默认口径）"},
+    # 组 E2：档位报告（2026-12-07 双端实测均正确报告）
+    {"cid": "C24", "rule": "engineering 补充·档位报告",
+     "title": "问模型生效档位（effort=low），content 应含 'low'",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "messages": [{"role": "user", "content": _ASK_EFFORT_MSG}],
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "low"},
+                "max_tokens": 2048},
+     "mode": "on",
+     "checks": [{"kind": "content_contains", "value": "low",
+                 "name": "content 含档位 'low'"}],
+     "expect": "HTTP 200 且有思考输出 + content 含档位名（2026-12-07 官号/供应商实测均正确报告）"},
+    {"cid": "C25", "rule": "engineering 补充·档位报告",
+     "title": "问模型生效档位（effort=high），content 应含 'high'",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "messages": [{"role": "user", "content": _ASK_EFFORT_MSG}],
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "high"},
+                "max_tokens": 2048},
+     "mode": "on",
+     "checks": [{"kind": "content_contains", "value": "high",
+                 "name": "content 含档位 'high'"}],
+     "expect": "HTTP 200 且有思考输出 + content 含档位名（2026-12-07 官号/供应商实测均正确报告）"},
+    {"cid": "C26", "rule": "engineering 补充·档位报告",
+     "title": "问模型生效档位（effort=max），content 应含 'max'",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "messages": [{"role": "user", "content": _ASK_EFFORT_MSG}],
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "max"},
+                "max_tokens": 2048},
+     "mode": "on",
+     "checks": [{"kind": "content_contains", "value": "max",
+                 "name": "content 含档位 'max'"}],
+     "expect": "HTTP 200 且有思考输出 + content 含档位名（按 low/high 同形态推定正确报告）"},
+    # 组 A：流式思考（引擎 SSE 扩展；C45 经 2026-12-07 双端流式实测）
+    {"cid": "C27", "rule": "engineering 补充·流式思考",
+     "title": "流式 enabled：reasoning 分片先于 content，finish=stop，usage 生效",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "stream": True,
+     "messages": [{"role": "user", "content": _STREAM_MSG}],
+     "params": {"thinking": {"type": "enabled"}, "max_tokens": 8192},
+     "mode": "on",
+     "checks": [
+         {"kind": "reasoning_before_content",
+          "name": "reasoning 分片先于 content 分片"},
+         {"kind": "finish_eq", "value": "stop", "name": "finish_reason==stop"},
+         {"kind": "usage_present", "name": "usage 非空（include_usage 生效）"},
+     ],
+     "expect": "HTTP 200 且有思考输出 + 流式锚点（reasoning 先于 content、finish=stop、usage 非空）"},
+    {"cid": "C28", "rule": "engineering 补充·流式思考",
+     "title": "流式 disabled：无 reasoning 分片，有 content，finish=stop",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "stream": True,
+     "messages": [{"role": "user", "content": _STREAM_MSG}],
+     "params": {"thinking": {"type": "disabled"}, "max_tokens": 2048},
+     "mode": "off",
+     "checks": [
+         {"kind": "content_present", "name": "流中含 content"},
+         {"kind": "finish_eq", "value": "stop", "name": "finish_reason==stop"},
+     ],
+     "expect": "HTTP 200 且无思考输出 + content 非空、finish=stop"},
+    {"cid": "C29", "rule": "engineering 补充·流式思考",
+     "title": "流式嵌套 effort=high：reasoning+content 分片，finish=stop",
+     "protocol": "chat", "path": "/v1/chat/completions",
+     "stream": True,
+     "messages": [{"role": "user", "content": _STREAM_MSG}],
+     "params": {"thinking": {"type": "enabled", "keep": "all", "effort": "high"},
+                "max_tokens": 8192},
+     "mode": "on",
+     "checks": [
+         {"kind": "content_present", "name": "流中含 content"},
+         {"kind": "finish_eq", "value": "stop", "name": "finish_reason==stop"},
+     ],
+     "expect": "HTTP 200 且有思考输出 + content、finish=stop（2026-12-07 官号/供应商流式实测）"},
 ]
 _BY_CID: Dict[str, Dict[str, Any]] = {c["cid"]: c for c in _CASES}
 
@@ -594,7 +852,7 @@ _BY_CID: Dict[str, Dict[str, Any]] = {c["cid"]: c for c in _CASES}
 # ---------------------------------------------------------------- 套件类
 
 class TestKimiThinkingAGDC2_114:
-    """AGDC2-114 Kimi K3.1 思考模式规则核验（48 用例）。"""
+    """AGDC2-114 Kimi K3.1 思考模式规则核验（65 用例）。"""
 
     def _run_case(self, api_client, test_logger, cid: str) -> None:
         case = _BY_CID[cid]
@@ -609,7 +867,9 @@ class TestKimiThinkingAGDC2_114:
             test_logger.info(
                 f"[{case['cid']}] 请求体: "
                 + json.dumps(payload, ensure_ascii=False))
-            r = _send(api_client, case["protocol"], payload)
+            r = (_send_stream(api_client, case["protocol"], payload)
+                 if case.get("stream")
+                 else _send(api_client, case["protocol"], payload))
             test_logger.info(
                 f"[{case['cid']}] HTTP {r['status']}, "
                 f"elapsed={r['elapsed']:.1f}s, usage={r['usage']!r}, "
@@ -639,6 +899,11 @@ class TestKimiThinkingAGDC2_114:
                     f"{r['reasoning'][:80]!r}，思考类token="
                     f"{_think_tokens(r['usage'])}）——{case['rule']} "
                     f"预期关闭思考")
+            if r["status"] == 200:
+                for chk in case.get("checks", []):
+                    ok, desc = _eval_check(chk, r)
+                    if not ok:
+                        fail.append(f"[{case['cid']}] 锚点断言未过：{desc}")
         except Exception as e:
             fail.append(f"用例执行异常: {e}")
         _finish(case, fail, payload, r, test_logger)
@@ -929,3 +1194,60 @@ class TestKimiThinkingAGDC2_114:
     def test_r19_enable_thinking_false_ignored(self, api_client, test_logger):
         """[R19] 官号对齐：enable_thinking=false → 200 忽略照常开启（A 类）。"""
         self._run_case(api_client, test_logger, "R19")
+
+    # -------- engineering 未覆盖场景补充（C19-C45，2026-12-07）----
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c19_nested_effort_low(self, api_client, test_logger):
+        """[C19] engineering 补充：thinking.effort=low → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C19")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c20_nested_effort_high(self, api_client, test_logger):
+        """[C20] engineering 补充：thinking.effort=high → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C20")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c21_nested_effort_max(self, api_client, test_logger):
+        """[C21] engineering 补充：thinking.effort=max → 200 且有思考输出。"""
+        self._run_case(api_client, test_logger, "C21")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c22_preserve_thinking_keep_all(self, api_client, test_logger):
+        """[C22] engineering 补充：keep=all → 200 开 + prompt_tokens==160 + 含全部 5 个数字。"""
+        self._run_case(api_client, test_logger, "C22")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c23_preserve_thinking_no_keep(self, api_client, test_logger):
+        """[C23] engineering 补充：不传 keep → 200 开（对照留证）。"""
+        self._run_case(api_client, test_logger, "C23")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c24_effort_report_low(self, api_client, test_logger):
+        """[C24] engineering 补充：问档位（effort=low）→ 200 开 + content 含 'low'。"""
+        self._run_case(api_client, test_logger, "C24")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c25_effort_report_high(self, api_client, test_logger):
+        """[C25] engineering 补充：问档位（effort=high）→ 200 开 + content 含 'high'。"""
+        self._run_case(api_client, test_logger, "C25")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c26_effort_report_max(self, api_client, test_logger):
+        """[C26] engineering 补充：问档位（effort=max）→ 200 开 + content 含 'max'。"""
+        self._run_case(api_client, test_logger, "C26")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c27_stream_enabled(self, api_client, test_logger):
+        """[C27] engineering 补充：流式 enabled → reasoning 先于 content、finish=stop、usage 生效。"""
+        self._run_case(api_client, test_logger, "C27")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c28_stream_disabled(self, api_client, test_logger):
+        """[C28] engineering 补充：流式 disabled → 无 reasoning、有 content、finish=stop。"""
+        self._run_case(api_client, test_logger, "C28")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_c29_stream_effort_high(self, api_client, test_logger):
+        """[C29] engineering 补充：流式嵌套 effort=high → reasoning+content、finish=stop。"""
+        self._run_case(api_client, test_logger, "C29")
