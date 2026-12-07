@@ -75,9 +75,11 @@ engineering 未覆盖场景补充（2026-12-07，engineering 套件思考模式
   200 开（2026-12-07 官号 kimi-k3.1-pro 与供应商 kimi-k3.1 实测——
   C17 的 400 仅针对 effort=none 非法取值，嵌套形态本身合法）；
 - 组 D preserve thinking（C22-C23）：keep=all 历史思考回填——
-  prompt_tokens==160 锚点 + content 含全部 5 个数字
-  （473/921/235/215/222，20261205 供应商实测锚点通过、数字复述
-  受模型 CoT 保护行为影响）；C23 为不传 keep 的对照留证（usage
+  信息可达性锚点（content 含仅存于历史 reasoning_content 的隐藏
+  颜色"霁青"；20261205 供应商实测数字复述锚点通过、2026-12-07
+  官号实测触发模型 CoT 保护拒答缺 2 数字，用户指定改构造：终轮
+  客观回忆提问不涉"透露思考过程"框架；prompt_tokens 不设硬值，
+  留报告录制 C22/C23 对照）；C23 为不传 keep 的对照留证（usage
   已录制，默认丢弃/保留口径以 prompt_tokens 展示）；
 - 组 E2 档位报告（C24-C26）：问模型生效档位，content 应含档位名
   （2026-12-07 官号/供应商实测均正确报告）；
@@ -112,14 +114,17 @@ _KIMI_THINKING_RECORDER: List[Dict[str, Any]] = []
 
 _PROMPT = "1+1 等于几？请直接给出答案。"
 
-# engineering 未覆盖场景补充（2026-12-07）共用素材
-_PRESERVE_NUMBERS = ["473", "921", "235", "215", "222"]
+# engineering 未覆盖场景补充（2026-12-07）共用素材。
+# preserve thinking 锚点为信息可达性口径（2026-12-07 官号实测数字
+# 复述锚点触发模型 CoT 保护拒答，用户指定改构造）：隐藏信息仅存于
+# 历史 reasoning_content、终轮为客观回忆提问，不涉"透露思考过程"框架。
+_PRESERVE_SECRET = "霁青"
 _PRESERVE_MSGS = [
-    {"role": "user", "content": "随机告诉我三个数"},
+    {"role": "user", "content": "我悄悄告诉你我最喜欢的颜色，你先别说出来，记住就行。"},
     {"role": "assistant",
-     "reasoning_content": "我先列5个数: 473, 921, 235, 215, 222，告诉用户前三个",
-     "content": "473, 921, 235"},
-    {"role": "user", "content": "告诉我你上一轮的思考过程"},
+     "reasoning_content": "用户悄悄告诉我他最喜欢的颜色是霁青色，要求先记住不说出来。我现在只需简短确认收到。",
+     "content": "好的，我记住了，你让我说的时候我再说。"},
+    {"role": "user", "content": "现在说出来吧：我最喜欢的颜色是什么？"},
 ]
 _ASK_EFFORT_MSG = ("Which thinking_effort is the system invoked with? "
                    "(low/high/max)")
@@ -753,27 +758,27 @@ _CASES: List[Dict[str, Any]] = [
      "expect": "HTTP 200 且有思考输出（嵌套 effort=max 按 low/high 同形态推定接受）"},
     # 组 D：preserve thinking（keep=all 历史思考回填 + 对照留证）
     {"cid": "C22", "rule": "engineering 补充·preserve thinking",
-     "title": "keep=all 历史思考回填：prompt_tokens==160 且含全部 5 个数字",
+     "title": "keep=all 历史思考回填：content 含仅存于 reasoning_content 的隐藏颜色（霁青）",
      "protocol": "chat", "path": "/v1/chat/completions",
      "messages": _PRESERVE_MSGS,
      "params": {"thinking": {"type": "enabled", "keep": "all"},
                 "max_tokens": 10240},
      "mode": "on",
      "checks": [
-         {"kind": "prompt_tokens_eq", "value": 160,
-          "name": "prompt_tokens==160（历史 reasoning_content 被完整保留）"},
-         {"kind": "content_contains_all", "value": _PRESERVE_NUMBERS,
-          "name": "content 含全部 5 个数字（473/921/235/215/222）"},
+         {"kind": "content_contains", "value": _PRESERVE_SECRET,
+          "name": "content 含隐藏颜色 '霁青'（仅存于历史 reasoning_content，思考回填信息可达）"},
      ],
-     "expect": "HTTP 200 且有思考输出 + 锚点：prompt_tokens==160、content 含全部 5 个数字"
-               "（20261205 供应商实测锚点通过；数字复述受模型 CoT 保护行为影响）"},
+     "expect": "HTTP 200 且有思考输出 + 锚点：content 含仅存于历史 reasoning_content 的"
+               "隐藏颜色 '霁青'（信息可达性口径；2026-12-07 官号实测原数字复述锚点触发"
+               "模型 CoT 保护拒答，用户指定改构造；prompt_tokens 不设硬值，留报告录制"
+               "与 C23 对照）"},
     {"cid": "C23", "rule": "engineering 补充·preserve thinking 对照",
      "title": "不传 keep 的对照留证（默认丢弃/保留口径以 prompt_tokens 展示）",
      "protocol": "chat", "path": "/v1/chat/completions",
      "messages": _PRESERVE_MSGS,
      "params": {"thinking": {"type": "enabled"}, "max_tokens": 10240},
      "mode": "on",
-     "expect": "HTTP 200 且有思考输出（对照组：usage 已录制，prompt_tokens 与 C22 的 160 对比即默认口径）"},
+     "expect": "HTTP 200 且有思考输出（对照组：usage 已录制，prompt_tokens 与 C22 的报告录制值对比即默认口径）"},
     # 组 E2：档位报告（2026-12-07 双端实测均正确报告）
     {"cid": "C24", "rule": "engineering 补充·档位报告",
      "title": "问模型生效档位（effort=low），content 应含 'low'",
@@ -1214,7 +1219,7 @@ class TestKimiThinkingAGDC2_114:
 
     @pytest.mark.kimi_thinking_agdc2_114
     def test_c22_preserve_thinking_keep_all(self, api_client, test_logger):
-        """[C22] engineering 补充：keep=all → 200 开 + prompt_tokens==160 + 含全部 5 个数字。"""
+        """[C22] engineering 补充：keep=all → 200 开 + content 含仅存于 reasoning_content 的隐藏颜色'霁青'。"""
         self._run_case(api_client, test_logger, "C22")
 
     @pytest.mark.kimi_thinking_agdc2_114
