@@ -256,6 +256,8 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_tool_choice_allowed_tools_subset_agdc2_138',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_response_consistency_input_token_baseline_agdc2_124',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_short_request_input_token_per_sample_agdc2_124',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_max_context_700k_1m_agdc2_144',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_negative_request_contract_agdc2_144',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_01_chat_logic_basic',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_02_chat_logic_multi_turn',
             'tests/test_lexin_agdc2_65.py::TestLexinAGDC2_65::test_03_chat_retry_on_hit',

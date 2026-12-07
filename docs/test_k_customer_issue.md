@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K65
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K67
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65 为 P1，K33/K34 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66 为 P1，K33/K34、K67 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -112,6 +112,8 @@
 | K63 | tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138） | 验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls） | 单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{...get_weather}]}}、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言1 HTTP 200（供应商 400「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」=缺陷复现）；断言2 tool_calls 存在且非空（官方应调用工具）；断言3（核心）全部 tool_calls 的 function.name ∈ {get_weather}——仅允许在给定工具子集内选择（出现子集外工具名即 FAIL）；断言4 finish_reason=="tool_calls"；软收集末尾汇总断言任一失败即 FAIL；arguments/reasoning_content/usage/错误文案仅观察留证（不判文案）；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；1 请求） | P0 |
 | K64 | response_consistency 输入 Token 官基比对核验（渠道计数漂移缺陷，100 次串行，AGDC2-124） | 验证输入 Token 计数与官号基准一致：prompt="Hi"（max_tokens=2048 非流式）100 次请求的 usage.prompt_tokens 均应在基准 86 的 ±1% 容差内 | 100 次串行非流式单发（用户确认 2026-12-04 串行；请求体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens 判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或 prompt_tokens 缺失/非正整数同计失败；超差次数、分布、最值与最大偏差写入失败信息；软收集末尾汇总断言任一失败即 FAIL；跨客户复现（数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，疑似渠道模板前缀多计）；预期当前 FAIL（计数漂移——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；100 请求） | P1 |
 | K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；12 请求） | P1 |
+| K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
+| K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
 
 
 ## 运行方式
@@ -5113,4 +5115,72 @@ model 环境注入；seed/temperature 未指定不注入。
 - 样本 5-12 待官基：获取官方 prompt_tokens 后将其升级为 ±1% 硬断言（填入 samples 表 baseline 字段即可）
 - 生僻字样本可能触发长思考链（max_tokens=2048 内 finish=length 属预期——判据仅看 prompt_tokens，不看正文）
 - 不进 smoke 集：新用例首跑观察期；12 请求
+
+### test_max_context_700k_1m_agdc2_144 (K66)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_max_context_700k_1m_agdc2_144`
+- **优先级**：P1（用户指定——700K/1M 超长上下文验收）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：chat（非流式，700K 与 1M 两档，每档最多 3 次标定）
+- **工单号**：AGDC2-144（拼接于方法名）
+
+**背景**（工单 AGDC2-144 · 登甲）：原上下文验证最高仅到 526,311 tokens，700K/1M 请求超时；Kimi K3.1 Pro 声明最大上限为 1,048,576 tokens，原 case 未真正触发上下文限制。目标不是按字符数声称覆盖，而是让服务端实测 `usage.prompt_tokens` 真正到达 700K 与 1M 级别。
+
+**请求构造**：
+- 两档目标：700,000 与 1,000,000 prompt_tokens；1M 比声明上限低 48,576 tokens，保留输出空间，不故意越界。
+- 混合中文、English、数字与标点段落为独立 user 正文，末尾只加「只回复：OK」；`stream=false`、`max_tokens=64` 控制输出；model 环境注入，其余未提供参数不注入。
+- 每档初始正文字符量取目标 token 数的一半，先读实测 `usage.prompt_tokens`，再按比例 `新字符量=原字符量×目标/实测` 缩放；每档最多 3 次。标定与验收均走 `/v1/chat/completions`，不依赖额外 token 估算端点。
+- 单发 `requests timeout=900s` 硬超时，避免长 prefill 挂死；非 200、请求异常、usage 缺失均记失败。
+
+**断言**（软收集末尾汇总断言——任一失败即 FAIL）：
+1. 最终 `prompt_tokens` 落在目标 ±2%：700K ∈ [686000, 714000]，1M ∈ [980000, 1020000]；
+2. 实测不得超过声明上限 1,048,576；
+3. 达标响应必须 HTTP 200 且 choices 正文非空，证明实际完成推理而非仅接收长请求；
+4. 三次仍未进入目标区间、超时、非 200 或 usage 非正整数均 FAIL，标定历史写入失败信息。
+
+**判定矩阵**：
+- 700K/1M 任一档超时、非 200、超出声明上限或三次标定不达标 → FAIL（原“700K/1M 超时”缺陷复现）；
+- 两档均在上限内完成、实测 token 达标且正文非空 → PASS。
+
+**设计决策记录**：
+- **按 usage 反标定，而非固定字符/token 比**：原 case 仅到 526,311 tokens 说明近似换算可能严重低估真实输入规模；用服务端实测值逐次校准，避免“名义 1M、实际 500K”的假覆盖。
+- **1M 不取 1,048,576 整**：目标是验证 1M 级支持而非额外制造 >1M 边界请求；预留 48,576 tokens 避免模板与输出开销把请求推过上限。
+- **最多 3 次标定**：兼顾 token 计数非完全线性时的收敛与长上下文调用成本；每次标定历史保留以便定位是标定算法问题还是服务超时。
+- **900s 硬超时**：长 prefill 合法耗时可能达到分钟级，但不能无限等待；超时按缺陷记录，不静默 skip。
+
+**注意事项**：
+- 本用例为超长上下文高成本用例，不进 smoke 集；每档最多 3 次请求，实际耗时可由服务 prefill 能力决定。
+- 不验证 >1,048,576 的拒绝行为（未在客户本次要求范围）；若后续需要独立边界用例，应另行评审，不在本例混入。
+- 标定请求和最终请求的 choices/finish/usage 均留证；正文仅要求非空，不断言具体内容质量。
+
+### test_negative_request_contract_agdc2_144 (K67)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_negative_request_contract_agdc2_144`
+- **优先级**：P2（用户指定——负向错误契约）
+- **marker**：`k_customer_issue` / `KimiK31` / `p2`
+- **协议**：chat（原始 body 直发，未知模型/错误 Content-Type/畸形 JSON 三场景）
+- **工单号**：AGDC2-144（拼接于方法名）
+
+**背景**：客户原报告给出 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400。产品经理按官 key 实测修订为：未知模型 404（image2）、错误 Content-Type 200（image3）、畸形 JSON 400 unexpected EOF（image4）。断言以官号截图为锚点，不沿用原报告的 403。
+
+**请求构造与断言**（软收集末尾汇总断言——任一失败即 FAIL）：
+1. **未知模型**：`model=this-model-does-not-exist-xyz`、`max_tokens=8`、`stream=false`，预期 **HTTP 404**；
+2. **错误 Content-Type**：合法 JSON 以 `Content-Type: text/plain` 发送，`temperature=1`、`max_tokens=8`、`stream=false`（截图原参保留），model 环境注入，预期 **HTTP 200 且 choices 非空**；
+3. **畸形 JSON**：以 `application/json` 发送截断体 `{"model":`，预期 **HTTP 400 且错误文本含 unexpected EOF**（大小写不敏感）。
+
+**判定矩阵**：
+- 未知模型返回 403 或其他非 404 → FAIL；
+- 错误 Content-Type 返回 403/400，或虽 200 但 choices 缺失 → FAIL；
+- 畸形 JSON 非 400，或 400 但错误信息不含 unexpected EOF → FAIL；
+- 三项均符合官号行为 → PASS。
+
+**设计决策记录**：
+- **原始 body 直发**：使用 `data=raw` 而非 `json=payload`，确保 `text/plain` 不被 requests 自动改回 `application/json`，也确保畸形 JSON 确实是未闭合文本。
+- **模型名只在一个场景环境注入**：未知模型必须按截图使用 `this-model-does-not-exist-xyz`；只有错误 Content-Type 的正常模型请求使用环境模型名。
+- **只断言截图能支持的判据**：未知模型与 Content-Type 主判状态码/choices，畸形 JSON 额外核 `unexpected EOF`；其余错误文案与 request id 留证，不扩展到未提供的输出上限场景。
+
+**注意事项**：
+- image1 为 `max_completion_tokens=1048577` 的输出上限案例，不属于本用例要求的三个场景，未混入 K67。
+- 本用例不是验证非法模型应一律 403——官号已明确为 404，原报告 403 口径被产品经理修订。
+- 三场景均为小请求，无新增数据文件；错误体全文留证便于后续核对供应商文案差异。
 

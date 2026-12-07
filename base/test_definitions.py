@@ -2284,6 +2284,39 @@ TEST_CATEGORIES = {
                 "P1",
                 "验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内",
             ),
+            (
+                "K66",
+                "700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144）",
+                "客户问题（工单 AGDC2-144 · 登甲）：原上下文验证仅到 "
+                "526,311 tokens，700K/1M 请求超时；Kimi K3.1 Pro 声明最大 "
+                "上限 1,048,576 tokens，原 case 未触发上下文限制。目标 "
+                "700,000 与 1,000,000 prompt_tokens 两档（1M 低于上限 "
+                "48,576）：初始以目标一半字符量的安全长度发送混合正文，"
+                "读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，"
+                "最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+"
+                "正文非空；stream=false、max_tokens=64 控制输出，单发 900s "
+                "硬超时；model 环境注入，其余参数不注入；超时/非 200/usage "
+                "缺失均 FAIL；标定历史写入失败信息。KimiK31。无新增数据文件",
+                "max_context_700k_1m_agdc2_144",
+                "P1",
+                "验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空",
+            ),
+            (
+                "K67",
+                "未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144）",
+                "客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、"
+                "畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404 "
+                "（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 "
+                "400 unexpected EOF（image4）。三场景软收集：未知模型名 "
+                "this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON "
+                "以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、"
+                "stream=false）应 200+choices 非空；截断 JSON 以 application/json "
+                "发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type "
+                "场景环境注入，错误文案全文留证。KimiK31。无新增数据文件",
+                "negative_request_contract_agdc2_144",
+                "P2",
+                "按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF",
+            ),
         ],
     },
 }

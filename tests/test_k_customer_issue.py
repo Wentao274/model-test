@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65 为 P1，K33/K34 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66 为 P1，K33/K34、K67 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1471,6 +1471,27 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布
   HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言。预期当前
   FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS。KimiK31。无
   新增数据文件。（不进 smoke 集：12 请求）
+- K66: 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） [P1]
+  客户问题（工单 AGDC2-144 · 登甲）：最高上下文仅验证到 526,311
+  tokens，700K/1M 请求超时；Kimi K3.1 Pro 声明最大上限 1,048,576
+  tokens，原 case 未真正触发上下文限制。目标 700,000 与 1,000,000
+  prompt_tokens（1M 低于声明上限 48,576 tokens）各独立执行：初始以
+  安全长度发送混合文本，读取 usage.prompt_tokens 后按比例缩放正文，
+  每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时
+  HTTP 200+正文非空；超时/非 200/实测缺失均 FAIL。max_tokens=64 限制
+  输出，单发 900s 硬超时（防挂死）；model 环境注入，其他参数不注入。
+  KimiK31。无新增数据文件。（不进 smoke 集：超长上下文多轮标定）
+- K67: 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144）
+  [P2]
+  客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON
+  400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误
+  Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF
+  （image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz
+  +max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送
+  （temperature=1、max_tokens=8、stream=false）应 200+choices 非空；
+  截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。
+  model 仅错误 Content-Type 场景环境注入，未知模型按截图原名；错误
+  文案全文留证。KimiK31。无新增数据文件。
 """
 
 import base64
@@ -19411,4 +19432,298 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: 12 条短请求输入 Token 全部在各自"
             "官号基准的 ±1% 容差内（样本 1-4 硬断言，样本 5-12 观察"
             "留证）——计数漂移缺陷未复现"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_max_context_700k_1m_agdc2_144(self, api_client, test_logger):
+        """K66 [P1]: 客户问题 - 700K/1M 级超长上下文输入支持与实测
+        标定核验（工单 AGDC2-144）
+
+        客户问题（工单 AGDC2-144 · 登甲）：原上下文验证仅到达
+        526,311 tokens，700K/1M 请求超时；Kimi K3.1 Pro 声明最大
+        上限 1,048,576 tokens，原 case 未真正触发上下文限制。本用例
+        覆盖 700,000 与 1,000,000 prompt_tokens 两档（1M 距声明上限
+        48,576 tokens，保留输出空间）。
+
+        请求构造与标定（避免按“约 2 字符/token”误判覆盖深度）：
+        - 混合中文/English/数字段落为独立 user 正文，末尾仅加
+          「只回复：OK」；model 环境注入、stream=false、max_tokens=64，
+          其余未提供参数不注入。
+        - 每档从目标 token 数一半字符量的安全长度发起，读取响应
+          usage.prompt_tokens，按比例缩放正文后重发；每档最多 3 次。
+          不依赖额外 token 估算端点，标定请求与验收请求均走
+          /v1/chat/completions。
+        - 单发 requests timeout=900s 硬超时，防止挂死；非 200、超时、
+          usage 缺失均计失败，标定历史写入失败信息。
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. 最终实测 prompt_tokens 落在目标值 ±2%（700K∈[686000,714000]，
+           1M∈[980000,1020000]）且不超过 1,048,576；
+        2. 达标响应 HTTP 200 且 choices 正文非空，证明实际处理而非仅
+           接收请求；choices/finish/usage 全文留证。
+        预期当前 FAIL（700K/1M 超时——原问题复现），支持后转 PASS。
+        KimiK31。无新增数据文件。（不进 smoke 集：超长上下文多轮标定）
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 700K/1M 级超长上下文输入支持"
+            "与实测标定核验（工单 AGDC2-144：目标 700000/1000000 "
+            "prompt_tokens，单发 900s 硬超时）==="
+        )
+
+        failures: List[str] = []
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        suffix = "\n\n只回复：OK"
+        max_context = 1048576
+        seed = (
+            "上下文核验段落：混合中文、English、数字 123456789 与常用标点，"
+            "用于构造可重复且多样的长上下文语料，不代表真实客户数据。"
+        )
+
+        def make_body(char_count: int) -> str:
+            parts: List[str] = []
+            current = 0
+            index = 0
+            while current < char_count:
+                part = f"段 {index:07d}：{seed}"
+                parts.append(part)
+                current += len(part) + 2
+                index += 1
+            return "\n\n".join(parts)[:char_count]
+
+        def resize_body(body: str, char_count: int) -> str:
+            if char_count <= len(body):
+                return body[:char_count]
+            return body + make_body(char_count - len(body))
+
+        def post_once(label: str, target: int, attempt: int,
+                      body: str) -> Dict[str, Any]:
+            payload: Dict[str, Any] = {
+                "model": api_client.model_name,
+                "stream": False,
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": body + suffix}],
+            }
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": False,
+                 "max_tokens": 64,
+                 "scene": f"K66 {label} 标定/验收第 {attempt} 次"})
+            started = time.time()
+            try:
+                response = api_client.session.post(
+                    chat_url, json=payload, headers=headers, timeout=900)
+            except requests.RequestException as exc:
+                return {"status": None, "error": str(exc),
+                        "elapsed": time.time() - started}
+            elapsed = time.time() - started
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            content = ""
+            finish = None
+            if isinstance(data, dict):
+                choices = data.get("choices") or []
+                if choices:
+                    message = choices[0].get("message") or {}
+                    content = str(message.get("content") or "")
+                    finish = choices[0].get("finish_reason")
+            return {"status": response.status_code, "text": response.text,
+                    "data": data, "content": content, "finish": finish,
+                    "elapsed": elapsed}
+
+        for label, target in (("700K", 700000), ("1M", 1000000)):
+            body = make_body(target // 2)
+            observed: List[int] = []
+            for attempt in range(1, 4):
+                result = post_once(label, target, attempt, body)
+                if result.get("error"):
+                    failures.append(
+                        f"[K66] {label} 第 {attempt} 次请求异常: "
+                        f"{result['error']}（900s 硬超时/网络异常）")
+                    break
+                status = result["status"]
+                if status != 200:
+                    failures.append(
+                        f"[K66] {label} 第 {attempt} 次 HTTP {status}（应 "
+                        f"200——目标 {target}），响应截300="
+                        f"{result['text'][:300]!r}")
+                    break
+                usage = (result["data"] or {}).get("usage") or {}
+                prompt_tokens = usage.get("prompt_tokens")
+                test_logger.info(
+                    f"[K66] {label} 第 {attempt} 次：HTTP 200，"
+                    f"prompt_tokens={prompt_tokens!r}，目标={target}，"
+                    f"finish={result['finish']!r}，"
+                    f"耗时={result['elapsed']:.1f}s")
+                if not isinstance(prompt_tokens, int) or prompt_tokens <= 0:
+                    failures.append(
+                        f"[K66] {label} 第 {attempt} 次 usage.prompt_tokens "
+                        f"缺失或非正整数: {prompt_tokens!r}（无法标定）")
+                    break
+                observed.append(prompt_tokens)
+                if prompt_tokens > max_context:
+                    failures.append(
+                        f"[K66] {label} 实测 prompt_tokens={prompt_tokens} 超过"
+                        f"声明上限 {max_context}（标定历史={observed}）")
+                    break
+                if abs(prompt_tokens - target) <= target * 0.02:
+                    if not result["content"].strip():
+                        failures.append(
+                            f"[K66] {label} 已达目标 {target}（实测 "
+                            f"{prompt_tokens}），但 choices 正文为空")
+                    else:
+                        test_logger.info(
+                            f"[K66] {label} 达标：prompt_tokens="
+                            f"{prompt_tokens}，目标={target} ±2%，正文非空")
+                    break
+                if attempt == 3:
+                    failures.append(
+                        f"[K66] {label} 3 次标定后仍未达目标 {target} ±2%："
+                        f"实测历史={observed}")
+                    break
+                new_size = max(1, round(len(body) * target / prompt_tokens))
+                test_logger.info(
+                    f"[K66] {label} 按比例调整正文字符量：{len(body)} → "
+                    f"{new_size}（实测 {prompt_tokens} → 目标 {target}）")
+                body = resize_body(body, new_size)
+
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K66 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 700K/1M 两档请求均在声明上下文上限内"
+            "完成，实测 prompt_tokens 达标且正文非空"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p2
+    def test_negative_request_contract_agdc2_144(self, api_client,
+                                                 test_logger):
+        """K67 [P2]: 客户问题 - 未知模型/错误 Content-Type/畸形 JSON
+        错误契约核验（工单 AGDC2-144）
+
+        客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形
+        JSON 400。产品经理按官 key 实测修订预期：
+        - 未知模型 this-model-does-not-exist-xyz → HTTP 404（image2）；
+        - 合法 JSON 以 Content-Type: text/plain 发送 → HTTP 200（image3）；
+        - 截断 JSON 以 application/json 发送 → HTTP 400 unexpected EOF
+          （image4）。
+
+        三场景均直发 /v1/chat/completions，软收集末尾汇总断言：
+        1. 未知模型：max_tokens=8、stream=false，断言 HTTP 404；
+        2. 错误 Content-Type：合法 JSON 以 text/plain 发送，temperature=1、
+           max_tokens=8、stream=false（截图原参保留），断言 HTTP 200 且
+           choices 非空；model 仅此场景环境注入；
+        3. 畸形 JSON：以 application/json 发送截断体 {"model":，断言
+           HTTP 400 且错误文本含 unexpected EOF（大小写不敏感）。
+        非 200/404/400 状态与错误全文留证；其余未提供参数不注入。
+        KimiK31。无新增数据文件。
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 未知模型/错误 Content-Type/畸形 "
+            "JSON 错误契约核验（工单 AGDC2-144：预期 404/200/400）==="
+        )
+
+        failures: List[str] = []
+        chat_url = f"{api_client.api_prefix}/chat/completions"
+
+        def raw_post(label: str, body: Any, content_type: str) -> Dict[str, Any]:
+            headers: Dict[str, Any] = {"Content-Type": content_type}
+            if api_client.api_key:
+                headers["Authorization"] = f"Bearer {api_client.api_key}"
+            raw = json.dumps(body, ensure_ascii=False) if isinstance(
+                body, dict) else str(body)
+            test_logger.info(f"[K67] {label} 请求体截300={raw[:300]!r}，"
+                             f"Content-Type={content_type}")
+            started = time.time()
+            try:
+                response = api_client.session.post(
+                    chat_url, data=raw, headers=headers, timeout=60)
+            except requests.RequestException as exc:
+                return {"status": None, "error": str(exc),
+                        "elapsed": time.time() - started}
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            test_logger.info(f"[K67] {label} HTTP {response.status_code}，"
+                             f"耗时={time.time() - started:.2f}s，"
+                             f"响应截300={response.text[:300]!r}")
+            return {"status": response.status_code, "text": response.text,
+                    "data": data, "elapsed": time.time() - started}
+
+        unknown = raw_post(
+            "未知模型",
+            {"model": "this-model-does-not-exist-xyz",
+             "messages": [{"role": "user", "content": "只回复：OK"}],
+             "max_tokens": 8, "stream": False},
+            "application/json")
+        if unknown.get("error"):
+            failures.append(f"[K67] 未知模型请求异常: {unknown['error']}")
+        elif unknown["status"] != 404:
+            failures.append(
+                f"[K67] 未知模型 HTTP {unknown['status']}（官号应 404），"
+                f"响应截300={unknown['text'][:300]!r}")
+
+        wrong_ct = raw_post(
+            "错误 Content-Type",
+            {"model": api_client.model_name,
+             "messages": [{"role": "user", "content": "只回复：OK"}],
+             "max_tokens": 8, "temperature": 1, "stream": False},
+            "text/plain")
+        if wrong_ct.get("error"):
+            failures.append(f"[K67] 错误 Content-Type 请求异常: "
+                            f"{wrong_ct['error']}")
+        else:
+            if wrong_ct["status"] != 200:
+                failures.append(
+                    f"[K67] 错误 Content-Type HTTP {wrong_ct['status']}（官号 "
+                    f"应 200），响应截300={wrong_ct['text'][:300]!r}")
+            elif not (wrong_ct["data"] or {}).get("choices"):
+                failures.append(
+                    "[K67] 错误 Content-Type HTTP 200 但 choices 缺失或为空"
+                    "（官号应正常完成）")
+
+        malformed = raw_post("畸形 JSON", '{"model":', "application/json")
+        if malformed.get("error"):
+            failures.append(f"[K67] 畸形 JSON 请求异常: {malformed['error']}")
+        else:
+            if malformed["status"] != 400:
+                failures.append(
+                    f"[K67] 畸形 JSON HTTP {malformed['status']}（官号应 400），"
+                    f"响应截300={malformed['text'][:300]!r}")
+            elif "unexpected eof" not in malformed["text"].lower():
+                failures.append(
+                    "[K67] 畸形 JSON HTTP 400 但错误文本未含 unexpected EOF："
+                    f"{malformed['text'][:300]!r}")
+
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K67 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: 未知模型 404、错误 Content-Type 200、"
+            "畸形 JSON 400 unexpected EOF 均符合官号契约"
         )
