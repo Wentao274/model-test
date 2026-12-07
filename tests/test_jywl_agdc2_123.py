@@ -1,4 +1,4 @@
-"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（32 用例）。
+"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（35 用例）。
 
 来源：ones工单/界云网络/AGDC2-123/kimi-k3.1-jz_20261202-1004_未通过
 节点.md（kimi-k3.1-pro @ realmdrama.com，通过 165/已运行 190；A 必
@@ -40,9 +40,27 @@
   HTTP 400 且错误信息含 "max_tokens must be at least 1"、messages
   应 HTTP 400 且错误信息含 max_tokens 字段名——**本例响应信息需
   校验**（用户指定，后续用例是否校验文案由用户逐例判定；实测返
-  回 200=缺陷复现）。max_tokens 协议支持：chat 兼容（官方弃用仍
-  接受）、messages 为必填字段、responses 不支持该字段（用
-  max_output_tokens——不在本场景参数面）
+   回 200=缺陷复现）。max_tokens 协议支持：chat 兼容（官方弃用仍
+   接受）、messages 为必填字段、responses 不支持该字段（用
+   max_output_tokens——不在本场景参数面）
+- 客户补充 2026-12-07（3 例，客户追加工单口径；用例名不带 pXX
+  ——用户指定）：① n=0 拒绝（chat）——n 为 Chat Completions 协
+  议参数（Anthropic messages 与 Responses 均无 n 字段，不支持不
+  覆盖——用户指定），实测 200=缺陷复现，应 HTTP 400；② input_
+  file PDF 附件拒绝（responses）——请求携带 PDF 附件（input_file
+  part，file_data base64 内存构造无临时文件；客户原文 input_file
+  (PDE) 为 PDF 笔误——用户指定），实测 200 且附件被静默丢弃、
+  input_tokens 仅含提示词部分，应 HTTP 400 明确拒绝；③ 输入 Token
+  官基比对（chat）——每条请求固定多算 3 token（客户口径：从空字
+  符串到 475 token 长文与官号基准差值恒 +3、与输入长度无关；机房
+  说明「保证 prompt tokens 大于 cache tokens 的设计」），客户准
+  入要求 ±1%、短请求必然超差：5 条官基样本（"Hi"=86 出自官号报
+  告 response_consistency ×100 全 86；生僻字=180/会议安排=127/
+  对话标点=134/繁体中文=170 出自官号报告短请求逐条对比节——北京
+  九章 kimi-k3.1-pro 2026-11-25）硬断言 ±1%；空字符串与约 475
+  token 长文两条留证不判（官号无基准——方案 A，用户确认 2026-12-
+  07：空串零断言纯留证、475 长文正整数断言，官基到位后升级硬断
+  言）
 
 重建约定（脱敏与编造）：缓存类文本=「虚构城市「澄海」基建描述」
 重复段（文档原文句式，前缀带 10 位大写随机 tag——doc 同形态）；
@@ -60,10 +78,11 @@ Jenkins：仅 marker 执行（jywl_agdc2_123，不进 SPECIFIC_TEST——用
 户指定；conftest 默认收集排除，仅显式点名时执行）。
 """
 
+import base64
 import json
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
@@ -306,6 +325,33 @@ def _city_text(repeats: int) -> str:
     return _tag() + _CITY_SENT * repeats
 
 
+def _build_minimal_pdf() -> bytes:
+    """构造最小合法单页 PDF（input_file 附件 mock 用，内存态无临时
+    文件与清理负担；客户原文 input_file(PDE) 为 PDF 笔误——用户指定
+    2026-12-07）。"""
+    stream = b"BT /F1 24 Tf 72 720 Td (AGDC2-123 test) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+         b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"),
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, body)
+    xref_at = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n"
+            b"%%EOF\n" % (len(objects) + 1, xref_at))
+    return bytes(out)
+
+
 def _payload_chat(api_client: ModelAPIClient,
                   messages: List[Dict[str, Any]],
                   **extra: Any) -> Dict[str, Any]:
@@ -486,8 +532,9 @@ def _finish(title: str, failures: List[str], test_logger,
 # ---------------------------------------------------------------- 套件类
 
 class TestJywlAGDC2_123:
-    """界云网络 AGDC2-123 未通过节点回放（32 用例——P25/P31/P33/
-    P35/P38 五节全覆盖 + P25 补充 max_tokens=0 双协议，P09 已由
+    """界云网络 AGDC2-123 未通过节点回放（35 用例——P25/P31/P33/
+    P35/P38 五节全覆盖 + P25 补充 max_tokens=0 双协议 + 客户补充
+    n=0 拒绝/input_file PDF 附件拒绝/输入 Token 官基比对，P09 已由
     KT 套件闭环不重复覆盖）。"""
 
     # ------------------------------------------- P25 错误语义（4 例）
@@ -1244,3 +1291,171 @@ class TestJywlAGDC2_123:
                 ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
                 expect="HTTP 400 且错误信息含 max_tokens 字段名（Anthropic "
                        "必填字段 0 越下界；字段名级文案校验，全文留证）")
+
+    # ----------------- 客户补充 2026-12-07：n=0 拒绝 / input_file PDF
+    # 附件拒绝 / 输入 Token 官基比对（3 例；用例名不带 pXX——用户指定）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_33_n_zero_rejected_chat(self, api_client, test_logger):
+        """客户补充 2026-12-07 [A 必改族] n=0（chat）——应 HTTP 400
+        （n 为 Chat Completions 协议参数，≥1；Anthropic messages 与
+        Responses 均无 n 字段，不支持不覆盖——用户指定 2026-12-07）。
+        实测返回 200=缺陷复现；错误文案仅留证不判（是否校验文案由用
+        户逐例判定，本例未指定）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            n=0)
+        _log_payload(test_logger, "客户补充 n=0 chat", payload, "chat",
+                     False)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[n=0 chat] HTTP {r['status']}, 响应截300="
+                         f"{r['text'][:300]!r}")
+        _ok_400(fail, "客户补充 n=0 chat", r,
+                "——n ≥1，0 越下界应拒绝；实测 200=缺陷复现")
+        _finish("客户补充 n=0（chat）应 400 拒绝", fail, test_logger,
+                ref="AGDC2-123 客户补充（客户补充 2026-12-07）",
+                expect="HTTP 400（n 为 Chat Completions 协议参数，≥1；"
+                       "错误文案留证不判；实测 200=缺陷复现）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_34_input_file_pdf_rejected(self, api_client, test_logger):
+        """客户补充 2026-12-07 [A 必改族] input_file PDF 附件拒绝
+        （responses）——请求携带 PDF 附件（user content：input_file
+        part（file_data base64 内存构造，无临时文件）+ input_text
+        part）应 HTTP 400 明确拒绝；实测 200 且附件被静默丢弃、
+        input_tokens 仅含提示词部分=缺陷复现（拒绝文案仅留证不判）。"""
+        fail: List[str] = []
+        payload = _payload_responses(
+            api_client,
+            [{"role": "user", "content": [
+                {"type": "input_file",
+                 "filename": "agdc2_123_test.pdf",
+                 "file_data": "data:application/pdf;base64,"
+                              + base64.b64encode(
+                                  _build_minimal_pdf()).decode("ascii")},
+                {"type": "input_text",
+                 "text": "请阅读附件并总结其内容。"}]}],
+            max_output_tokens=64)
+        _log_payload(test_logger, "客户补充 input_file PDF 拒绝", payload,
+                     "responses", False)
+        r = _send(api_client, "responses", payload, False)
+        test_logger.info(f"[input_file PDF] HTTP {r['status']}, usage="
+                         f"{r['usage']!r}, 响应截300={r['text'][:300]!r}")
+        _ok_400(fail, "客户补充 input_file PDF 拒绝", r,
+                "——附件应明确拒绝，不应静默丢弃")
+        if r["status"] == 200:
+            test_logger.info(
+                f"[input_file PDF] 200 且 input_tokens="
+                f"{r['usage'].get('input_tokens')!r}（附件 token 未计入"
+                f"——留证：静默丢弃形态）")
+        _finish("客户补充 input_file PDF 附件应 400 明确拒绝", fail,
+                test_logger,
+                ref="AGDC2-123 客户补充（客户补充 2026-12-07）",
+                expect="HTTP 400 明确拒绝（实测 200 且附件被静默丢弃、"
+                       "input_tokens 仅含提示词部分=缺陷复现；文案留证"
+                       "不判）")
+
+    # 输入 Token 官基比对样本（官号报告：北京九章 kimi-k3.1-pro 文本
+    # 2026-11-25——"Hi"=86 出自 response_consistency 节 ×100 全 86，
+    # 其余出自短请求输入 Token 逐条对比节；请求口径=chat 非流式
+    # max_tokens=2048）
+    _TOKEN_BASE_SAMPLES: List[Tuple[str, str, int]] = [
+        ("官基样本1 Hi", "Hi", 86),
+        ("官基样本2 生僻字",
+         "龘、靐、齉、爨、麤、鱻、羴、猋、骉、犇、垚、淼、焱、"
+         "森、鑫、赑、掱、毳、矗、磊。饕餮、耄耋、踟蹰、蹀躞、"
+         "魑魅魍魉、沆瀣一气、鳞次栉比、醍醐灌顶。", 180),
+        ("官基样本3 会议安排",
+         "今天下午三点，项目组将在会议室讨论接口升级方案。请提"
+         "前整理昨天的调用记录，包括请求时间、响应状态、输入长"
+         "度和输出长度。会议结束后，各负责人分别确认自己负责的"
+         "事项。", 127),
+        ("官基样本4 对话标点",
+         "他说：“这个问题，需要再确认一下。”她回答：‘可以，"
+         "但不要修改原始记录。’随后，大家依次检查了请求、响应、"
+         "日志……最终发现——两次结果并不完全一致；原因尚待核实"
+         "（暂不下结论）。", 134),
+        ("官基样本5 繁体中文",
+         "這份測試資料包含繁體中文、標點符號與技術詞彙。請保留"
+         "原始內容，不要轉換成簡體字。伺服器、資料庫、快取、佇"
+         "列、執行緒、網路連線與錯誤處理，都是系統設計的一部分"
+         "。", 170),
+    ]
+
+    @pytest.mark.jywl_agdc2_123
+    def test_35_input_token_official_baseline(self, api_client, test_logger):
+        """客户补充 2026-12-07 [A 必改族] 输入 Token 官基比对（chat）
+        ——每条请求固定多算 3 token（客户口径：从空字符串到 475
+        token 长文与官号基准差值恒 +3、与输入长度无关；机房说明
+        「保证 prompt tokens 大于 cache tokens 的设计」），客户准入
+        要求 ±1%、短请求必然超差。5 条官基样本硬断言 ±1%（+3 漂移
+        下偏差 +3.49%/+1.67%/+2.36%/+2.24%/+1.76% 全部超差=缺陷必
+        复现）；空字符串零断言纯留证、约 475 token 长文正整数断言实
+        测留证（官号无基准——方案 A，用户确认 2026-12-07，官基到位
+        后升级硬断言；475 长文 +3/475≈+0.63% 本就在容差内，留证绝
+        对差值用）。"""
+        fail: List[str] = []
+        # —— 官基样本：±1% 硬断言 ——
+        for tag, content, base in self._TOKEN_BASE_SAMPLES:
+            payload = _payload_chat(
+                api_client, [{"role": "user", "content": content}],
+                max_tokens=2048)
+            _log_payload(test_logger, f"输入Token官基 {tag}", payload,
+                         "chat", False)
+            r = _send(api_client, "chat", payload, False)
+            pt = r["usage"].get("prompt_tokens")
+            if not _ok_200(fail, f"输入Token官基 {tag}", r):
+                continue
+            if not isinstance(pt, int) or pt <= 0:
+                fail.append(f"[输入Token官基 {tag}] prompt_tokens="
+                            f"{pt!r}（应正整数——用量缺失不可判）")
+                continue
+            dev = pt - base
+            dev_pct = dev / base * 100.0
+            test_logger.info(f"[输入Token官基 {tag}] prompt_tokens={pt}，"
+                             f"官基={base}，偏差 {dev:+d}"
+                             f"（{dev_pct:+.2f}%），容差 ±1%")
+            if abs(dev_pct) > 1.0:
+                fail.append(
+                    f"[输入Token官基 {tag}] prompt_tokens={pt}，官基="
+                    f"{base}，偏差 {dev:+d}（{dev_pct:+.2f}%）超 ±1% "
+                    f"容差——缺陷复现（客户口径：每条请求固定多算 3 "
+                    f"token）")
+        # —— 空字符串：零断言纯留证（官号无基准，官方行为未知可能
+        #    400 拒绝——官基到位后升级硬断言）——
+        payload = _payload_chat(
+            api_client, [{"role": "user", "content": ""}], max_tokens=2048)
+        _log_payload(test_logger, "输入Token留证 空字符串", payload,
+                     "chat", False)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[输入Token留证 空字符串] HTTP {r['status']}, "
+                         f"usage={r['usage']!r}, 响应截200="
+                         f"{r['text'][:200]!r}（零断言纯留证——官号无"
+                         f"基准）")
+        # —— 约 475 token 长文：正整数断言 + 实测留证（客户口径上界，
+        #    官基到位后升级 ±1% 硬断言）——
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": _CITY_SENT * 21}],
+            max_tokens=2048)
+        _log_payload(test_logger, "输入Token留证 475长文", payload,
+                     "chat", False)
+        r = _send(api_client, "chat", payload, False)
+        pt = r["usage"].get("prompt_tokens")
+        test_logger.info(f"[输入Token留证 475长文] HTTP {r['status']}, "
+                         f"prompt_tokens={pt!r}（约 475 token 量级——"
+                         f"正整数断言+实测留证）")
+        if _ok_200(fail, "输入Token留证 475长文", r) and not (
+                isinstance(pt, int) and pt > 0):
+            fail.append(f"[输入Token留证 475长文] prompt_tokens={pt!r}"
+                        f"（应正整数——用量缺失不可判）")
+        _finish("客户补充 输入 Token 官基比对（5 官基样本 ±1%+两端留证）",
+                fail, test_logger,
+                ref="AGDC2-123 客户补充（客户补充 2026-12-07）",
+                expect="5 条官基样本 prompt_tokens ∈ 官基 ±1%（86/180/"
+                       "127/134/170——+3 漂移下短样本必然超差=缺陷复"
+                       "现）；空字符串零断言留证、约 475 长文正整数断"
+                       "言留证（官号无基准——方案 A，用户确认 "
+                       "2026-12-07）")
