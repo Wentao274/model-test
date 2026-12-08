@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K67
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K68
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66 为 P1，K33/K34、K67 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68 为 P1，K33/K34、K67 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -114,6 +114,7 @@
 | K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；12 请求） | P1 |
 | K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
 | K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
+| K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1 |
 
 
 ## 运行方式
@@ -5183,4 +5184,40 @@ model 环境注入；seed/temperature 未指定不注入。
 - image1 为 `max_completion_tokens=1048577` 的输出上限案例，不属于本用例要求的三个场景，未混入 K67。
 - 本用例不是验证非法模型应一律 403——官号已明确为 404，原报告 403 口径被产品经理修订。
 - 三场景均为小请求，无新增数据文件；错误体全文留证便于后续核对供应商文案差异。
+
+### test_responses_developer_role_returns_400_agdc2_142 (K68)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_developer_role_returns_400_agdc2_142`
+- **优先级**：P1（用户指定——先按 400 参数错误处理）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：Responses（非流式，首条 developer 消息）
+- **工单号**：AGDC2-142（拼接于方法名）
+
+**背景**：外层请求 `POST /v1/responses` 经 nexus 转换为上游 `POST /v1/chat/completions` 后，首条消息为 `role=developer`。Worker 的 `encoding_k3.py:689` 只接受 system/user/assistant/tool，抛出 `Unknown message role 'developer' at index 0`。预处理没有把该请求结构异常归类为客户端参数错误，最终包装成 HTTP 500，并触发 channel #18 连续重试。根因是 Responses→Chat 角色兼容与错误映射遗漏，不是模型推理异常。
+
+**请求构造**：
+- `input[0]` 使用合法 Responses 结构：`{"type":"message","role":"developer","content":[{"type":"input_text","text":"只回复：OK"}]}`；
+- `max_output_tokens=64` 控制输出，model 环境注入，其余未提供参数不注入；
+- 单发 `/v1/responses`，确保验证点是角色兼容，而非畸形 JSON。
+
+**断言**（单发软收集——任一失败即 FAIL）：
+1. **HTTP 400**；500 或其他 5xx 视为错误映射遗漏复现；
+2. 响应为可解析 JSON 错误体，且错误信息非空；
+3. `developer/role/角色` 关键词只告警观察，不因供应商措辞差异硬判；
+4. 完整错误体和耗时留证。若未来选择 developer→system 兼容 200，需另行评审后调整预期。
+
+**判定矩阵**：
+- 返回 500 → FAIL（原始错误映射遗漏复现）；
+- 返回 400 但为空页或非 JSON/无错误信息 → FAIL；
+- 返回 400 且 JSON 错误信息非空 → PASS（本阶段预期）。
+
+**设计决策记录**：
+- **先锁 400，不提前要求 200**：developer 是 Responses 合法角色，长期可考虑映射为 system，但用户本阶段明确要求先按 400 报错处理，避免把兼容性改造与错误分类修复混为一谈。
+- **使用合法 Responses 消息结构**：400 必须来自角色不支持，而不是请求体格式错误，保证失败证据能定位到 encoding_k3.py 的角色白名单与预处理映射。
+- **文案弱约束**：只要求 JSON 错误信息非空；developer/role/角色关键词缺失时仅 warning，防止因不同供应商文案差异产生误报。
+
+**注意事项**：
+- 本用例为错误映射缺陷复现：修复前预期 500 FAIL，修复后 400 PASS。
+- 不扩展 Chat 直发或其他角色场景，严格对应原始日志的 Responses 入口与首条 developer 消息。
+- 无新增数据文件；单发 60s 超时。
 

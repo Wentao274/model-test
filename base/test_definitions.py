@@ -2317,6 +2317,22 @@ TEST_CATEGORIES = {
                 "P2",
                 "按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF",
             ),
+            (
+                "K68",
+                "Responses developer 角色不支持应返回 400 参数错误（AGDC2-142）",
+                "客户问题（工单 AGDC2-142）：/v1/responses 转上游 chat 后首条 "
+                "role=developer 在 encoding_k3.py:689 抛 Unknown message role "
+                "'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 "
+                "并重试。本阶段按用户指定先按 400 验收：input[0]={type:"
+                "\"message\",role:\"developer\",content:[{type:\"input_text\","
+                "text:\"只回复：OK\"}]}，max_output_tokens=64，model 环境注入，"
+                "其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息 "
+                "非空；developer/role/角色关键词仅告警观察。若未来 developer→"
+                "system 兼容 200，应另行评审调整预期。KimiK31。无新增数据文件",
+                "responses_developer_role_returns_400_agdc2_142",
+                "P1",
+                "Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空",
+            ),
         ],
     },
 }

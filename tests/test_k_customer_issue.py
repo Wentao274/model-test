@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68 为 P1，K33/K34、K67 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1492,6 +1492,17 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布
   截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。
   model 仅错误 Content-Type 场景环境注入，未知模型按截图原名；错误
   文案全文留证。KimiK31。无新增数据文件。
+- K68: Responses developer 角色不支持应返回 400 参数错误（AGDC2-142）
+  [P1]
+  客户问题（工单 AGDC2-142）：/v1/responses 转上游 chat 后首条
+  role=developer 在 encoding_k3.py:689 抛 Unknown message role
+  'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。
+  本阶段按用户指定先按 400 验收：input[0]={type:"message",role:
+  "developer",content:[{type:"input_text",text:"只回复：OK"}]}，
+  max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400
+  且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅
+  告警观察。若未来 developer→system 兼容 200，应另行评审调整预期。
+  KimiK31。无新增数据文件。
 """
 
 import base64
@@ -19726,4 +19737,117 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: 未知模型 404、错误 Content-Type 200、"
             "畸形 JSON 400 unexpected EOF 均符合官号契约"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_responses_developer_role_returns_400_agdc2_142(
+            self, api_client: ModelAPIClient, test_logger):
+        """K68 [P1]: 客户问题 - Responses developer 角色不支持时应
+        返回 400 参数错误（工单 AGDC2-142）
+
+        客户问题（工单 AGDC2-142）：POST /v1/responses 经 nexus 转为上游
+        POST /v1/chat/completions 后，首条消息 role=developer 被
+        encoding_k3.py:689 以 Unknown message role 'developer' at index 0
+        抛出 ValueError；预处理未将该请求结构异常归类为客户端参数错误，
+        最终包装成 HTTP 500，并触发 channel #18 连续重试。初步定位为
+        Responses→Chat 角色兼容与错误映射缺陷，而非模型推理异常。
+
+        本阶段按用户指定「先按 400 报错处理」验收，不要求直接将
+        developer 映射为 system 并返回 200。请求使用合法 Responses 结构：
+        input[0]={type:"message",role:"developer",content:[{type:
+        "input_text",text:"只回复：OK"}]}，max_output_tokens=64；model
+        环境注入，其余未提供参数不注入。
+
+        断言（单发软收集——任一失败即 FAIL）：
+        1. HTTP 400（500/其他 5xx=错误映射遗漏复现）；
+        2. 响应为可解析 JSON 错误体，且错误信息非空（确保为明确参数错误
+           而非空 500 页面）；developer/role/角色关键词仅告警观察，不因
+           不同供应商措辞差异硬判；
+        3. 记录完整错误体和耗时，若未来改为 developer→system 兼容 200，
+           应另行评审后调整预期，不在本例提前接受。
+        KimiK31。无新增数据文件。
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - Responses developer 角色不支持应"
+            "返回 400 参数错误（工单 AGDC2-142：首条 developer，禁止 "
+            "500）==="
+        )
+
+        failures: List[str] = []
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "input": [{
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": "只回复：OK"}],
+            }],
+            "max_output_tokens": 64,
+        }
+        url = f"{api_client.api_prefix}/responses"
+        headers: Dict[str, Any] = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(
+            test_logger, payload["input"],
+            {"endpoint": "/v1/responses", "stream": False,
+             "scene": "K68 Responses 首条 developer 消息"})
+        started = time.time()
+        try:
+            response = api_client.session.post(
+                url, json=payload, headers=headers, timeout=60)
+        except requests.RequestException as exc:
+            failures.append(f"[K68] 请求异常: {exc}（应 HTTP 400）")
+            response = None
+        elapsed = time.time() - started
+        if response is not None:
+            test_logger.info(f"[K68] HTTP {response.status_code}，耗时="
+                             f"{elapsed:.3f}s，响应截500="
+                             f"{response.text[:500]!r}")
+            if response.status_code != 400:
+                failures.append(
+                    f"[K68] HTTP {response.status_code}（应 400——developer "
+                    f"不支持必须按参数错误处理，500=错误映射遗漏复现），"
+                    f"响应截500={response.text[:500]!r}")
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            if data is None:
+                failures.append(
+                    f"[K68] HTTP {response.status_code} 但响应不是可解析 JSON "
+                    f"错误体: {response.text[:300]!r}")
+            else:
+                error = data.get("error")
+                message = ""
+                if isinstance(error, dict):
+                    message = str(error.get("message") or "")
+                if not message:
+                    message = str(data.get("message") or data.get("detail")
+                                  or "")
+                if not message.strip():
+                    failures.append(
+                        f"[K68] HTTP {response.status_code} 但错误信息为空: "
+                        f"{response.text[:300]!r}")
+                elif not any(keyword in message.lower()
+                             for keyword in ("developer", "role", "角色")):
+                    test_logger.warning(
+                        "[K68] 错误信息未含 developer/role/角色关键词（仅告警 "
+                        "不判，当前主判 HTTP 400+非空错误信息）: %s", message)
+
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K68 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Responses 首条 developer 消息按 400 "
+            "参数错误明确拒绝，未再包装为 500"
         )
