@@ -1,4 +1,4 @@
-"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（35 用例）。
+"""界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放套件（36 用例）。
 
 来源：ones工单/界云网络/AGDC2-123/kimi-k3.1-jz_20261202-1004_未通过
 节点.md（kimi-k3.1-pro @ realmdrama.com，通过 165/已运行 190；A 必
@@ -9,12 +9,14 @@
 - P25 §11 错误语义（4 例，chat，A 必改，判据来源=手册）：缺
   messages、max_tokens=-5、max_tokens="lots"、tools 为字符串——
   均期望 HTTP 400（文档实际 500=请求体格式错误被当成服务端错误）
-- P25 max_token（单数弃用字段）兼容规则（用户补充 2026-12-03，与
-  官方兼容策略一致，8 例）：①数值→200；②null→200；③object→
-  400、array→400；④true→400、false→400；⑤max_token+max_tokens
+- P25 max_token（单数弃用字段）兼容规则（用户补充 2026-12-03；非法
+  类型按图片口径调整 2026-12-08，9 例）：①数值→200；②null→200；
+  ③object→200、array→200（字段无效并忽略，正常生成）；④true→
+  200、false→200（字段忽略，正常生成）；⑤max_token+max_tokens
   并存以 max_tokens 为主（200 且输出不受 max_token 上限约束）；
   ⑥max_token+max_completion_tokens 并存以 max_completion_tokens
-  为主（同⑤口径）
+  为主（同⑤口径）；⑦奇数 7→200 且输出不按 7 截断（字段忽略——
+  图片口径 2026-12-08，用户指定新增）
 - P31 缓存写法矩阵（8 例，B 对齐官号）：prompt_cache_breakpoint
   （responses 非流式/流式、chat 流式/非流式）期望 HTTP 400（官方
   暂不支持显式缓存断点，文档实际 200=资源方放行）；messages 块内
@@ -532,10 +534,10 @@ def _finish(title: str, failures: List[str], test_logger,
 # ---------------------------------------------------------------- 套件类
 
 class TestJywlAGDC2_123:
-    """界云网络 AGDC2-123 未通过节点回放（35 用例——P25/P31/P33/
+    """界云网络 AGDC2-123 未通过节点回放（36 用例——P25/P31/P33/
     P35/P38 五节全覆盖 + P25 补充 max_tokens=0 双协议 + 客户补充
-    n=0 拒绝/input_file PDF 附件拒绝/输入 Token 官基比对，P09 已由
-    KT 套件闭环不重复覆盖）。"""
+    n=0 拒绝/input_file PDF 附件拒绝/输入 Token 官基比对/max_token
+    奇数与非法类型忽略场景，P09 已由 KT 套件闭环不重复覆盖）。"""
 
     # ------------------------------------------- P25 错误语义（4 例）
 
@@ -610,7 +612,7 @@ class TestJywlAGDC2_123:
                 ref="AGDC2-123 P25 §11 错误语义（A 必改，判据=手册）",
                 expect="HTTP 400（tools 非数组为请求体格式错误）")
 
-    # --------------------------- P25 max_token 兼容规则（8 例，用户补充）
+    # --------------------------- P25 max_token 兼容规则（9 例，用户补充）
 
     @pytest.mark.jywl_agdc2_123
     def test_05_p25_max_token_number(self, api_client, test_logger):
@@ -648,39 +650,52 @@ class TestJywlAGDC2_123:
 
     @pytest.mark.jywl_agdc2_123
     def test_07_p25_max_token_object(self, api_client, test_logger):
-        """P25-7 规则③：max_token 为 object——应 HTTP 400。"""
+        """P25-7 规则③：max_token 为 object（如 {"n": 8}）——应
+        HTTP 200，字段无效并忽略，正常生成（图片口径 2026-12-08）。"""
         fail: List[str] = []
         payload = _payload_chat(
             api_client,
             [{"role": "user", "content": "只回复OK。"}],
-            **{"max_token": {"value": 64}})
+            **{"max_token": {"n": 8}})
         r = _send(api_client, "chat", payload, False)
         test_logger.info(f"[max_token=object] HTTP {r['status']}, "
-                         f"响应截200={r['text'][:200]!r}")
-        _ok_400(fail, "max_token 为 object", r, "——object 应 400")
-        _finish("max_token 为 object 应 400（规则③）", fail, test_logger,
-                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
-                expect="HTTP 400（object 非法类型拒绝）")
+                         f"ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token 为 object", r):
+            _ok_ct_gt(fail, "max_token 为 object", r, 0,
+                      "object 无效字段被忽略，应正常生成")
+        _finish("max_token 为 object 应 200 且忽略（规则③）", fail,
+                test_logger,
+                ref="P25 max_token 兼容规则（图片口径 2026-12-08，用户指定）",
+                expect="HTTP 200 且 completion_tokens > 0（object 字段无"
+                       "效并忽略，正常生成；400 拒绝=与图片口径不符）")
 
     @pytest.mark.jywl_agdc2_123
     def test_08_p25_max_token_array(self, api_client, test_logger):
-        """P25-8 规则③：max_token 为 array——应 HTTP 400。"""
+        """P25-8 规则③：max_token 为 array（如 [8]）——应 HTTP 200，
+        字段忽略并正常生成（图片口径 2026-12-08）。"""
         fail: List[str] = []
         payload = _payload_chat(
             api_client,
             [{"role": "user", "content": "只回复OK。"}],
-            **{"max_token": [64]})
+            **{"max_token": [8]})
         r = _send(api_client, "chat", payload, False)
         test_logger.info(f"[max_token=array] HTTP {r['status']}, "
-                         f"响应截200={r['text'][:200]!r}")
-        _ok_400(fail, "max_token 为 array", r, "——array 应 400")
-        _finish("max_token 为 array 应 400（规则③）", fail, test_logger,
-                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
-                expect="HTTP 400（array 非法类型拒绝）")
+                         f"ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token 为 array", r):
+            _ok_ct_gt(fail, "max_token 为 array", r, 0,
+                      "array 字段被忽略，应正常生成")
+        _finish("max_token 为 array 应 200 且忽略（规则③）", fail,
+                test_logger,
+                ref="P25 max_token 兼容规则（图片口径 2026-12-08，用户指定）",
+                expect="HTTP 200 且 completion_tokens > 0（array 字段忽"
+                       "略，正常生成；400 拒绝=与图片口径不符）")
 
     @pytest.mark.jywl_agdc2_123
     def test_09_p25_max_token_true(self, api_client, test_logger):
-        """P25-9 规则④：max_token 为 true——应 HTTP 400。"""
+        """P25-9 规则④：max_token 为 true——应 HTTP 200，字段忽略
+        并正常生成（图片口径 2026-12-08）。"""
         fail: List[str] = []
         payload = _payload_chat(
             api_client,
@@ -688,15 +703,21 @@ class TestJywlAGDC2_123:
             **{"max_token": True})
         r = _send(api_client, "chat", payload, False)
         test_logger.info(f"[max_token=true] HTTP {r['status']}, "
-                         f"响应截200={r['text'][:200]!r}")
-        _ok_400(fail, "max_token 为 true", r, "——bool 应 400")
-        _finish("max_token 为 true 应 400（规则④）", fail, test_logger,
-                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
-                expect="HTTP 400（true 非法类型拒绝）")
+                         f"ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token 为 true", r):
+            _ok_ct_gt(fail, "max_token 为 true", r, 0,
+                      "true 字段被忽略，应正常生成")
+        _finish("max_token 为 true 应 200 且忽略（规则④）", fail,
+                test_logger,
+                ref="P25 max_token 兼容规则（图片口径 2026-12-08，用户指定）",
+                expect="HTTP 200 且 completion_tokens > 0（true 字段忽"
+                       "略，正常生成；400 拒绝=与图片口径不符）")
 
     @pytest.mark.jywl_agdc2_123
     def test_10_p25_max_token_false(self, api_client, test_logger):
-        """P25-10 规则④：max_token 为 false——应 HTTP 400。"""
+        """P25-10 规则④：max_token 为 false——应 HTTP 200，字段忽略
+        并正常生成（图片口径 2026-12-08）。"""
         fail: List[str] = []
         payload = _payload_chat(
             api_client,
@@ -704,11 +725,16 @@ class TestJywlAGDC2_123:
             **{"max_token": False})
         r = _send(api_client, "chat", payload, False)
         test_logger.info(f"[max_token=false] HTTP {r['status']}, "
-                         f"响应截200={r['text'][:200]!r}")
-        _ok_400(fail, "max_token 为 false", r, "——bool 应 400")
-        _finish("max_token 为 false 应 400（规则④）", fail, test_logger,
-                ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
-                expect="HTTP 400（false 非法类型拒绝）")
+                         f"ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token 为 false", r):
+            _ok_ct_gt(fail, "max_token 为 false", r, 0,
+                      "false 字段被忽略，应正常生成")
+        _finish("max_token 为 false 应 200 且忽略（规则④）", fail,
+                test_logger,
+                ref="P25 max_token 兼容规则（图片口径 2026-12-08，用户指定）",
+                expect="HTTP 200 且 completion_tokens > 0（false 字段忽"
+                       "略，正常生成；400 拒绝=与图片口径不符）")
 
     @pytest.mark.jywl_agdc2_123
     def test_11_p25_max_token_with_max_tokens(self, api_client,
@@ -767,6 +793,91 @@ class TestJywlAGDC2_123:
                        "上限被忽略，以 max_completion_tokens=16 为主；"
                        "ct ≤ 8 为 max_token 生效、ct > 16 为两者皆忽略"
                        "——均判失败）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_36_p25_max_token_odd_number(self, api_client, test_logger):
+        """P25-13 规则⑦：max_token 为奇数（7）——应 HTTP 200 且
+        不按 7 截断（字段忽略；图片口径 2026-12-08，用户指定新增）。
+        以 completion_tokens > 7 直接证明未按奇数上限截断。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "请用两到三句话解释什么是质数，"
+                                         "并各举一例。"}],
+            **{"max_token": 7})
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[max_token=7 奇数] HTTP {r['status']}, "
+                         f"ct={r['usage'].get('completion_tokens')!r}, "
+                         f"finish={r['finish']!r}")
+        if _ok_200(fail, "max_token 为奇数", r):
+            _ok_ct_gt(fail, "max_token 为奇数", r, 7,
+                      "max_token=7 被忽略，不应按 7 截断")
+        _finish("P25 max_token 奇数应 200 且不按 7 截断（规则⑦）", fail,
+                test_logger,
+                ref="P25 max_token 兼容规则（图片口径 2026-12-08，用户指定）",
+                expect="HTTP 200 且 completion_tokens > 7（奇数上限被忽"
+                       "略，不按 7 截断；ct ≤ 7 为 max_token 生效——判失败）")
+
+    # --------------------- P25 补充：max_tokens=0（2 例，客户补充 2026-12-04）
+
+    @pytest.mark.jywl_agdc2_123
+    def test_31_p25_max_tokens_zero_chat(self, api_client, test_logger):
+        """P25 补充 [A 必改族] max_tokens=0（chat）——应 HTTP 400 且
+        错误信息含 "max_tokens must be at least 1"（客户补充 2026-
+        12-04：实测返回 200=缺陷复现；**本例响应信息需校验**——用
+        户指定，后续用例是否校验文案由用户逐例判定）。"""
+        fail: List[str] = []
+        payload = _payload_chat(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=0)
+        r = _send(api_client, "chat", payload, False)
+        test_logger.info(f"[P25 max_tokens=0 chat] HTTP {r['status']}, "
+                         f"响应截300={r['text'][:300]!r}")
+        _ok_400(fail, "P25 max_tokens=0 chat", r,
+                "——实测 200=缺陷复现，0 越下界应 400")
+        if r["status"] == 400:
+            if "max_tokens must be at least 1" not in r["text"]:
+                fail.append(
+                    "[P25 max_tokens=0 chat] HTTP 400 但错误信息未含 "
+                    "\"max_tokens must be at least 1\"（本例响应信息需"
+                    "校验——用户指定 2026-12-04），响应: "
+                    f"{r['text'][:300]}")
+        _finish("P25 max_tokens=0（chat）应 400 且文案含 at least 1",
+                fail, test_logger,
+                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
+                expect="HTTP 400 且错误信息含 \"max_tokens must be at "
+                       "least 1\"（本例校验响应信息——用户指定；实测 200"
+                       "=缺陷复现）")
+
+    @pytest.mark.jywl_agdc2_123
+    def test_32_p25_max_tokens_zero_messages(self, api_client, test_logger):
+        """P25 补充 [A 必改族] max_tokens=0（messages）——应 HTTP
+        400 且错误信息含 max_tokens 字段名（Anthropic 协议 max_tokens
+        为必填字段、下限 1；字段名级文案校验——具体措辞随协议/网关
+        可能不同，仅字段名硬断言、全文留证）。"""
+        fail: List[str] = []
+        payload = _payload_messages(
+            api_client,
+            [{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=0)
+        r = _send(api_client, "anthropic", payload, False)
+        test_logger.info(f"[P25 max_tokens=0 messages] HTTP {r['status']},"
+                         f" 响应截300={r['text'][:300]!r}")
+        _ok_400(fail, "P25 max_tokens=0 messages", r,
+                "——必填字段 0 越下界应 400")
+        if r["status"] == 400:
+            if "max_tokens" not in r["text"]:
+                fail.append(
+                    "[P25 max_tokens=0 messages] HTTP 400 但错误信息未含 "
+                    "max_tokens 字段名（字段名级文案校验——用户指定本例校"
+                    "验），响应: "
+                    f"{r['text'][:300]}")
+        _finish("P25 max_tokens=0（messages）应 400 且文案含字段名",
+                fail, test_logger,
+                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
+                expect="HTTP 400 且错误信息含 max_tokens 字段名（Anthropic "
+                       "必填字段 0 越下界；字段名级文案校验，全文留证）")
 
     # --------------------------------------- P31 缓存写法矩阵（8 例）
 
@@ -1230,67 +1341,6 @@ class TestJywlAGDC2_123:
         _finish("P38 max_output_tokens 应回显 777", fail, test_logger,
                 ref="AGDC2-123 P38 响应参数回显（C 建议，判据=拟定）",
                 expect="HTTP 200 且响应顶层 max_output_tokens == 777")
-
-    # --------------------- P25 补充：max_tokens=0（2 例，客户补充 2026-12-04）
-
-    @pytest.mark.jywl_agdc2_123
-    def test_31_p25_max_tokens_zero_chat(self, api_client, test_logger):
-        """P25 补充 [A 必改族] max_tokens=0（chat）——应 HTTP 400 且
-        错误信息含 "max_tokens must be at least 1"（客户补充 2026-
-        12-04：实测返回 200=缺陷复现；**本例响应信息需校验**——用
-        户指定，后续用例是否校验文案由用户逐例判定）。"""
-        fail: List[str] = []
-        payload = _payload_chat(
-            api_client,
-            [{"role": "user", "content": "Reply with exactly: OK"}],
-            max_tokens=0)
-        r = _send(api_client, "chat", payload, False)
-        test_logger.info(f"[P25 max_tokens=0 chat] HTTP {r['status']}, "
-                         f"响应截300={r['text'][:300]!r}")
-        _ok_400(fail, "P25 max_tokens=0 chat", r,
-                "——实测 200=缺陷复现，0 越下界应 400")
-        if r["status"] == 400:
-            if "max_tokens must be at least 1" not in r["text"]:
-                fail.append(
-                    "[P25 max_tokens=0 chat] HTTP 400 但错误信息未含 "
-                    "\"max_tokens must be at least 1\"（本例响应信息需"
-                    "校验——用户指定 2026-12-04），响应: "
-                    f"{r['text'][:300]}")
-        _finish("P25 max_tokens=0（chat）应 400 且文案含 at least 1",
-                fail, test_logger,
-                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
-                expect="HTTP 400 且错误信息含 \"max_tokens must be at "
-                       "least 1\"（本例校验响应信息——用户指定；实测 200"
-                       "=缺陷复现）")
-
-    @pytest.mark.jywl_agdc2_123
-    def test_32_p25_max_tokens_zero_messages(self, api_client, test_logger):
-        """P25 补充 [A 必改族] max_tokens=0（messages）——应 HTTP
-        400 且错误信息含 max_tokens 字段名（Anthropic 协议 max_tokens
-        为必填字段、下限 1；字段名级文案校验——具体措辞随协议/网关
-        可能不同，仅字段名硬断言、全文留证）。"""
-        fail: List[str] = []
-        payload = _payload_messages(
-            api_client,
-            [{"role": "user", "content": "Reply with exactly: OK"}],
-            max_tokens=0)
-        r = _send(api_client, "anthropic", payload, False)
-        test_logger.info(f"[P25 max_tokens=0 messages] HTTP {r['status']},"
-                         f" 响应截300={r['text'][:300]!r}")
-        _ok_400(fail, "P25 max_tokens=0 messages", r,
-                "——必填字段 0 越下界应 400")
-        if r["status"] == 400:
-            if "max_tokens" not in r["text"]:
-                fail.append(
-                    "[P25 max_tokens=0 messages] HTTP 400 但错误信息未含 "
-                    "max_tokens 字段名（字段名级文案校验——用户指定本例校"
-                    "验），响应: "
-                    f"{r['text'][:300]}")
-        _finish("P25 max_tokens=0（messages）应 400 且文案含字段名",
-                fail, test_logger,
-                ref="AGDC2-123 P25 补充（客户补充 2026-12-04）",
-                expect="HTTP 400 且错误信息含 max_tokens 字段名（Anthropic "
-                       "必填字段 0 越下界；字段名级文案校验，全文留证）")
 
     # ----------------- 客户补充 2026-12-07：n=0 拒绝 / input_file PDF
     # 附件拒绝 / 输入 Token 官基比对（3 例；用例名不带 pXX——用户指定）

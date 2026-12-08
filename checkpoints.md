@@ -4,7 +4,7 @@
 
 ---
 
-## 一、测试点总览（9 大类 × 154 个测试点）
+## 一、测试点总览（9 大类 × 155 个测试点）
 
 ### 分类概览
 
@@ -255,6 +255,7 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1  |
 | K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2  |
 | K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1  |
+| K69 | 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147） | 覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵 | 场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含 "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾汇总断言；KimiK31 | P1  |
 
 
 ---
@@ -292,7 +293,7 @@ K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 S2/S3/S4 历史被吞无从复述=多轮变体缺陷复现）；严格相等与
 reasoning_content 留观察。
 
-### P1（选测，63 项）
+### P1（选测，64 项）
 
 ```
 A6, A7, A9-A12              基础推理 6 项
@@ -303,7 +304,7 @@ E2, E5-E8                   稳定性 5 项
 F2, F5                      API 兼容 2 项
 G2, G3, G10, G11            Chat Completions API 质量评估 4 项
 H1, H2, H4, H5, H6, H7      clear_thinking 参数行为 6 项
-K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60, K64, K65, K66, K68   反馈问题验证 21 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察）/response_consistency 输入 Token 官基比对（渠道计数漂移，100 次串行）/短请求输入 Token 逐条官基比对（渠道计数漂移，12 条）/700K/1M 级超长上下文输入支持与实测标定/Responses developer 角色不支持返回 400 参数错误，按客户工单/经重要性重划 P1；K64/K65 于 2026-12-04 追加，K66 于 2026-12-07 追加，K68 于 2026-12-08 追加）
+K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60, K64, K65, K66, K68, K69   反馈问题验证 22 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察）/response_consistency 输入 Token 官基比对（渠道计数漂移，100 次串行）/短请求输入 Token 逐条官基比对（渠道计数漂移，12 条）/700K/1M 级超长上下文输入支持与实测标定/Responses developer 角色不支持返回 400 参数错误/非法 tool_choice.type 与指定函数思考开关矩阵，按客户工单/经重要性重划 P1；K64/K65 于 2026-12-04 追加，K66 于 2026-12-07 追加，K68 于 2026-12-08 追加，K69 于 2026-12-08 追加）
 ```
 
 ### P2（低优，18 项）

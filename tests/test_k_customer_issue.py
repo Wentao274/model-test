@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1503,6 +1503,16 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布
   且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅
   告警观察。若未来 developer→system 兼容 200，应另行评审调整预期。
   KimiK31。无新增数据文件。
+- K69: 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147）
+  [P1]
+  场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：
+  Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含
+  "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：
+  Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，
+  Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、
+  max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），
+  user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾
+  汇总断言。KimiK31。无新增数据文件。
 """
 
 import base64
@@ -19850,4 +19860,256 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: Responses 首条 developer 消息按 400 "
             "参数错误明确拒绝，未再包装为 500"
+        )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p1
+    def test_tool_choice_specified_function_thinking_matrix_agdc2_147(
+            self, api_client: ModelAPIClient, test_logger):
+        """K69 [P1]: 客户问题 - 非法 tool_choice.type 与指定函数思考
+        开关矩阵核验（工单 AGDC2-147）
+
+        场景 A（原 verify_tools_k31.py，当前 test_k 未覆盖）：Messages
+        tool_choice={"type":"bogus_type","name":"get_weather"} +
+        thinking enabled，官方应 400。
+        场景 B（指定函数+思考开启）：Chat/Messages/Responses 均应 400，
+        错误含 "tool_choice 'specified' is incompatible with thinking
+        enabled"。
+        场景 C（指定函数+思考关闭）：Chat/Messages 应 200 且调用
+        get_weather、无思考输出；Responses 按产品经理纠正后的 image6
+        实证应 400（disabled 被忽略，指定函数仍触发 incompatibility）。
+
+        请求按协议映射：Chat tool_choice={"type":"function","function":
+        {"name":"get_weather"}}；Messages tool_choice={"type":"tool",
+        "name":"get_weather"}；Responses 使用 Chat 同款 function 对象及
+        max_output_tokens=512。tools 仅 get_weather（input_schema city
+        必填），user「北京今天天气如何？」；max_tokens=512、非流式，
+        model 环境注入，其余参数不注入。
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. A：HTTP 400 且错误信息非空；
+        2. B：三协议均 HTTP 400 且错误信息含指定 incompatibility 文案；
+        3. C-chat：HTTP 200+tool_calls 非空且首调 get_weather，
+           reasoning_content 空、reasoning_tokens∈{None,0}；
+        4. C-messages：HTTP 200+tool_use 非空且首个 name=get_weather，
+           无 thinking 块、thinking_tokens∈{None,0}；
+        5. C-responses：HTTP 400 且错误信息含指定 incompatibility 文案。
+        错误全文留证，不以其他文案为判据。KimiK31。无新增数据文件。
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - 非法 tool_choice.type 与指定函数思考"
+            "开关矩阵核验（工单 AGDC2-147：A 非法类型/B 指定开启/C 指定关闭，"
+            "Responses 按 image6 400）==="
+        )
+
+        failures: List[str] = []
+        schema = {"type": "object",
+                  "properties": {"city": {"type": "string"}},
+                  "required": ["city"]}
+        tool_chat = {"type": "function", "function": {
+            "name": "get_weather", "description": "查天气",
+            "parameters": schema}}
+        tool_messages = {"name": "get_weather", "description": "查天气",
+                         "input_schema": schema}
+        choice_chat = {"type": "function", "function": {"name": "get_weather"}}
+        choice_messages = {"type": "tool", "name": "get_weather"}
+
+        def post(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+            headers: Dict[str, Any] = {"Content-Type": "application/json"}
+            if endpoint == "anthropic":
+                headers["anthropic-version"] = "2023-06-01"
+                if api_client.api_key:
+                    headers["x-api-key"] = api_client.api_key
+                url = f"{api_client.base_url}/anthropic/v1/messages"
+            else:
+                if api_client.api_key:
+                    headers["Authorization"] = f"Bearer {api_client.api_key}"
+                url = f"{api_client.api_prefix}/{endpoint}"
+            if endpoint == "anthropic":
+                messages = payload["messages"]
+            elif endpoint == "responses":
+                messages = payload["input"]
+            else:
+                messages = payload["messages"]
+            TestLogger.log_request(
+                test_logger, messages,
+                {"endpoint": "/" + endpoint, "stream": False,
+                 "scene": "K69 " + payload.pop("_scene")})
+            started = time.time()
+            try:
+                response = api_client.session.post(
+                    url, json=payload, headers=headers, timeout=60)
+            except requests.RequestException as exc:
+                return {"status": None, "error": str(exc), "text": str(exc)}
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+            return {"status": response.status_code, "text": response.text,
+                    "data": data, "elapsed": time.time() - started}
+
+        def error_message(result: Dict[str, Any]) -> str:
+            data = result.get("data")
+            if not isinstance(data, dict):
+                return ""
+            error = data.get("error")
+            if isinstance(error, dict):
+                return str(error.get("message") or "")
+            return str(data.get("message") or data.get("detail") or "")
+
+        def expect_400(result: Dict[str, Any], tag: str,
+                       exact: bool = False) -> None:
+            if result.get("error"):
+                failures.append(f"[K69 {tag}] 请求异常: {result['error']}")
+                return
+            if result["status"] != 400:
+                failures.append(f"[K69 {tag}] HTTP {result['status']}（应 400），"
+                                f"响应截400={result['text'][:400]!r}")
+                return
+            message = error_message(result)
+            if not message.strip():
+                failures.append(f"[K69 {tag}] HTTP 400 但错误信息为空")
+            elif exact and ("tool_choice 'specified' is incompatible with "
+                            "thinking enabled" not in message):
+                failures.append(f"[K69 {tag}] 错误未含 incompatibility 文案: "
+                                f"{message}")
+
+        # A：非法 tool_choice.type（Messages 单协议）
+        payload = {
+            "model": api_client.model_name, "max_tokens": 512,
+            "messages": [{"role": "user", "content": "北京今天天气如何？"}],
+            "tools": [tool_messages],
+            "tool_choice": {"type": "bogus_type", "name": "get_weather"},
+            "thinking": {"type": "enabled"},
+            "_scene": "A 非法 tool_choice.type",
+        }
+        expect_400(post("anthropic", payload), "A 非法 tool_choice.type")
+
+        # B：指定函数 + 思考开启（三协议）
+        for endpoint in ("chat/completions", "anthropic", "responses"):
+            if endpoint == "anthropic":
+                payload = {
+                    "model": api_client.model_name, "max_tokens": 512,
+                    "messages": [{"role": "user", "content": "北京今天天气如何？"}],
+                    "tools": [tool_messages], "tool_choice": choice_messages,
+                    "thinking": {"type": "enabled"},
+                    "_scene": "B 指定函数+思考开启",
+                }
+            elif endpoint == "chat/completions":
+                payload = {
+                    "model": api_client.model_name, "max_tokens": 512,
+                    "messages": [{"role": "user", "content": "北京今天天气如何？"}],
+                    "tools": [tool_chat], "tool_choice": choice_chat,
+                    "thinking": {"type": "enabled"},
+                    "_scene": "B 指定函数+思考开启",
+                }
+            else:
+                payload = {
+                    "model": api_client.model_name, "max_output_tokens": 512,
+                    "input": [{"role": "user", "content": [
+                        {"type": "input_text", "text": "北京今天天气如何？"}]}],
+                    "tools": [tool_chat], "tool_choice": choice_chat,
+                    "thinking": {"type": "enabled"},
+                    "_scene": "B 指定函数+思考开启",
+                }
+            expect_400(post(endpoint, payload), f"B {endpoint}", exact=True)
+
+        # C-chat/messages：指定函数 + 思考关闭，应 200 且调用并无思考
+        for endpoint in ("chat/completions", "anthropic"):
+            if endpoint == "chat/completions":
+                payload = {
+                    "model": api_client.model_name, "max_tokens": 512,
+                    "messages": [{"role": "user", "content": "北京今天天气如何？"}],
+                    "tools": [tool_chat], "tool_choice": choice_chat,
+                    "thinking": {"type": "disabled"},
+                    "_scene": "C 指定函数+思考关闭",
+                }
+            else:
+                payload = {
+                    "model": api_client.model_name, "max_tokens": 512,
+                    "messages": [{"role": "user", "content": "北京今天天气如何？"}],
+                    "tools": [tool_messages], "tool_choice": choice_messages,
+                    "thinking": {"type": "disabled"},
+                    "_scene": "C 指定函数+思考关闭",
+                }
+            result = post(endpoint, payload)
+            if result.get("error"):
+                failures.append(f"[K69 C {endpoint}] 请求异常: {result['error']}")
+                continue
+            if result["status"] != 200:
+                failures.append(f"[K69 C {endpoint}] HTTP {result['status']}（应 "
+                                f"200），响应截400={result['text'][:400]!r}")
+                continue
+            data = result["data"] or {}
+            if endpoint == "chat/completions":
+                choices = data.get("choices") or []
+                message = (choices[0].get("message") if choices else {}) or {}
+                calls = message.get("tool_calls") or []
+                if not calls:
+                    failures.append("[K69 C chat] 未返回 tool_calls（应调用 "
+                                    "get_weather）")
+                else:
+                    name = ((calls[0].get("function") or {}).get("name"))
+                    if name != "get_weather":
+                        failures.append(f"[K69 C chat] 首调工具={name!r}（应 "
+                                        f"get_weather）")
+                if message.get("reasoning_content"):
+                    failures.append("[K69 C chat] 思考关闭仍输出 "
+                                    "reasoning_content")
+                details = (data.get("usage") or {}).get(
+                    "completion_tokens_details") or {}
+                rt = details.get("reasoning_tokens")
+                if rt not in (None, 0):
+                    failures.append(f"[K69 C chat] 思考关闭但 reasoning_tokens="
+                                    f"{rt!r}（应 0/缺失）")
+            else:
+                blocks = data.get("content") or []
+                uses = [b for b in blocks if isinstance(b, dict)
+                        and b.get("type") == "tool_use"]
+                if not uses:
+                    failures.append("[K69 C messages] 未返回 tool_use（应调用 "
+                                    "get_weather）")
+                else:
+                    name = uses[0].get("name")
+                    if name != "get_weather":
+                        failures.append(f"[K69 C messages] 首调工具={name!r}（应 "
+                                        f"get_weather）")
+                thinking_blocks = [b for b in blocks if isinstance(b, dict)
+                                   and b.get("type") == "thinking"
+                                   and b.get("thinking")]
+                if thinking_blocks:
+                    failures.append("[K69 C messages] 思考关闭仍输出 thinking 块")
+                details = (data.get("usage") or {}).get(
+                    "output_tokens_details") or {}
+                tt = details.get("thinking_tokens")
+                if tt not in (None, 0):
+                    failures.append(f"[K69 C messages] 思考关闭但 "
+                                    f"thinking_tokens={tt!r}（应 0/缺失）")
+
+        # C-responses：指定函数 + 思考关闭，按 image6 应 400
+        payload = {
+            "model": api_client.model_name, "max_output_tokens": 512,
+            "input": [{"role": "user", "content": [
+                {"type": "input_text", "text": "北京今天天气如何？"}]}],
+            "tools": [tool_chat], "tool_choice": choice_chat,
+            "thinking": {"type": "disabled"},
+            "_scene": "C 指定函数+思考关闭（Responses）",
+        }
+        expect_400(post("responses", payload), "C responses", exact=True)
+
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K69 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: A 非法类型 400、B 指定开启 400、"
+            "C chat/messages 200 无思考、C Responses 400 均符合官号行为"
         )

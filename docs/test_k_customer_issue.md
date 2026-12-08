@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K68
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K69
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68 为 P1，K33/K34、K67 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -115,6 +115,7 @@
 | K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
 | K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
 | K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1 |
+| K69 | 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147） | 覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵 | 场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含 "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾汇总断言；KimiK31 | P1 |
 
 
 ## 运行方式
@@ -5220,4 +5221,45 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为错误映射缺陷复现：修复前预期 500 FAIL，修复后 400 PASS。
 - 不扩展 Chat 直发或其他角色场景，严格对应原始日志的 Responses 入口与首条 developer 消息。
 - 无新增数据文件；单发 60s 超时。
+
+### test_tool_choice_specified_function_thinking_matrix_agdc2_147 (K69)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_tool_choice_specified_function_thinking_matrix_agdc2_147`
+- **优先级**：P1（用户确认——协议兼容与错误映射）
+- **marker**：`k_customer_issue` / `KimiK31` / `p1`
+- **协议**：Chat Completions / Anthropic Messages / Responses（非流式）
+- **工单号**：AGDC2-147（拼接于方法名）
+
+**背景**：`verify_tools_k31.py` 列出 A/B/C 三场景。A 为非法 `tool_choice.type`，此前 test_k 未覆盖；B 为指定 get_weather+思考开启，三协议均官方 400；C 为指定 get_weather+思考关闭，Chat/Messages 官方 200 无思考输出，Responses 按产品经理纠正后的 image6 也应 400，不能因为 disabled 被忽略而放行。
+
+**请求构造**：
+- A：`tool_choice={"type":"bogus_type","name":"get_weather"}` + `thinking.enabled`，Messages 单发。
+- B：Chat 使用 `{"type":"function","function":{"name":"get_weather"}}`，Messages 使用 `{"type":"tool","name":"get_weather"}`，Responses 使用 Chat 同款 function 对象；均 `thinking.enabled`。
+- C：与 B 相同指定函数选择器，仅把 thinking 改为 `disabled`。
+- tools 仅 get_weather（`input_schema`/`parameters` 均要求 city），user 为「北京今天天气如何？」；Chat/Messages `max_tokens=512`，Responses `max_output_tokens=512`，非流式；model 环境注入，其余参数不注入。
+
+**断言**（软收集末尾汇总断言——任一失败即 FAIL）：
+1. A：HTTP 400 且错误信息非空；
+2. B：三协议均 HTTP 400，且错误信息含 `tool_choice 'specified' is incompatible with thinking enabled`；
+3. C-chat：HTTP 200、tool_calls 非空且首调 get_weather，`reasoning_content` 为空、`reasoning_tokens ∈ {None,0}`；
+4. C-messages：HTTP 200、tool_use 非空且首个 name=get_weather，无 thinking 内容块、`thinking_tokens ∈ {None,0}`；
+5. C-responses：按纠正后的 image6，HTTP 400 且含同一 incompatibility 文案。
+
+**判定矩阵**：
+- A 非法类型被 200 放行 → FAIL；
+- B 指定函数+开启未返回 400 → FAIL；
+- C chat/messages 未调用 get_weather 或仍输出思考 → FAIL；
+- C Responses 未返回 400 → FAIL；
+- 全部场景符合预期 → PASS。
+
+**设计决策记录**：
+- **A 纳入而非复用 K63**：K63 仅验证合法 allowed_tools 子集，bogus_type 属于独立非法选择器场景，必须新增覆盖。
+- **协议字段不混用**：Anthropic 用 `tool`，Chat/Responses 用 `function`，避免把 Messages 选择器误发到其他协议造成假阴性。
+- **Responses C 按纠正后的 400**：disabled 被忽略时，指定函数与 thinking enabled 的不兼容仍存在，不能按产品旧文字“200 无思考”放行。
+- **C 同时核调用与无思考**：200 不仅要求状态正确，还必须确认 get_weather 被调用且 reasoning 字段/计数为空或 0，避免“200 但未按指定函数执行”的误判。
+
+**注意事项**：
+- 本用例为单用例矩阵，A/B/C 共 8 个请求步骤，软收集后统一收口；不会直接运行 `verify_tools_k31.py`。
+- B 与 C-responses 的 incompatibility 文案是硬断言，其余错误文案仅留证不判。
+- 无新增数据文件；所有请求均非流式，单发 60s 超时。
 

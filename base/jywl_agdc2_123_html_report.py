@@ -252,7 +252,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 <div class="metric"><b>{overall}</b></div>
 </div>
 <p>本次共包含 {total} 个未通过节点回放用例（P25 错误语义与 max_token
-兼容规则 / P31 缓存写法矩阵 / P33 message_start 一致性 / P35 尾部变
+兼容规则（含奇数及非法类型忽略） / P31 缓存写法矩阵 / P33 message_start 一致性 / P35 尾部变
 化矩阵 / P38 响应参数回显 / 客户补充 n=0 拒绝、input_file PDF 附件
 拒绝、输入 Token 官基比对；P09 思考参数已由 KT 套件闭环不重复覆
 盖）；其中 {passed} 个通过、{failed} 个未通过。</p>
@@ -286,8 +286,8 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         "",
         f"本次共包含 {total} 个未通过节点回放用例（P25/P31/P33/P35/P38 "
         f"五节全覆盖 + 客户补充 n=0 拒绝、input_file PDF 附件拒绝、输入"
-        f" Token 官基比对，P09 已由 KT 套件闭环不重复覆盖）；其中 "
-        f"{passed} 个通过、{failed} 个未通过。",
+        f" Token 官基比对、max_token 奇数与非法类型忽略，P09 已由 KT 套件"
+        f"闭环不重复覆盖）；其中 {passed} 个通过、{failed} 个未通过。",
         "",
         "## 未通过用例",
         "",

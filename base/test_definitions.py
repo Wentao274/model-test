@@ -2333,6 +2333,22 @@ TEST_CATEGORIES = {
                 "P1",
                 "Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空",
             ),
+            (
+                "K69",
+                "非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147）",
+                "场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；"
+                "场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 "
+                "400 且错误含 \"tool_choice 'specified' is incompatible with "
+                "thinking enabled\"；场景 C：Chat/Messages 指定函数+disabled 应 "
+                "200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 "
+                "应 400 同文案。请求按协议映射 function/tool、max_tokens/"
+                "max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），"
+                "user「北京今天天气如何？」；model 环境注入，其余参数不注入；"
+                "软收集末尾汇总断言。KimiK31。无新增数据文件",
+                "tool_choice_specified_function_thinking_matrix_agdc2_147",
+                "P1",
+                "覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵",
+            ),
         ],
     },
 }

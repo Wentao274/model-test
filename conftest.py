@@ -964,7 +964,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "jywl_agdc2_123: JW类测试 - 界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放 35 用例（P25 错误语义与 max_token 兼容规则与 max_tokens=0 双协议/P31 缓存写法矩阵/P33 message_start 一致性/P35 尾部变化矩阵/P38 响应参数回显/客户补充 n=0 拒绝与 input_file PDF 附件拒绝与输入 Token 官基比对；P09 思考参数已由 KT 套件闭环不重复覆盖）",
+        "jywl_agdc2_123: JW类测试 - 界云网络工单 AGDC2-123 kimi-k3.1-pro 未通过节点回放 36 用例（P25 错误语义与 max_token 兼容规则含奇数与非法类型忽略及 max_tokens=0 双协议/P31 缓存写法矩阵/P33 message_start 一致性/P35 尾部变化矩阵/P38 响应参数回显/客户补充 n=0 拒绝与 input_file PDF 附件拒绝与输入 Token 官基比对；P09 思考参数已由 KT 套件闭环不重复覆盖）",
     )
     config.addinivalue_line(
         "markers",
