@@ -65,6 +65,22 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
   头存在且≥0（K54/K58 实测形态——只写所求档时另一档为 0 属正常，
   _stream_write_header_check；此前「双头均>0」为自行加严，已对齐）。
 
+思考预期复核（用户指定 2026-12-09）：原 Markdown 有明确预期的
+断言保持不变（含 idx15/18/37 及既有负向矩阵），仅将反推预期与
+AGDC2-114 官方规则对齐：
+- idx42 默认请求与 low 档按 M1/原生档位应思考；请求3/4 嵌套
+  reasoning.effort 非官方 M6 顶层字段路径，仅观察、不推断开/关；
+- idx45 请求2 原生 reasoning.effort=none 应 400（R7），其余默认/
+  low 档仍按开启思考；
+- idx47 请求1 原生 effort=none、请求2 summary=none 均 400（R7/
+  R18）；请求3 enable_thinking=false 被忽略并开启（R19），请求4
+  disabled 被忽略并开启（R5），不得误改为关闭；
+- idx44 请求1/2 嵌套 reasoning.effort 非官方 M6 顶层字段路径，仅
+  观察、不推断开/关；请求3/4 原生 none 无思考（M7），请求5/6 auto
+  按 2026-12-09 官号与供应商实测无思考，请求7/8 显式 enabled 优先
+  有思考（M3），请求9/10 disabled 无思考（M5）；专用处理器
+  _kind_messages_thinking_align 取代统一“必须有思考”的反推断言。
+
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
 shjb_k31_records.json（alluredir 同级）并由
@@ -115,8 +131,14 @@ _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时�
 #   400）；
 # - idx37 请求1-5：官号不支持 required/none/非法/指定函数（矩阵预期
 #   400）。
+# - idx45 请求2：Responses 原生 reasoning.effort=none 参数级拒绝
+#   （AGDC2-114 R7 官方预期 400）；
+# - idx47 请求1-2：Responses 原生 reasoning.effort=none、
+#   reasoning.summary=none 均参数级拒绝（AGDC2-114 R7/R18 官方预期
+#   400）。
 _EXPECTED_400_REQUESTS = {
     3: {3}, 15: {5}, 27: {2, 4}, 31: {5, 6, 7, 8}, 37: {1, 2, 3, 4, 5},
+    45: {2}, 47: {1, 2},
 }
 # 正文可为空的用例（原文实测小 max_tokens 截断、正文为空仍判通过——
 # 断言 finish=length，见 _kind_finish_length）
@@ -651,6 +673,19 @@ def _kind_thinking_switch(case, results, fail):
         if r["status"] != 200:
             continue  # 基础断言已记录，不重复追加
         want = _thinking_param(payload)
+        # Responses 原生 reasoning.effort=none（R7）必须 400，不能只
+        # 依赖 _EXPECTED_400_REQUESTS 的“允许 400”豁免。
+        if case["idx"] == 45 and n == 2 and r["status"] == 200:
+            fail.append("请求2 原生 reasoning.effort=none 应 400，实际 200"
+                        "（AGDC2-114 R7——缺陷复现）")
+            continue
+        # AGDC2-114：默认开启（M1/R1）及 low 档均应思考；嵌套
+        # reasoning.effort 非官方字段路径不推断（idx42 请求3/4），
+        # Responses 原生 none（idx45 请求2）由 expected400 收口。
+        expected_on = ({1, 2, 5, 6} if case["idx"] == 42
+                       else {1, 3} if case["idx"] == 45 else set())
+        if n in expected_on:
+            want = True
         got = _thinking_present(r)
         if want is True and not got:
             fail.append("请求%d 开启思考但响应无思考（thinking/reasoning 缺失"
@@ -668,6 +703,50 @@ def _kind_thinking_effort(case, results, fail):
         if not _thinking_present(r):
             fail.append("请求%d 思考强度档响应无思考（参数能力不支持"
                         "——缺陷复现）" % n)
+
+
+def _kind_messages_thinking_align(case, results, fail):
+    """idx44：按 AGDC2-114 官方规则重审反推预期（2026-12-09）。
+
+    请求1/2 的嵌套 reasoning.effort 不属于官方 M6 顶层
+    reasoning_effort 字段路径，仅保留基础响应断言，不推断开/关；
+    请求3/4 output_config.effort=none（M7）、请求9/10 disabled（M5）
+    应 200 无思考；请求5/6 auto 按 2026-12-09 官号与供应商实测应
+    200 无思考；请求7/8 enabled+原生 none（M3）应 200 有思考。
+    """
+    expected_off = {3, 4, 5, 6, 9, 10}
+    expected_on = {7, 8}
+    for n, r in enumerate(results, 1):
+        if not _a_not_403(fail, f"请求{n}", r):
+            continue
+        if r["status"] != 200:
+            continue  # 非 200 已由基础断言处理，不重复追加
+        got = _thinking_present(r)
+        if n in expected_off and got:
+            fail.append("请求%d 按官方规则应无思考，但响应含 thinking/"
+                        "reasoning（缺陷复现）" % n)
+        if n in expected_on and not got:
+            fail.append("请求%d 显式 enabled 应优先于原生 none 并产生思考，"
+                        "但响应无思考（AGDC2-114 M3——缺陷复现）" % n)
+
+
+def _kind_responses_thinking_align(case, results, fail):
+    """idx47：Responses 官方 R7/R18/R19/R5 逐请求预期。"""
+    for n, r in enumerate(results, 1):
+        if not _a_not_403(fail, f"请求{n}", r):
+            continue
+        if n in (1, 2):
+            if r["status"] == 200:
+                fail.append("请求%d 原生 reasoning effort/summary=none 应 400，"
+                            "实际 200（AGDC2-114 R7/R18——缺陷复现）" % n)
+            continue
+        if r["status"] != 200:
+            continue
+        # 请求3 enable_thinking=false（R19）与请求4 disabled（R5）均被
+        # 官方忽略并照常开启思考，不能误判为关闭。
+        if not _thinking_present(r):
+            fail.append("请求%d enable_thinking=false/disabled 被忽略后应照常"
+                        "思考，但响应无思考（R19/R5——缺陷复现）" % n)
 
 
 def _kind_tool_loop(case, results, fail):
@@ -877,7 +956,7 @@ def _post_for(case):
         37: _kind_tool_choice_matrix,
         42: _kind_thinking_switch, 45: _kind_thinking_switch,
         43: _kind_thinking_effort, 46: _kind_thinking_effort,
-        44: _kind_thinking_effort, 47: _kind_thinking_effort,
+        44: _kind_messages_thinking_align, 47: _kind_responses_thinking_align,
         30: _kind_tool_loop, 36: _kind_tool_loop,
         31: _kind_messages_tool_loop,
         12: _kind_thinking_effort,

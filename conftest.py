@@ -976,7 +976,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "kimi_thinking_agdc2_114: KT类测试 - Kimi K3.1 思考模式规则核验 AGDC2-114 48 用例（开发使用说明 4 条款×Chat/Messages/Responses 三接口全交叉：开启/关闭/档位/温度契约正向断言）",
+        "kimi_thinking_agdc2_114: KT类测试 - Kimi K3.1 思考模式规则核验 AGDC2-114 66 用例（开发使用说明 4 条款×Chat/Messages/Responses 三接口全交叉：开启/关闭/档位/温度契约正向断言；Messages thinking.type=auto 双端实测 200 无思考）",
     )
     config.addinivalue_line(
         "markers",

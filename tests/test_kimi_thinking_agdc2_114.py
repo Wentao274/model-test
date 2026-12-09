@@ -1,4 +1,4 @@
-"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（65 用例）。
+"""AGDC2-114 Kimi K3.1 思考模式规则核验套件（66 用例）。
 
 来源：开发同步《Kimi K3.1 思考模式使用说明》（2026-12-01，K3 同规则，
 用户指定建套），适用于 Chat Completions（/v1/chat/completions）、
@@ -17,7 +17,7 @@ Messages（/anthropic/v1/messages）与 Responses（/v1/responses）：
    思考只接受 1.0，关闭思考只接受 0.6；温度与最终思考模式不匹配，
    或档位非法，均返回 HTTP 400。
 
-用例矩阵（65 = Chat 29 + Messages 17 + Responses 19）：4 条款 × 3
+用例矩阵（66 = Chat 29 + Messages 18 + Responses 19）：4 条款 × 3
 接口全交叉 + 每接口「默认模式温度变体」2 例 + AGDC2-130 官号对齐
 6 例（C15-C18/R18-R19）+ engineering 未覆盖场景补充 11 例
 （C19-C29，见文末修订段）。除 C27-C29 为流式外均为非流式单请求。
@@ -91,6 +91,12 @@ engineering 未覆盖场景补充（2026-12-07，engineering 套件思考模式
   分片序号、finish、usage）+ _eval_check 锚点断言（prompt_tokens_eq/
   content_contains(_all)/finish_eq/reasoning_before_content/
   usage_present/content_present）。
+
+Messages auto 双端实测补充（2026-12-09，M18）：官号 kimi-k3.1-pro
+与供应商 kimi-k3.1 对 `thinking.type=auto` 均返回 HTTP 200、
+content 仅 `text="好"`，无 thinking 块及思考 Token 字段。按双端实测
+断言 200 + 正文含“好” + 无思考；Chat 的 auto=400 规则不外推到
+Messages。
 
 Jenkins：仅 marker 执行（不进 SPECIFIC_TEST，用户指定 2026-12-01）。
 报告构造同 cxkj 套件口径（用户指定 2026-12-01）：全量请求录制
@@ -590,6 +596,20 @@ _CASES: List[Dict[str, Any]] = [
      "params": {"temperature": 0.6},
      "mode": "on",
      "expect": "HTTP 200 且有思考输出（官号实测 2026-12-03：Messages 端不强制温度契约——默认开启+0.6 照常开启）"},
+    {"cid": "M18", "rule": "双端实测·Messages auto 不强制思考",
+     "title": "thinking.type=auto（官号/供应商均 200 无思考）",
+     "protocol": "anthropic", "path": "/anthropic/v1/messages",
+     "messages": [{"role": "user", "content": "只回复：好"}],
+     "params": {"thinking": {"type": "auto"}, "stream": False},
+     "mode": "off",
+     "checks": [
+         {"kind": "content_contains", "value": "好",
+          "name": "正文含“好”（官号与供应商实测均仅 text='好'）"},
+     ],
+     "expect": "HTTP 200 且正文含“好”、无思考输出（2026-12-09 官号 "
+                "kimi-k3.1-pro 与供应商 kimi-k3.1 实测：content 仅 "
+                "text='好'，无 thinking 块及思考 Token 字段；auto 不强制"
+                "产生思考，Chat auto=400 规则不外推到 Messages）"},
     # -------- Responses（17）--------
     {"cid": "R1", "rule": "规则1 开启思考·默认开启",
      "title": "不带任何思考/温度参数（默认开启）",
@@ -857,7 +877,7 @@ _BY_CID: Dict[str, Dict[str, Any]] = {c["cid"]: c for c in _CASES}
 # ---------------------------------------------------------------- 套件类
 
 class TestKimiThinkingAGDC2_114:
-    """AGDC2-114 Kimi K3.1 思考模式规则核验（65 用例）。"""
+    """AGDC2-114 Kimi K3.1 思考模式规则核验（66 用例）。"""
 
     def _run_case(self, api_client, test_logger, cid: str) -> None:
         case = _BY_CID[cid]
@@ -1076,6 +1096,11 @@ class TestKimiThinkingAGDC2_114:
     def test_m17_default_mode_temp_0_6(self, api_client, test_logger):
         """[M17] 规则4·默认模式温度不匹配：默认开启+temperature=0.6 → 400。"""
         self._run_case(api_client, test_logger, "M17")
+
+    @pytest.mark.kimi_thinking_agdc2_114
+    def test_m18_thinking_type_auto(self, api_client, test_logger):
+        """[M18] 双端实测：Messages thinking.type=auto → 200 且正文含“好”、无思考。"""
+        self._run_case(api_client, test_logger, "M18")
 
     # -------- Responses（17）--------
 
