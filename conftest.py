@@ -712,6 +712,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.xgyj_agdc2_140)
         elif "test_shsh_" in item.nodeid:
             item.add_marker(pytest.mark.shsh_agdc2_139)
+        elif "test_cache_ttl" in item.nodeid:
+            item.add_marker(pytest.mark.cache_ttl)
         elif "test_video_understanding_" in item.nodeid:
             item.add_marker(pytest.mark.video_understanding_k31)
 
@@ -905,6 +907,15 @@ def pytest_collection_modifyitems(config, items):
     if not shsh_explicit:
         items[:] = [i for i in items if "test_shsh_agdc2_139" not in i.nodeid]
 
+    # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl 或命令行
+    # 显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL、本地
+    # -m cache_ttl/指定路径均属显式；不进 SPECIFIC_TEST）。
+    cache_ttl_explicit = "cache_ttl" in markexpr or any(
+        "test_cache_ttl" in str(a) for a in (config.args or [])
+    )
+    if not cache_ttl_explicit:
+        items[:] = [i for i in items if "test_cache_ttl" not in i.nodeid]
+
     # video_k31 套件（test_video_understanding_k31.py）默认排除口径
     # （用户指定 2026-12-02，同 cyts/sjtw 套件双保险）：无显式点名时不
     # 收集——仅当 -m 表达式含 video_understanding_k31 或命令行显式指定
@@ -1012,11 +1023,15 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "cache_ttl: 缓存 TTL 专项套件（94 个 AGDC2-75 报告检查项 + 7 个计时/隔离场景；5m/1h 命中、301s 失效、180s 续期、1h 过期、双 Key 租户隔离；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+    )
+    config.addinivalue_line(
+        "markers",
         "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 33 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+mountain 30s/water-15 5.2s 各 6 格式校验+抽帧定量/超预算全片减采样/观测指标探测；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",
-        "slow_ttl: 慢速 TTL 过期验证（等待约 5.5 分钟，-m 可排除）",
+        "slow_ttl: 慢速 TTL 过期验证（真实等待 TTL 边界/超期，含 5m/1h 长等待，-m 可排除）",
     )
     config.addinivalue_line("markers", "slow: 慢速测试")
     config.addinivalue_line("markers", "integration: 集成测试")
@@ -1679,6 +1694,47 @@ def _generate_shsh_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_cache_ttl_reports(terminalreporter, config, cfg, chip_name,
+                                model_name):
+    """缓存 TTL 专项报告：导出录制 JSON 并生成专属 HTML + 汇总 MD。
+
+    仅实际运行 test_cache_ttl 节点时生成；其他套件运行不导入该模块、
+    不产生 cache_ttl 输出。返回 (html_path, md_path)。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_cache_ttl")
+        for r in ran
+    ):
+        return None
+    from tests.test_cache_ttl import _RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)), "cache_ttl_records.json"
+    )
+    with open(records_path, "w", encoding="utf-8") as f:
+        json.dump(_RECORDER, f, ensure_ascii=False, indent=1)
+    from base.cache_ttl_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_sjtw_reports(terminalreporter, config, cfg, chip_name,
                            model_name):
     """世捷通网络 sjtw 套件报告：导出请求录制记录 JSON 并生成 HTML +
@@ -2184,6 +2240,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(f"数式 shsh 套件报告生成失败: {e}")
 
+    cache_ttl_report = None
+    try:
+        cache_ttl_report = _generate_cache_ttl_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"缓存 TTL 专项报告生成失败: {e}")
+
     sjtw_report = None
     try:
         sjtw_report = _generate_sjtw_reports(
@@ -2281,6 +2344,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "数式 shsh 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if cache_ttl_report:
+            html_path, md_path = cache_ttl_report
+            terminalreporter.write_sep("=", "缓存 TTL 专项测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if sjtw_report:
             html_path, md_path = sjtw_report
             terminalreporter.write_sep("=", "世捷通网络 sjtw 套件测试报告已生成")
@@ -2329,11 +2397,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or yqzl_report
                 or cxkj_report or cyts_report or xgyj_report or shsh_report
-                or shjb_k31_report or shjb_k3_report or kimi_thinking_report
-                or sjtw_report or jywl_report or weiy_report or panh_report
-                or pioy_report):
+                or cache_ttl_report or shjb_k31_report or shjb_k3_report
+                or kimi_thinking_report or sjtw_report or jywl_report
+                or weiy_report or panh_report or pioy_report):
             return
-        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/xgyj/shsh/shjb/kimi_thinking 且无采集
+        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底
 
     # 使用公共报告生成器 (保留原有的 Markdown 报告)

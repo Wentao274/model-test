@@ -2349,6 +2349,26 @@ TEST_CATEGORIES = {
                 "P1",
                 "覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵",
             ),
+            (
+                "K70",
+                "Responses 达到输出上限时终态必须为 response.incomplete（AGDC2-159）",
+                "客户原始长文请求实测 incomplete_details.reason=max_output_tokens，"
+                "证明输出预算截断而非正常写完。按 OpenAI Responses 协议与官 key "
+                "行为：response.status 应为 incomplete，终态事件应为 "
+                "response.incomplete；response.completed 只有正常写完才允许出现。"
+                "请求体按客户原文：input 单条 user 消息「请为社区图书馆写一份完整的"
+                "志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、"
+                "整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接"
+                "从第一章正文开始，不要用提纲或简短摘要代替全文。」；stream=true、"
+                "reasoning.effort=low、store=false、max_output_tokens=1024；model "
+                "环境注入，其余参数不注入。断言 HTTP 200、最后一个终态事件为 "
+                "response.incomplete、response.status=incomplete、"
+                "incomplete_details.reason=max_output_tokens；出现 "
+                "response.completed 即失败。GLM-5.3 专用。无新增数据文件",
+                "responses_incomplete_on_max_output_tokens_agdc2_159",
+                "P0",
+                "Responses 达到 max_output_tokens 时必须返回 response.incomplete，status=incomplete，且 incomplete_details.reason=max_output_tokens；不得出现 response.completed",
+            ),
         ],
     },
 }

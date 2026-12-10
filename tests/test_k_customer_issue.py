@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1513,6 +1513,20 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0（任何失败应阻断发布
   max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），
   user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾
   汇总断言。KimiK31。无新增数据文件。
+- K70: Responses 达到 max_output_tokens 时终态必须为 response.incomplete
+  （AGDC2-159）[P0]
+  客户原始长文请求实测 incomplete_details.reason=max_output_tokens，证明
+  输出预算截断而非正常写完。按 OpenAI Responses 协议与官 key 行为：
+  response.status 应为 incomplete，终态事件应为 response.incomplete；
+  response.completed 只有正常写完才允许出现。请求体按客户原文：input 单条
+  user 消息「请为社区图书馆写一份完整的志愿者培训手册，分为二十章，每章
+  至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、活动安排和日常
+  交接。使用自然、友好的语言，直接从第一章正文开始，不要用提纲或简短摘要
+  代替全文。」；stream=true、reasoning.effort=low、store=false、
+  max_output_tokens=1024；model 环境注入，其余参数不注入。断言 HTTP 200、
+  最后一个终态事件为 response.incomplete、response.status=incomplete、
+  incomplete_details.reason=max_output_tokens；出现 response.completed 即
+  失败。GLM-5.3 专用。无新增数据文件。
 """
 
 import base64
@@ -20113,3 +20127,137 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: A 非法类型 400、B 指定开启 400、"
             "C chat/messages 200 无思考、C Responses 400 均符合官号行为"
         )
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.GLM53
+    @pytest.mark.p0
+    def test_responses_incomplete_on_max_output_tokens_agdc2_159(
+            self, api_client: ModelAPIClient, test_logger):
+        """K70 [P0]: 客户问题 - Responses 达到输出上限时终态必须为
+        response.incomplete（工单 AGDC2-159）
+
+        原始请求为长文志愿者培训手册，max_output_tokens=1024，实测
+        incomplete_details.reason=max_output_tokens，已证明响应因输出
+        预算截断而非正常写完。按 OpenAI Responses 协议与官 key 行为：
+        response.status 应为 incomplete，终态事件应为 response.incomplete；
+        response.completed 只有在正常写完时才允许出现。
+
+        请求体按客户原文：input 单条 user 消息「请为社区图书馆写一份完整的
+        志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、
+        整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接
+        从第一章正文开始，不要用提纲或简短摘要代替全文。」；stream=true、
+        reasoning.effort=low、store=false、max_output_tokens=1024；model 环境
+        注入，其余参数不注入。
+
+        断言（软收集末尾汇总断言——任一失败即 FAIL）：
+        1. HTTP 200 且收到至少一个 Responses 终态事件；
+        2. 最后一个终态事件 type=="response.incomplete"，不得出现
+           response.completed；
+        3. 终态 response.status=="incomplete"；
+        4. 终态 response.incomplete_details.reason=="max_output_tokens"。
+        终态事件、status、incomplete_details 与原始 SSE 截断留证。
+        GLM-5.3 专用。无新增数据文件。
+        """
+        test_logger.info(
+            "=== 测试开始: 客户问题 - Responses 达到 max_output_tokens 时"
+            "终态必须为 response.incomplete（工单 AGDC2-159）==="
+        )
+        failures: List[str] = []
+        payload: Dict[str, Any] = {
+            "input": [{
+                "role": "user",
+                "content": (
+                    "请为社区图书馆写一份完整的志愿者培训手册，分为二十章，"
+                    "每章至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、"
+                    "活动安排和日常交接。使用自然、友好的语言，直接从第一章正文"
+                    "开始，不要用提纲或简短摘要代替全文。"
+                ),
+            }],
+            "stream": True,
+            "reasoning": {"effort": "low"},
+            "model": api_client.model_name,
+            "store": False,
+            "max_output_tokens": 1024,
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(
+            test_logger, payload["input"],
+            {"endpoint": "/v1/responses", "stream": True,
+             "scene": "K70 Responses max_output_tokens 截断"})
+        started = time.time()
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/responses", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K70] 请求异常: {exc}（应 HTTP 200）")
+        if response is not None:
+            test_logger.info(f"[K70] HTTP {response.status_code}，耗时="
+                             f"{time.time() - started:.3f}s")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K70] HTTP {response.status_code}（应 200），"
+                    f"响应截500={response.text[:500]!r}")
+            terminal_events: List[Dict[str, Any]] = []
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="replace")
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if not data_text or data_text == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_text)
+                except (ValueError, TypeError):
+                    continue
+                if event.get("type") in (
+                        "response.completed", "response.incomplete",
+                        "response.failed", "response.cancelled"):
+                    terminal_events.append(event)
+            if not terminal_events:
+                failures.append("[K70] 未收到任何 Responses 终态事件")
+            else:
+                final_event = terminal_events[-1]
+                final_response = final_event.get("response") or {}
+                final_type = final_event.get("type")
+                status = final_response.get("status")
+                details = final_response.get("incomplete_details") or {}
+                reason = details.get("reason")
+                test_logger.info(
+                    f"[K70] 终态事件={final_type!r}，status={status!r}，"
+                    f"incomplete_details={details!r}")
+                if final_type != "response.incomplete":
+                    failures.append(
+                        f"[K70] 终态事件={final_type!r}（应 response.incomplete）")
+                if any(event.get("type") == "response.completed"
+                       for event in terminal_events):
+                    failures.append(
+                        "[K70] 输出已被 max_output_tokens 截断却出现 "
+                        "response.completed（正常写完才允许 completed）")
+                if status != "incomplete":
+                    failures.append(
+                        f"[K70] response.status={status!r}（应 incomplete）")
+                if reason != "max_output_tokens":
+                    failures.append(
+                        f"[K70] incomplete_details.reason={reason!r}"
+                        "（应 max_output_tokens）")
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K70 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Responses 达到 max_output_tokens 时，"
+            "终态 response.incomplete、status=incomplete、"
+            "incomplete_details.reason=max_output_tokens 均符合协议")

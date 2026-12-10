@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K69
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K70
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -116,6 +116,7 @@
 | K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
 | K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1 |
 | K69 | 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147） | 覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵 | 场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含 "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾汇总断言；KimiK31 | P1 |
+| K70 | Responses 达到输出上限时终态必须为 response.incomplete（AGDC2-159） | 验证 max_output_tokens 截断时 response.status=incomplete、incomplete_details.reason=max_output_tokens，且终态事件为 response.incomplete；response.completed 只有在正常写完时才允许出现 | 原始长文请求实测 incomplete_details.reason=max_output_tokens，已证明输出预算截断。请求体按客户原文：input 单条 user 消息「请为社区图书馆写一份完整的志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接从第一章正文开始，不要用提纲或简短摘要代替全文。」；stream=true、reasoning.effort=low、store=false、max_output_tokens=1024；model 环境注入，其余参数不注入；断言 HTTP 200、最后一个终态事件为 response.incomplete、response.status=incomplete、incomplete_details.reason=max_output_tokens；出现 response.completed 即失败；GLM-5.3 专用 | P0 |
 
 
 ## 运行方式
@@ -5262,4 +5263,42 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例为单用例矩阵，A/B/C 共 8 个请求步骤，软收集后统一收口；不会直接运行 `verify_tools_k31.py`。
 - B 与 C-responses 的 incompatibility 文案是硬断言，其余错误文案仅留证不判。
 - 无新增数据文件；所有请求均非流式，单发 60s 超时。
+
+### test_responses_incomplete_on_max_output_tokens_agdc2_159 (K70)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_incomplete_on_max_output_tokens_agdc2_159`
+- **优先级**：P0（用户指定——Responses 终态协议正确性）
+- **marker**：`k_customer_issue` / `GLM53` / `p0`
+- **协议**：Responses（流式 SSE）
+- **工单号**：AGDC2-159（拼接于方法名）
+
+**背景**：客户原始长文请求的 `incomplete_details.reason` 已为 `max_output_tokens`，证明输出确实因达到上限而未完整结束。按 OpenAI Responses 协议和官 key 行为，只有正常写完才允许 `response.completed`；截断时必须返回 `response.incomplete`。当前错误形态是实际返回 `response.completed`。
+
+**请求构造**：
+- `input`：单条 user 消息「请为社区图书馆写一份完整的志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接从第一章正文开始，不要用提纲或简短摘要代替全文。」；
+- `stream=true`、`reasoning.effort=low`、`store=false`、`max_output_tokens=1024`；
+- `model` 环境注入（GLM-5.3），其余参数不注入；请求直接发 `/v1/responses`，HTTP stream=true。
+
+**断言**（软收集末尾汇总断言——任一失败即 FAIL）：
+1. HTTP 200，且至少收到一个 Responses 终态事件；
+2. 最后一个终态事件 `type=="response.incomplete"`；
+3. 终态 `response.status=="incomplete"`；
+4. 终态 `response.incomplete_details.reason=="max_output_tokens"`；
+5. 任意终态事件出现 `response.completed` 即判失败（截断时不得误报正常完成）。
+
+**判定矩阵**：
+- `response.completed` 或缺失终态事件 → FAIL；
+- `status=completed` 或其他非 incomplete 状态 → FAIL；
+- `incomplete_details.reason` 缺失或不是 `max_output_tokens` → FAIL；
+- HTTP 200 + `response.incomplete` + `status=incomplete` + `reason=max_output_tokens` → PASS。
+
+**设计决策记录**：
+- **状态与事件同时校验**：不仅检查 `incomplete_details.reason`，避免仅原因字段正确但终态事件仍误写为 completed 的漏判。
+- **正常完成与截断严格区分**：`response.completed` 只能用于正常写完；本用例不要求正文完整，因为请求目标就是触发 1024 输出上限。
+- **按客户原文构造**：保留长文、低思考档、store=false 和 1024 上限，不注入 temperature/top_p/seed 等未提供参数，避免改变截断触发路径。
+
+**注意事项**：
+- 本用例预期当前返回 `response.completed` 时 FAIL，修复为 `response.incomplete` 后转 PASS。
+- 仅覆盖 Responses 流式截断，不扩展到 Chat Completions 或正常完成场景；正常完成由其他协议用例覆盖。
+- 无新增数据文件；请求超时沿用 `api_client.timeout`。
 
