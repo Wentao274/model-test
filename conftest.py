@@ -655,6 +655,40 @@ def pytest_addoption(parser):
     )
 
 
+def _payload_contains_1h_ttl(value) -> bool:
+    """递归识别请求 payload 中任意 ttl=1h（含嵌套 cache_control）。"""
+    if isinstance(value, dict):
+        return any(
+            (str(key).lower() == "ttl" and str(item).lower() == "1h")
+            or _payload_contains_1h_ttl(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_payload_contains_1h_ttl(item) for item in value)
+    return False
+
+
+def _cache_ttl_item_uses_1h(item) -> bool:
+    """quick_ttl 排除所有 1h 及混合 1h 的 cache_ttl 节点。"""
+    if "test_cache_ttl" not in item.nodeid:
+        return False
+    one_hour_scenarios = (
+        "test_06_ttl_1h_hit_after_360s",
+        "test_07_ttl_1h_hit_within_and_expired_after_3601s",
+        "test_08_ttl_1h_hit_within_and_expired_after_3630s",
+        "test_13_cache_tenant_independent_ttl_lifetimes",
+    )
+    if any(name in item.nodeid for name in one_hour_scenarios):
+        return True
+    callspec = getattr(item, "callspec", None)
+    params = getattr(callspec, "params", {}) or {}
+    case = params.get("case") or {}
+    return any(
+        _payload_contains_1h_ttl((request or {}).get("payload") or {})
+        for request in case.get("requests", [])
+    )
+
+
 def pytest_collection_modifyitems(config, items):
     """修改测试项，添加marker"""
     for item in items:
@@ -692,7 +726,9 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shjb_k3_agdc2_87)
         elif "test_shjb_" in item.nodeid:
             item.add_marker(pytest.mark.shjb_k31_agdc2_87)
-        elif "test_cyts_" in item.nodeid:
+        elif "test_cyts_agdc2_154" in item.nodeid:
+            item.add_marker(pytest.mark.cyts_agdc2_154)
+        elif "test_cyts_agdc2_98" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_98)
         elif "test_cxkj_" in item.nodeid:
             item.add_marker(pytest.mark.cxkj_agdc2_101)
@@ -714,6 +750,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shsh_agdc2_139)
         elif "test_cache_ttl" in item.nodeid:
             item.add_marker(pytest.mark.cache_ttl)
+            if not _cache_ttl_item_uses_1h(item):
+                item.add_marker(pytest.mark.quick_ttl)
         elif "test_video_understanding_" in item.nodeid:
             item.add_marker(pytest.mark.video_understanding_k31)
 
@@ -807,6 +845,16 @@ def pytest_collection_modifyitems(config, items):
     )
     if not cyts_explicit:
         items[:] = [i for i in items if "test_cyts_agdc2_98" not in i.nodeid]
+
+    # cyts AGDC2-154 套件默认排除：仅当 -m 表达式含 cyts_agdc2_154
+    # 或命令行显式指定该文件/节点时收集（Jenkins 勾选
+    # MARKER_CYTS_AGDC2_154、本地 -m cyts_agdc2_154/指定路径均属显式；
+    # 不进 SPECIFIC_TEST，与 AGDC2-98 口径一致）。
+    cyts_154_explicit = "cyts_agdc2_154" in markexpr or any(
+        "test_cyts_agdc2_154" in str(a) for a in (config.args or [])
+    )
+    if not cyts_154_explicit:
+        items[:] = [i for i in items if "test_cyts_agdc2_154" not in i.nodeid]
 
     # cxkj 套件（test_cxkj_agdc2_101.py）默认排除口径（用户指定
     # 2026-11-30，同 CY 套件双保险）：无显式点名时不收集——仅当 -m
@@ -907,10 +955,12 @@ def pytest_collection_modifyitems(config, items):
     if not shsh_explicit:
         items[:] = [i for i in items if "test_shsh_agdc2_139" not in i.nodeid]
 
-    # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl 或命令行
-    # 显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL、本地
-    # -m cache_ttl/指定路径均属显式；不进 SPECIFIC_TEST）。
-    cache_ttl_explicit = "cache_ttl" in markexpr or any(
+    # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl/quick_ttl
+    # 或命令行显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL/
+    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 19 个专项、本地
+    # -m cache_ttl/quick_ttl/指定路径均属显式；94 个报告检查项不进
+    # SPECIFIC_TEST）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
+    cache_ttl_explicit = any(name in markexpr for name in ("cache_ttl", "quick_ttl")) or any(
         "test_cache_ttl" in str(a) for a in (config.args or [])
     )
     if not cache_ttl_explicit:
@@ -983,6 +1033,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "cyts_agdc2_154: CY类测试 - 词元探索工单 AGDC2-154 kimi-k3.1 对接问题回放 6 用例（非法 content list/developer 角色/tool_calls 缺工具结果应 400/422；Messages json_schema 非流式与流式严格生效；专属 HTML+MD 邮件附件；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "cxkj_agdc2_101: CX类测试 - 辰希科技工单 AGDC2-101 P0 测试异常结果回放 17 用例（期望结果正向断言：4xx 校验/拒绝形态/Responses stop 截断/Partial 续写/TTL 语义/多模态容错——yqzl 逻辑与样式）",
     )
     config.addinivalue_line(
@@ -1023,7 +1077,11 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cache_ttl: 缓存 TTL 专项套件（94 个 AGDC2-75 报告检查项 + 7 个计时/隔离场景；5m/1h 命中、301s 失效、180s 续期、1h 过期、双 Key 租户隔离；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+        "cache_ttl: 缓存 TTL 专项套件（94 个 AGDC2-75 报告检查项 + 19 个计时/隔离场景，共 113 个 pytest 节点；5m/1h 命中、301s/420s 失效、540s 三次续期后 310s 过期、3601s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "quick_ttl: 快速缓存 TTL 选择器（仅选择 cache_ttl 中不含 ttl=1h 的节点；所有纯 1h 及混合 1h 用例均排除，cache_ttl 全量口径不变）",
     )
     config.addinivalue_line(
         "markers",
@@ -1573,8 +1631,8 @@ def _generate_cyts_reports(terminalreporter, config, cfg, chip_name,
     """词元探索 cyts 套件报告：导出请求录制记录 JSON 并生成 HTML + 汇总 MD。
 
     隔离口径（同 L/Z/S/Y 套件，用户指定 2026-12-01）：本次运行无任何
-    test_cyts 节点时直接返回 None——不导入 cyts 模块、不产生任何输出，
-    通用报告流程与未改动前完全一致；仅 cyts 实际运行时才生成。
+    test_cyts_agdc2_98 节点时直接返回 None——不导入 98 模块、不产生输出，
+    通用报告流程与未改动前完全一致；仅 98 套件实际运行时才生成。
     返回 (html_path, md_path)。
     """
     stats = getattr(terminalreporter, "stats", None) or {}
@@ -1602,6 +1660,48 @@ def _generate_cyts_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as f:
         json.dump(_CYTS_RECORDER, f, ensure_ascii=False, indent=1)
     from base.cyts_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_cyts_agdc2_154_reports(terminalreporter, config, cfg, chip_name,
+                                     model_name):
+    """词元探索 AGDC2-154 套件专属 HTML + MD 与全轮次录制 JSON。
+
+    仅实际运行 test_cyts_agdc2_154 节点时生成；与 98 使用独立 recorder、
+    records JSON 和报告文件名，支持两个套件混合运行且互不覆盖。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_cyts_agdc2_154")
+        for r in ran
+    ):
+        return None
+    from tests.test_cyts_agdc2_154 import _CYTS_AGDC2_154_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "cyts_agdc2_154_records.json"
+    )
+    with open(records_path, "w", encoding="utf-8") as f:
+        json.dump(_CYTS_AGDC2_154_RECORDER, f, ensure_ascii=False, indent=1)
+    from base.cyts_agdc2_154_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -2164,9 +2264,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     # 辰希科技 cxkj 套件报告（用户指定 2026-12-01，同 zjxm 构造口径）：
     # 纯 cxkj 运行顶替通用报告；混合运行时通用报告照旧，cxkj HTML/MD
     # 额外追加。
-    # 词元探索 cyts / 北京九章 shjb_k31/shjb_k3 套件报告（同口径
-    # 2026-12-01）：纯套件运行顶替通用报告；混合运行时通用报告照旧，
-    # 各套件 HTML/MD 额外追加。
+    # 词元探索 cyts AGDC2-98/154 / 北京九章 shjb_k31/shjb_k3 套件报告
+    # （同口径 2026-12-01）：纯套件运行顶替通用报告；混合运行时通用报告
+    # 照旧，各套件 HTML/MD 额外追加。AGDC2-154 于 2026-12-10 按同风格接入。
     # Kimi K3.1 思考模式规则核验 kimi_thinking 套件报告（用户指定
     # 2026-12-01，同 cxkj 构造口径）：纯套件运行顶替通用报告；混合
     # 运行时通用报告照旧，kimi_thinking HTML/MD 额外追加。
@@ -2225,6 +2325,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter, config, cfg, chip_name, model.get("name"))
     except Exception as e:
         terminalreporter.write_line(f"词元探索 cyts 套件报告生成失败: {e}")
+
+    cyts_154_report = None
+    try:
+        cyts_154_report = _generate_cyts_agdc2_154_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"词元探索 AGDC2-154 套件报告生成失败: {e}")
 
     xgyj_report = None
     try:
@@ -2334,6 +2442,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "词元探索 cyts 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if cyts_154_report:
+            html_path, md_path = cyts_154_report
+            terminalreporter.write_sep(
+                "=", "词元探索 AGDC2-154 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if xgyj_report:
             html_path, md_path = xgyj_report
             terminalreporter.write_sep("=", "香港云杰 xgyj 套件测试报告已生成")
@@ -2396,12 +2510,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or yqzl_report
-                or cxkj_report or cyts_report or xgyj_report or shsh_report
-                or cache_ttl_report or shjb_k31_report or shjb_k3_report
-                or kimi_thinking_report or sjtw_report or jywl_report
-                or weiy_report or panh_report or pioy_report):
+                or cxkj_report or cyts_report or cyts_154_report
+                or xgyj_report or shsh_report or cache_ttl_report
+                or shjb_k31_report or shjb_k3_report or kimi_thinking_report
+                or sjtw_report or jywl_report or weiy_report or panh_report
+                or pioy_report):
             return
-        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
+        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/cyts_154/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底
 
     # 使用公共报告生成器 (保留原有的 Markdown 报告)

@@ -2294,7 +2294,7 @@ TEST_CATEGORIES = {
                 "48,576）：初始以目标一半字符量的安全长度发送混合正文，"
                 "读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，"
                 "最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+"
-                "正文非空；stream=false、max_tokens=64 控制输出，单发 900s "
+                "正文非空；stream=false、max_tokens=512 控制输出，单发 900s "
                 "硬超时；model 环境注入，其余参数不注入；超时/非 200/usage "
                 "缺失均 FAIL；标定历史写入失败信息。KimiK31。无新增数据文件",
                 "max_context_700k_1m_agdc2_144",
@@ -2368,6 +2368,60 @@ TEST_CATEGORIES = {
                 "responses_incomplete_on_max_output_tokens_agdc2_159",
                 "P0",
                 "Responses 达到 max_output_tokens 时必须返回 response.incomplete，status=incomplete，且 incomplete_details.reason=max_output_tokens；不得出现 response.completed",
+            ),
+            (
+                "K71",
+                "Messages 非流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150）",
+                "客户反馈（AGDC2-150，image1/image2、c5fv25ma33.png 与随附 "
+                "kimi_upstream_repro.py）：Messages Schema 要求 nested.n 为整数 "
+                "42 且禁止额外字段，实际返回字符串 wrong 并出现 extra。按脚本 "
+                "messages_request(model, False) 原样请求 /v1/messages：user "
+                "Return JSON 错误示例、max_tokens=1024、stream=false、"
+                "output_config.effort=low、format.type=json_schema；schema 根/"
+                "nested 均 required+additionalProperties=false，n integer+enum[42]；"
+                "model 环境注入，其余参数不注入。断言 HTTP 200，text 聚合正文 "
+                "json.loads 后严格等于 {\"nested\":{\"n\":42}}，且 type(n) "
+                "严格为 int（排除 42.0），任何额外字段均失败。KimiK31；"
+                "仅登记 P1，不添加 pytest 优先级 marker（用户指定）。无新增数据文件",
+                "messages_json_schema_nested_integer_nonstream_agdc2_150",
+                "P1",
+                "Messages 非流式 JSON Schema 输出必须严格为 {\"nested\":{\"n\":42}}，n 为整数且根对象与嵌套对象均无额外字段",
+            ),
+            (
+                "K72",
+                "Messages 流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150）",
+                "客户反馈（AGDC2-150）：同一 Messages 结构化输出问题在流式与 "
+                "非流式均复现。按随附脚本 messages_request(model, True) 原样请求 "
+                "/v1/messages：请求体与 K71 相同，仅 stream=true 且 Accept="
+                "text/event-stream；model 环境注入，其余参数不注入。按 SSE "
+                "content_block_start/text_delta 聚合正文，断言 HTTP 200、"
+                "Content-Type 包含 text/event-stream、收到 message_stop，聚合 "
+                "JSON 与 K71 非流式一致并严格等于 {\"nested\":{\"n\":42}}，"
+                "n 严格为 int，根对象与嵌套对象均无额外字段。KimiK31；仅登记 "
+                "P1，不添加 pytest 优先级 marker。无新增数据文件",
+                "messages_json_schema_nested_integer_stream_agdc2_150",
+                "P1",
+                "Messages 流式聚合输出应与非流式一致，严格为 {\"nested\":{\"n\":42}}，n 为整数且无额外字段，并正常收到 message_stop",
+            ),
+            (
+                "K73",
+                "Responses apply_patch 应返回 custom_tool_call 而非普通正文（AGDC2-150）",
+                "客户反馈（AGDC2-150，image3 与随附脚本）：官 key 返回 "
+                "custom_tool_call，渠道却把补丁放入普通回复正文且客户端未收到 "
+                "工具调用事件。按 responses_request 原样请求 /v1/responses："
+                "input 要求输出精确 PATCH、store=false、stream=true、"
+                "max_output_tokens=1536、reasoning.effort=low、tools 为 "
+                "apply_patch custom grammar（lark start: /[^\\x00]+/）；PATCH="
+                "*** Begin Patch → Add File kimi-test.txt → +ALIY-KIMI-84 → "
+                "End Patch；model 环境注入，其余参数不注入。断言 HTTP 200、"
+                "response.completed/status=completed，且同一 output item 满足 "
+                "type=custom_tool_call、name=apply_patch、call_id="
+                "apply_patch_0_c1aa7ce1、input.strip()==PATCH；普通 output_text "
+                "不得含 *** Begin Patch 或完整补丁。补丁仅作载荷不执行。KimiK31；"
+                "仅登记 P1，不添加 pytest 优先级 marker。无新增数据文件",
+                "responses_apply_patch_custom_tool_call_agdc2_150",
+                "P1",
+                "Responses apply_patch 必须在同一 custom_tool_call 中返回指定 call_id 和完整补丁 input，普通 output_text 不得包含补丁",
             ),
         ],
     },

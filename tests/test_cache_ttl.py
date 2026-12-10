@@ -1,28 +1,46 @@
-"""缓存 TTL 专项测试套件（94 个报告检查项 + 7 个计时/隔离场景）。
+"""缓存 TTL 专项测试套件（94 个报告检查项 + 19 个计时/隔离场景，共 113 个 pytest 节点）。
 
 报告来源：ones工单/杭州耘擎智联/AGDC2-75/九章kimi-k3测试报告_
 20261119-192419.html。完整回放其中 94 个缓存检查项（上下文缓存、
 通用协议完整性、缓存响应头、缓存真实性），不因 test_yqzl_agdc2_75.py
 已有覆盖而删减。原报告 PASS 按通过语义断言，FAIL 按应有行为验证并
 复现缺陷，REVIEW 只留证不强判；TTL 报告项不重复历史等待，真实计时由
-本套件 7 个专项场景负责：
+本套件 19 个专项场景负责：
 
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
 3. 5m 空闲 301s 后原缓存应失效；
-4. 180s 第一次回读续期、360s 第二次回读续期、540s 第三次回读仍应命中（覆盖两次续期，超过第一次续期到期点）；
-5. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
-6. 1h 内命中，超过 3600s 后失效（3601s）；
-7. key1 写入并命中后，key2 同请求不得命中 key1 缓存（租户隔离）。
+4. 5m 冷写后空闲 420s（7 分钟）原缓存应失效；
+5. 180s/360s/540s 三次回读均命中并续期；随后无活动 310s，原缓存应过期并重新写入；
+6. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
+7. 1h 内命中，超过 3600s 后失效（3601s）；
+8. 1h 冷写后无中间回读，空闲 3630s（1h+30s 抖动缓冲）应绝对过期；
+9. key1 写入并命中后，key2 同请求不得命中 key1 缓存（租户隔离）；
+10. key2 请求不得给 key1 续期，双方 TTL 计时独立；
+11. key2 先写时 key1 仍不得命中，反向写入顺序保持隔离；
+12. 相同长前缀不同后缀不得产生跨用户增量命中；
+13. key1=5m、key2=1h 时生命周期独立，key1 过期不影响 key2；
+14. 双用户并发冷写各自独立，随后各自回读命中；
+15. Chat 流式与非流式请求之间保持租户隔离；
+16. 无效 Key 返回 401/403，不得写入缓存或影响正常用户；
+17. key1/key2/key3 三用户两两隔离并各自回读命中；
+18. Chat 与 Responses 之间保持租户隔离并各自回读命中；
+19. 同一 API_KEY 经 Chat 冷写后，Responses 与 Messages 在 TTL 内均跨协议命中。
 
-所有专项均为 Chat 非流式，prompt_cache_options.mode=implicit，使用运行时
-唯一 220 条库存记录前缀。真实计时采用 time.monotonic()，等待完整响应后
-开始计算无活动时间。7 个专项均标记 slow_ttl。
+专项按场景使用 Chat/Responses/Messages 及流式/非流式协议；Chat/Responses
+使用 prompt_cache_options.mode=implicit，Messages 使用 cache_control ephemeral，
+均使用运行时唯一 220 条库存记录前缀。真实计时采用 time.monotonic()，等待
+完整响应后开始计算无活动时间。19 个专项均标记 slow_ttl。
+收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；-m quick_ttl
+仅执行这些节点，纯 1h 与混合 1h 用例均排除，cache_ttl 全量口径不变。
 
 报告：全轮次 recorder，conftest 会话末导出 cache_ttl_records.json，并由
-base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 仅
-marker 执行，不进 SPECIFIC_TEST；TTL_API_KEY 仅第 7 场景读取，报告只用
-key1/key2 和 $API_KEY/$TTL_API_KEY 别名，不保存真实鉴权头。
+base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 支持
+MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 19 个专项；94 个报告检查项
+不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
+17 场景使用。调用方须保证各 Key 属于不同租户，字符串不同不等于租户不同。
+报告只用 key1/key2/key3 和 $API_KEY/$TTL_API_KEY/
+$TTL_API_KEY_3/$INVALID_API_KEY 别名，不保存真实鉴权头。
 """
 
 import copy
@@ -30,6 +48,7 @@ import json
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -63,7 +82,12 @@ def _url(api_client: ModelAPIClient, endpoint: str) -> str:
 
 def _headers_for(api_client: ModelAPIClient, endpoint: str,
                  auth_env: str = "API_KEY") -> Dict[str, str]:
-    key = os.environ.get(auth_env, "") if auth_env == "TTL_API_KEY" else api_client.api_key
+    if auth_env == "INVALID_API_KEY":
+        key = "acceptance-invalid-key"
+    elif auth_env == "API_KEY":
+        key = api_client.api_key
+    else:
+        key = os.environ.get(auth_env, "")
     headers = {"Content-Type": "application/json"}
     if endpoint == "anthropic":
         headers["anthropic-version"] = "2023-06-01"
@@ -183,8 +207,9 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
     out["text"] = "\n".join(raw_lines)
     if resp.status_code != 200:
         try:
-            data = resp.json()
-            out["usage"] = data.get("usage") or {}
+            data = json.loads(out["text"] or "{}")
+            if isinstance(data, dict):
+                out["usage"] = data.get("usage") or {}
         except ValueError:
             pass
         out["elapsed"] = time.time() - started
@@ -288,13 +313,14 @@ def _wait_until(target: float) -> None:
     time.sleep(max(0.0, target - time.monotonic()))
 
 
-def _cache_payload(api_client: ModelAPIClient, ttl: str, tag: str) -> Dict[str, Any]:
+def _cache_payload(api_client: ModelAPIClient, ttl: str, tag: str,
+                   suffix: str = "Reply OK only.") -> Dict[str, Any]:
     records = "\n".join(f"Warehouse item {i}: standard inventory record."
                         for i in range(220))
     return {
         "model": api_client.model_name,
         "max_completion_tokens": 512,
-        "messages": [{"role": "user", "content": f"{tag}\n{records}\nReply OK only."}],
+        "messages": [{"role": "user", "content": f"{tag}\n{records}\n{suffix}"}],
         "prompt_cache_options": {"mode": "implicit", "ttl": ttl},
         "stream": False,
     }
@@ -308,13 +334,13 @@ def _require_200(fail: List[str], tag: str, out: Dict[str, Any]) -> bool:
 
 
 def _require_hit(fail: List[str], tag: str, first: Dict[str, Any],
-                 second: Dict[str, Any], ttl: str) -> None:
+                 second: Dict[str, Any], ttl: str, endpoint: str = "chat") -> None:
     if not _require_200(fail, tag, second):
         return
-    pre_hit = _cached_tokens(first, "chat")
-    hit = _cached_tokens(second, "chat")
-    write = _write_tokens(first, "chat", ttl)
-    second_write = _write_tokens(second, "chat", ttl)
+    pre_hit = _cached_tokens(first, endpoint)
+    hit = _cached_tokens(second, endpoint)
+    write = _write_tokens(first, endpoint, ttl)
+    second_write = _write_tokens(second, endpoint, ttl)
     if pre_hit is None or hit is None or write is None or write <= 0:
         fail.append(f"[{tag}] 缓存计量不完整：前置={pre_hit!r}，命中={hit!r}，"
                     f"首次写入={write!r}")
@@ -327,13 +353,13 @@ def _require_hit(fail: List[str], tag: str, first: Dict[str, Any],
 
 
 def _require_miss(fail: List[str], tag: str, first: Dict[str, Any],
-                  second: Dict[str, Any], ttl: str) -> None:
+                  second: Dict[str, Any], ttl: str, endpoint: str = "chat") -> None:
     if not _require_200(fail, tag, second):
         return
-    pre_hit = _cached_tokens(first, "chat")
-    hit = _cached_tokens(second, "chat")
-    write = _write_tokens(first, "chat", ttl)
-    second_write = _write_tokens(second, "chat", ttl)
+    pre_hit = _cached_tokens(first, endpoint)
+    hit = _cached_tokens(second, endpoint)
+    write = _write_tokens(first, endpoint, ttl)
+    second_write = _write_tokens(second, endpoint, ttl)
     if pre_hit is None or hit is None or write is None or write <= 0:
         fail.append(f"[{tag}] 过期计量不完整：前置={pre_hit!r}，命中={hit!r}，"
                     f"首次写入={write!r}")
@@ -345,32 +371,138 @@ def _require_miss(fail: List[str], tag: str, first: Dict[str, Any],
         fail.append(f"[{tag}] 过期后应重新写入，实际写入={second_write!r}")
 
 
+def _require_tenant_miss(fail: List[str], tag: str, first: Dict[str, Any],
+                         second: Dict[str, Any], ttl: str,
+                         first_ttl: Optional[str] = None,
+                         first_endpoint: str = "chat",
+                         second_endpoint: str = "chat") -> None:
+    """另一租户不得复用任何增量缓存块，且必须产生自己的缓存写入。"""
+    if not _require_200(fail, tag, second):
+        return
+    first_ttl = first_ttl or ttl
+    pre_hit = _cached_tokens(first, first_endpoint)
+    hit = _cached_tokens(second, second_endpoint)
+    write = _write_tokens(first, first_endpoint, first_ttl)
+    second_write = _write_tokens(second, second_endpoint, ttl)
+    if (pre_hit is None or hit is None or write is None or write <= 0
+            or second_write is None):
+        fail.append(f"[{tag}] 隔离计量不完整：前置={pre_hit!r}，命中={hit!r}，"
+                    f"首次写入={write!r}，二次写入={second_write!r}")
+        return
+    delta = hit - pre_hit
+    if delta > 0:
+        fail.append(f"[{tag}] 跨用户产生增量命中：命中 {hit} − 前置 "
+                    f"{pre_hit} = {delta}，应无新增命中")
+    if second_write <= 0:
+        fail.append(f"[{tag}] 另一租户应独立写入，实际={second_write!r}")
+
+
+def _require_tenant_keys(api_client: ModelAPIClient, title: str, ref: str,
+                         count: int = 2) -> None:
+    env_names = ["API_KEY", "TTL_API_KEY", "TTL_API_KEY_3"][:count]
+    keys = [api_client.api_key] + [os.environ.get(name, "")
+                                   for name in env_names[1:]]
+    if any(not key for key in keys) or len(set(keys)) != count:
+        expect = "、".join(env_names) + " 必须存在且属于不同租户"
+        message = "所需 Key 缺失、重复或与 API_KEY 相同，无法执行隔离验证"
+        _record(title, ref, expect, "SKIP", [message])
+        pytest.skip(message)
+
+
 def _write_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
-                scene: str) -> Dict[str, Any]:
+                scene: str, auth_env: str = "API_KEY",
+                suffix: str = "Reply OK only.") -> Dict[str, Any]:
     global _CURRENT_SCENE
     _CURRENT_SCENE = scene
-    payload = _cache_payload(api_client, ttl, tag)
+    payload = _cache_payload(api_client, ttl, tag, suffix=suffix)
     TestLogger.log_request(
         test_logger, payload["messages"],
         {"endpoint": "/v1/chat/completions", "stream": False, "scene": scene})
-    out = _send(api_client, "chat", payload, False)
-    _append_round("chat", payload, out)
+    out = _send(api_client, "chat", payload, False, auth_env=auth_env)
+    _append_round("chat", payload, out, auth_env=auth_env)
     return out
 
 
 def _read_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
-               scene: str, wait_seconds: float = 0) -> Dict[str, Any]:
+               scene: str, wait_seconds: float = 0, auth_env: str = "API_KEY",
+               suffix: str = "Reply OK only.") -> Dict[str, Any]:
     global _CURRENT_SCENE
     _CURRENT_SCENE = scene
-    payload = _cache_payload(api_client, ttl, tag)
+    payload = _cache_payload(api_client, ttl, tag, suffix=suffix)
     if wait_seconds > 0:
         _wait_until(time.monotonic() + wait_seconds)
     TestLogger.log_request(
         test_logger, payload["messages"],
         {"endpoint": "/v1/chat/completions", "stream": False, "scene": scene})
-    out = _send(api_client, "chat", payload, False)
-    _append_round("chat", payload, out, wait_seconds)
+    out = _send(api_client, "chat", payload, False, auth_env=auth_env)
+    _append_round("chat", payload, out, wait_seconds, auth_env=auth_env)
     return out
+
+
+def _stream_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
+                 scene: str, auth_env: str = "API_KEY") -> Dict[str, Any]:
+    global _CURRENT_SCENE
+    _CURRENT_SCENE = scene
+    payload = _cache_payload(api_client, ttl, tag)
+    payload["stream"] = True
+    payload["stream_options"] = {"include_usage": True}
+    TestLogger.log_request(
+        test_logger, payload["messages"],
+        {"endpoint": "/v1/chat/completions", "stream": True, "scene": scene})
+    out = _send(api_client, "chat", payload, True, auth_env=auth_env)
+    _append_round("chat", payload, out, auth_env=auth_env)
+    return out
+
+
+def _responses_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
+                    scene: str, auth_env: str = "API_KEY") -> Dict[str, Any]:
+    global _CURRENT_SCENE
+    _CURRENT_SCENE = scene
+    chat_payload = _cache_payload(api_client, ttl, tag)
+    payload = {
+        "model": api_client.model_name,
+        "max_output_tokens": 512,
+        "input": chat_payload["messages"][0]["content"],
+        "prompt_cache_options": copy.deepcopy(chat_payload["prompt_cache_options"]),
+        "stream": False,
+    }
+    TestLogger.log_request(
+        test_logger, chat_payload["messages"],
+        {"endpoint": "/v1/responses", "stream": False, "scene": scene})
+    out = _send(api_client, "responses", payload, False, auth_env=auth_env)
+    _append_round("responses", payload, out, auth_env=auth_env)
+    return out
+
+
+def _messages_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
+                   scene: str, auth_env: str = "API_KEY") -> Dict[str, Any]:
+    global _CURRENT_SCENE
+    _CURRENT_SCENE = scene
+    chat_payload = _cache_payload(api_client, ttl, tag)
+    payload = {
+        "model": api_client.model_name,
+        "max_tokens": 512,
+        "messages": copy.deepcopy(chat_payload["messages"]),
+        "cache_control": {"type": "ephemeral", "ttl": ttl},
+        "stream": False,
+    }
+    TestLogger.log_request(
+        test_logger, payload["messages"],
+        {"endpoint": "/anthropic/v1/messages", "stream": False, "scene": scene})
+    out = _send(api_client, "anthropic", payload, False, auth_env=auth_env)
+    _append_round("anthropic", payload, out, auth_env=auth_env)
+    return out
+
+
+def _require_cross_protocol_hit(fail: List[str], tag: str, out: Dict[str, Any],
+                                endpoint: str) -> None:
+    if not _require_200(fail, tag, out):
+        return
+    hit = _cached_tokens(out, endpoint)
+    if hit is None:
+        fail.append(f"[{tag}] 缺少跨协议缓存命中计量（{endpoint}）")
+    elif hit < 256:
+        fail.append(f"[{tag}] 跨协议应明确命中至少 256 Token，实际={hit}")
 
 
 # ---------------------------------------------------------------- 用例收口
@@ -529,7 +661,20 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_04_ttl_5m_renewed_twice_hit_at_540s(self, api_client, test_logger):
+    def test_04_ttl_5m_expires_at_420s(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "5m 420s 首次写入")
+        if _require_200(failures, "5m 420s 首次写入", first):
+            second = _read_once(api_client, test_logger, "5m", tag, "5m 420s 回读", 420)
+            _require_miss(failures, "5m 420s 原缓存失效", first, second, "5m")
+        _finish("5m 空闲 420s 原缓存应失效", "专项场景4",
+                "冷写完成后等待 420s（7 分钟）再请求，不得完整命中，且应重新写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_05_ttl_5m_renewed_twice_hit_at_540s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         first = _write_once(api_client, test_logger, "5m", tag, "5m 续期首次写入")
@@ -538,27 +683,29 @@ class TestCacheTTL:
             _require_hit(failures, "180s 第一次回读续期", first, second, "5m")
             third = _read_once(api_client, test_logger, "5m", tag, "360s 第二次回读续期", 180)
             _require_hit(failures, "360s 第二次回读续期", first, third, "5m")
-            fourth = _read_once(api_client, test_logger, "5m", tag, "540s 两次续期内回读", 180)
-            _require_hit(failures, "540s 两次续期内回读", first, fourth, "5m")
-        _finish("180s/360s 两次续期后 540s 仍应命中", "专项场景4",
-                "180s 第一次续期、360s 第二次续期后，540s（超过第一次续期到期点）仍命中",
+            fourth = _read_once(api_client, test_logger, "5m", tag, "540s 第三次回读续期", 180)
+            _require_hit(failures, "540s 第三次回读续期", first, fourth, "5m")
+            fifth = _read_once(api_client, test_logger, "5m", tag, "540s 续期后空闲 310s 回读", 310)
+            _require_miss(failures, "540s 续期后空闲 310s 原缓存失效", first, fifth, "5m")
+        _finish("180s/360s/540s 三次续期命中后，再空闲 310s 应过期", "专项场景5",
+                "180s/360s/540s 三次回读均命中并续期；最后无活动 310s 后不得完整命中，且应重新写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_05_ttl_1h_hit_after_360s(self, api_client, test_logger):
+    def test_06_ttl_1h_hit_after_360s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         first = _write_once(api_client, test_logger, "1h", tag, "1h 360s 首次写入")
         if _require_200(failures, "1h 360s 首次写入", first):
             second = _read_once(api_client, test_logger, "1h", tag, "1h 360s 回读", 360)
             _require_hit(failures, "1h 360s 回读", first, second, "1h")
-        _finish("1h 超过 5m 小于 1h 仍应命中", "专项场景5", "等待 360s 后命中−前置命中==写入量",
+        _finish("1h 超过 5m 小于 1h 仍应命中", "专项场景6", "等待 360s 后命中−前置命中==写入量",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_06_ttl_1h_hit_within_and_expired_after_3601s(self, api_client, test_logger):
+    def test_07_ttl_1h_hit_within_and_expired_after_3601s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         first = _write_once(api_client, test_logger, "1h", tag, "1h 首次写入")
@@ -567,15 +714,28 @@ class TestCacheTTL:
             _require_hit(failures, "1h 内回读", first, second, "1h")
             third = _read_once(api_client, test_logger, "1h", tag, "超过 1h 回读", 3591)
             _require_miss(failures, "超过 1h 原缓存失效", first, third, "1h")
-        _finish("1h 内命中，超过 1h 失效", "专项场景6", "1h 内命中；3601s 后失效并重新写入",
+        _finish("1h 内命中，超过 1h 失效", "专项场景7", "1h 内命中；3601s 后失效并重新写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_07_cache_tenant_isolation_with_ttl_api_key(self, api_client, test_logger):
+    def test_08_ttl_1h_hit_within_and_expired_after_3630s(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "1h", tag, "1h 3630s 绝对过期首次写入")
+        if _require_200(failures, "1h 3630s 绝对过期首次写入", first):
+            second = _read_once(api_client, test_logger, "1h", tag, "1h 3630s 绝对过期回读", 3630)
+            _require_miss(failures, "1h 3630s 绝对过期", first, second, "1h")
+        _finish("1h 冷写后 3630s 绝对过期", "专项场景8",
+                "冷写完成后无中间回读，空闲 3630s（1h+30s 网络抖动缓冲）后不得完整命中，且应重新写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_09_cache_tenant_isolation_with_ttl_api_key(self, api_client, test_logger):
         key2 = os.environ.get("TTL_API_KEY", "")
         if not key2 or key2 == api_client.api_key:
-            _record("双 Key 租户隔离", "专项场景7", "TTL_API_KEY 必须存在且不同于 API_KEY",
+            _record("双 Key 租户隔离", "专项场景9", "TTL_API_KEY 必须存在且不同于 API_KEY",
                     "SKIP", ["TTL_API_KEY 未设置或与 API_KEY 相同，无法执行隔离验证"])
             pytest.skip("TTL_API_KEY 未设置或与 API_KEY 相同")
         failures: List[str] = []
@@ -603,5 +763,280 @@ class TestCacheTTL:
                 failures.append(f"key2 应产生独立缓存写入，实际={key2_write!r}")
             third = _read_once(api_client, test_logger, "5m", tag, "key1 再次回读", 0)
             _require_hit(failures, "key1 再次回读", first, third, "5m")
-        _finish("key1 与 key2 缓存租户隔离", "专项场景7", "key1 命中，key2 不命中且独立写入，key1 后续仍命中",
+        _finish("key1 与 key2 缓存租户隔离", "专项场景9", "key1 命中，key2 不命中且独立写入，key1 后续仍命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_10_cache_tenant_ttl_not_renewed_by_other_user(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "跨用户访问不得续期", "专项场景10")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 0s 首次写入")
+        if _require_200(failures, "key1 0s 首次写入", first):
+            key2_first = _read_once(api_client, test_logger, "5m", tag,
+                                    "key2 180s 同请求", 180, auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "key2 180s 不得命中 key1", first, key2_first, "5m")
+            key2_hit = _read_once(api_client, test_logger, "5m", tag,
+                                  "key2 自身 121s 后回读", 121, auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 自身缓存仍应命中", key2_first, key2_hit, "5m")
+            key1_expired = _read_once(api_client, test_logger, "5m", tag,
+                                      "key1 空闲 301s 后回读")
+            _require_miss(failures, "key1 未被 key2 续期，301s 应过期", first, key1_expired, "5m")
+        _finish("跨用户访问不得互相续期，TTL 计时独立", "专项场景10",
+                "key1 空闲 301s 后过期重写；key2 在 180s 独立写入后于 121s 回读仍命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_11_cache_tenant_isolation_reverse_write_order(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "反向冷写顺序隔离", "专项场景11")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        key2_first = _write_once(api_client, test_logger, "5m", tag,
+                                 "key2 反向首次写入", auth_env="TTL_API_KEY")
+        if _require_200(failures, "key2 反向首次写入", key2_first):
+            key1_first = _read_once(api_client, test_logger, "5m", tag, "key1 随后同请求")
+            _require_tenant_miss(failures, "key1 不得命中 key2", key2_first, key1_first, "5m")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 自身回读")
+            _require_hit(failures, "key1 自身回读", key1_first, key1_hit, "5m")
+            key2_hit = _read_once(api_client, test_logger, "5m", tag,
+                                  "key2 自身回读", 0, auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 自身回读", key2_first, key2_hit, "5m")
+        _finish("反向冷写顺序仍保持租户隔离", "专项场景11",
+                "key2 先写时 key1 不得命中且独立写入；双方随后各自回读均命中且不重复写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_12_cache_tenant_partial_prefix_isolation(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "共享部分前缀隔离", "专项场景12")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 长前缀后缀 A",
+                            suffix="Reply OK only for tenant A.")
+        if _require_200(failures, "key1 长前缀后缀 A", first):
+            key2_out = _read_once(api_client, test_logger, "5m", tag, "key2 同长前缀后缀 B",
+                                  auth_env="TTL_API_KEY", suffix="Reply OK only for tenant B.")
+            _require_tenant_miss(failures, "key2 不得复用 key1 部分前缀", first, key2_out, "5m")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 原后缀 A 回读",
+                                  suffix="Reply OK only for tenant A.")
+            _require_hit(failures, "key1 原缓存未被 key2 影响", first, key1_hit, "5m")
+        _finish("共享部分前缀不得跨用户命中", "专项场景12",
+                "相同长前缀不同后缀时 key2 不得产生来自 key1 的增量命中，且 key1 原缓存保持可命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_13_cache_tenant_independent_ttl_lifetimes(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "不同 TTL 生命周期隔离", "专项场景13")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 5m 首次写入")
+        if _require_200(failures, "key1 5m 首次写入", first):
+            key2_first = _read_once(api_client, test_logger, "1h", tag,
+                                    "key2 1h 同请求", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "key2 1h 不得命中 key1 5m", first, key2_first,
+                                 "1h", first_ttl="5m")
+            key1_expired = _read_once(api_client, test_logger, "5m", tag,
+                                      "key1 5m 空闲 301s 后回读", 301)
+            _require_miss(failures, "key1 5m 应过期", first, key1_expired, "5m")
+            key2_hit = _read_once(api_client, test_logger, "1h", tag,
+                                  "key2 1h 同期回读", 0, auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 1h 不受 key1 过期影响", key2_first, key2_hit, "1h")
+        _finish("不同用户的 TTL 档位和生命周期互不影响", "专项场景13",
+                "301s 后 key1 的 5m 缓存过期重写，key2 的 1h 缓存仍命中且不重复写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_14_cache_tenant_concurrent_cold_write_isolation(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "双用户并发冷写隔离", "专项场景14")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        baseline1 = _write_once(api_client, test_logger, "5m", uuid.uuid4().hex,
+                                "key1 并发冷基线")
+        baseline2 = _write_once(api_client, test_logger, "5m", uuid.uuid4().hex,
+                                "key2 并发冷基线", auth_env="TTL_API_KEY")
+        payload1 = _cache_payload(api_client, "5m", tag)
+        payload2 = copy.deepcopy(payload1)
+        TestLogger.log_request(test_logger, payload1["messages"],
+                               {"endpoint": "/v1/chat/completions", "scene": "key1 并发冷写"})
+        TestLogger.log_request(test_logger, payload2["messages"],
+                               {"endpoint": "/v1/chat/completions", "scene": "key2 并发冷写"})
+        client1 = copy.copy(api_client)
+        client2 = copy.copy(api_client)
+        client1.session = requests.Session()
+        client2.session = requests.Session()
+        for client in (client1, client2):
+            client.session.verify = api_client.session.verify
+            client.session.proxies = dict(api_client.session.proxies)
+            client.session.cert = api_client.session.cert
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            future1 = pool.submit(_send, client1, "chat", payload1, False, "API_KEY")
+            future2 = pool.submit(_send, client2, "chat", payload2, False, "TTL_API_KEY")
+            first = future1.result()
+            key2_first = future2.result()
+        client1.session.close()
+        client2.session.close()
+        global _CURRENT_SCENE
+        for scene, payload, out, auth_env in (
+                ("key1 并发冷写", payload1, first, "API_KEY"),
+                ("key2 并发冷写", payload2, key2_first, "TTL_API_KEY")):
+            _CURRENT_SCENE = scene
+            _append_round("chat", payload, out, auth_env=auth_env)
+        _require_tenant_miss(failures, "key1 并发响应不得复用其他用户缓存", baseline1,
+                             first, "5m")
+        _require_tenant_miss(failures, "key2 并发响应不得复用其他用户缓存", baseline2,
+                             key2_first, "5m")
+        control_tag = uuid.uuid4().hex
+        control_first = _write_once(api_client, test_logger, "5m", control_tag,
+                                    "key1 并发后隔离控制写入")
+        control_key2 = _read_once(api_client, test_logger, "5m", control_tag,
+                                  "key2 并发后隔离控制请求", auth_env="TTL_API_KEY")
+        _require_tenant_miss(failures, "并发后仍不得跨用户命中", control_first,
+                             control_key2, "5m")
+        key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 并发后回读")
+        _require_hit(failures, "key1 并发后自身回读", first, key1_hit, "5m")
+        key2_hit = _read_once(api_client, test_logger, "5m", tag,
+                              "key2 并发后回读", 0, auth_env="TTL_API_KEY")
+        _require_hit(failures, "key2 并发后自身回读", key2_first, key2_hit, "5m")
+        _finish("双用户并发冷写仍保持隔离", "专项场景14",
+                "相同请求并发时双方均独立写入，随后各自回读命中且不重复写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_15_cache_tenant_stream_nonstream_isolation(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "流式与非流式租户隔离", "专项场景15")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 非流式首次写入")
+        if _require_200(failures, "key1 非流式首次写入", first):
+            baseline_tag = uuid.uuid4().hex
+            stream_baseline = _stream_once(api_client, test_logger, "5m", baseline_tag,
+                                           "key2 流式冷基线", auth_env="TTL_API_KEY")
+            key2_first = _stream_once(api_client, test_logger, "5m", tag,
+                                      "key2 流式同请求", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "key2 流式不得命中 key1", stream_baseline,
+                                 key2_first, "5m")
+            same_mode_tag = uuid.uuid4().hex
+            key1_stream = _stream_once(api_client, test_logger, "5m", same_mode_tag,
+                                       "key1 同流式隔离控制")
+            key2_stream = _stream_once(api_client, test_logger, "5m", same_mode_tag,
+                                       "key2 同流式隔离控制", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "同流式请求仍不得跨用户命中", key1_stream,
+                                 key2_stream, "5m")
+            key2_hit = _stream_once(api_client, test_logger, "5m", tag,
+                                    "key2 流式自身回读", auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 流式自身回读", key2_first, key2_hit, "5m")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 非流式回读")
+            _require_hit(failures, "key1 非流式回读", first, key1_hit, "5m")
+        _finish("流式与非流式请求之间保持租户隔离", "专项场景15",
+                "key2 流式不得命中 key1 非流式缓存；同流式负向控制亦不得跨用户命中；双方随后各自回读命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_16_cache_tenant_invalid_key_cannot_use_cache(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 非法 Key 场景首次写入")
+        if _require_200(failures, "key1 非法 Key 场景首次写入", first):
+            invalid = _read_once(api_client, test_logger, "5m", tag, "无效 Key 同请求",
+                                 auth_env="INVALID_API_KEY")
+            if invalid["status"] not in (401, 403):
+                failures.append(f"无效 Key 应 401/403，实际 HTTP {invalid['status']}")
+            invalid_hit = _cached_tokens(invalid, "chat")
+            if isinstance(invalid_hit, int) and invalid_hit > 0:
+                failures.append(f"无效 Key 不得读取缓存，实际命中={invalid_hit}")
+            invalid_write = _write_tokens(invalid, "chat", "5m")
+            if isinstance(invalid_write, int) and invalid_write > 0:
+                failures.append(f"无效 Key 不得写入缓存，实际写入={invalid_write}")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 非法请求后回读")
+            _require_hit(failures, "key1 缓存不受无效 Key 影响", first, key1_hit, "5m")
+        _finish("无效 Key 不得利用已有缓存或影响正常用户", "专项场景16",
+                "无效 Key 返回 401/403 且不产生缓存写入，key1 后续仍正常命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_17_cache_three_tenant_isolation_matrix(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "三用户两两隔离矩阵", "专项场景17", count=3)
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 三用户首次写入")
+        if _require_200(failures, "key1 三用户首次写入", first):
+            key2_first = _read_once(api_client, test_logger, "5m", tag,
+                                    "key2 三用户同请求", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "key2 不得命中 key1", first, key2_first, "5m")
+            key3_first = _read_once(api_client, test_logger, "5m", tag,
+                                    "key3 三用户同请求", auth_env="TTL_API_KEY_3")
+            _require_tenant_miss(failures, "key3 不得命中 key1/key2", first, key3_first, "5m")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 三用户回读")
+            _require_hit(failures, "key1 三用户自身回读", first, key1_hit, "5m")
+            key2_hit = _read_once(api_client, test_logger, "5m", tag,
+                                  "key2 三用户回读", 0, auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 三用户自身回读", key2_first, key2_hit, "5m")
+            key3_hit = _read_once(api_client, test_logger, "5m", tag,
+                                  "key3 三用户回读", 0, auth_env="TTL_API_KEY_3")
+            _require_hit(failures, "key3 三用户自身回读", key3_first, key3_hit, "5m")
+        _finish("三用户两两缓存隔离", "专项场景17",
+                "key2/key3 首次均不得命中其他用户且独立写入，三用户随后各自回读均命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_18_cache_cross_protocol_tenant_isolation(self, api_client, test_logger):
+        _require_tenant_keys(api_client, "跨协议租户隔离", "专项场景18")
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "key1 Chat 首次写入")
+        if _require_200(failures, "key1 Chat 首次写入", first):
+            baseline_tag = uuid.uuid4().hex
+            responses_baseline = _responses_once(api_client, test_logger, "5m", baseline_tag,
+                                                 "key2 Responses 冷基线", auth_env="TTL_API_KEY")
+            key2_first = _responses_once(api_client, test_logger, "5m", tag,
+                                         "key2 Responses 同逻辑请求", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "key2 Responses 不得命中 key1 Chat",
+                                 responses_baseline, key2_first, "5m",
+                                 first_endpoint="responses", second_endpoint="responses")
+            same_protocol_tag = uuid.uuid4().hex
+            key1_responses = _responses_once(api_client, test_logger, "5m", same_protocol_tag,
+                                             "key1 同 Responses 隔离控制")
+            key2_responses = _responses_once(api_client, test_logger, "5m", same_protocol_tag,
+                                             "key2 同 Responses 隔离控制", auth_env="TTL_API_KEY")
+            _require_tenant_miss(failures, "同 Responses 请求仍不得跨用户命中",
+                                 key1_responses, key2_responses, "5m",
+                                 first_endpoint="responses", second_endpoint="responses")
+            key1_hit = _read_once(api_client, test_logger, "5m", tag, "key1 Chat 回读")
+            _require_hit(failures, "key1 Chat 自身回读", first, key1_hit, "5m")
+            key2_hit = _responses_once(api_client, test_logger, "5m", tag,
+                                       "key2 Responses 回读", auth_env="TTL_API_KEY")
+            _require_hit(failures, "key2 Responses 自身回读", key2_first, key2_hit,
+                         "5m", endpoint="responses")
+        _finish("Chat 与 Responses 之间保持租户隔离", "专项场景18",
+                "key2 Responses 不得命中 key1 Chat；同 Responses 负向控制亦不得跨用户命中；双方随后各自回读命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_19_same_key_cross_protocol_cache_hit_within_ttl(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _write_once(api_client, test_logger, "5m", tag, "同 key Chat 首次写入")
+        if _require_200(failures, "同 key Chat 首次写入", first):
+            write = _write_tokens(first, "chat", "5m")
+            if not isinstance(write, int) or write <= 0:
+                failures.append(f"同 key Chat 应产生冷写入，实际={write!r}")
+            responses = _responses_once(api_client, test_logger, "5m", tag,
+                                        "同 key Responses 跨协议回读")
+            _require_cross_protocol_hit(failures, "Chat → Responses 跨协议命中",
+                                        responses, "responses")
+            messages = _messages_once(api_client, test_logger, "5m", tag,
+                                      "同 key Messages 跨协议回读")
+            _require_cross_protocol_hit(failures, "Chat/Responses → Messages 跨协议命中",
+                                        messages, "anthropic")
+        _finish("同一 Key 在三种协议间跨协议命中", "专项场景19",
+                "同一 API_KEY、同一逻辑前缀和 5m 存活期内，Chat 冷写后 Responses 与 Messages 均 HTTP 200 且命中至少 256 Token",
                 "FAIL" if failures else "PASS", failures, test_logger)

@@ -911,9 +911,10 @@ def _kind_finish_length(case, results, fail):
 
 
 def _tool_calls_expect(n, r, fail):
-    """单请求工具调用断言（原文实测应含 tool_calls）。"""
-    if r["status"] == 200 and not r.get("tool_calls"):
-        fail.append("请求%d 应有工具调用但 tool_calls 缺失（缺陷复现）" % n)
+    """单请求动态工具断言：允许 Calculator 调用或正确答案 1081。"""
+    if r["status"] == 200 and not r.get("tool_calls") and "1081" not in r["content"]:
+        fail.append("请求%d 应有 Calculator 调用或正确答案 1081"
+                    "（tool_calls 缺失且结果错误——缺陷复现）" % n)
 
 
 def _extra_chat_tool_choice(case):

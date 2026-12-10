@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K70
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K73
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K73 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10）。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -112,11 +112,14 @@
 | K63 | tool_choice allowed_tools 子集限定核验（供应商反序列化失败缺陷，AGDC2-138） | 验证 tool_choice allowed_tools 形态被接受：HTTP 200 且仅调用给定工具子集内的工具（finish=tool_calls） | 单发非流式（用户 curl 原样——tools 单工具 get_weather（parameters city:string 必填，无 description 字段——工单原样保留）、user「北京今天天气怎么样？请使用工具查询。」、tool_choice {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{...get_weather}]}}、max_tokens=4096；model 环境注入，其余未提供参数不注入）；断言1 HTTP 200（供应商 400「data did not match any variant of untagged enum ChatCompletionToolChoiceOption」=缺陷复现）；断言2 tool_calls 存在且非空（官方应调用工具）；断言3（核心）全部 tool_calls 的 function.name ∈ {get_weather}——仅允许在给定工具子集内选择（出现子集外工具名即 FAIL）；断言4 finish_reason=="tool_calls"；软收集末尾汇总断言任一失败即 FAIL；arguments/reasoning_content/usage/错误文案仅观察留证（不判文案）；预期当前 FAIL（反序列化失败——缺陷复现），修复后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；1 请求） | P0 |
 | K64 | response_consistency 输入 Token 官基比对核验（渠道计数漂移缺陷，100 次串行，AGDC2-124） | 验证输入 Token 计数与官号基准一致：prompt="Hi"（max_tokens=2048 非流式）100 次请求的 usage.prompt_tokens 均应在基准 86 的 ±1% 容差内 | 100 次串行非流式单发（用户确认 2026-12-04 串行；请求体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens 判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或 prompt_tokens 缺失/非正整数同计失败；超差次数、分布、最值与最大偏差写入失败信息；软收集末尾汇总断言任一失败即 FAIL；跨客户复现（数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，疑似渠道模板前缀多计）；预期当前 FAIL（计数漂移——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；100 请求） | P1 |
 | K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；12 请求） | P1 |
-| K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
+| K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=512 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
 | K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected end of JSON input | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected end of JSON input（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected end of JSON input。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
 | K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1 |
 | K69 | 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147） | 覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵 | 场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含 "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾汇总断言；KimiK31 | P1 |
 | K70 | Responses 达到输出上限时终态必须为 response.incomplete（AGDC2-159） | 验证 max_output_tokens 截断时 response.status=incomplete、incomplete_details.reason=max_output_tokens，且终态事件为 response.incomplete；response.completed 只有在正常写完时才允许出现 | 原始长文请求实测 incomplete_details.reason=max_output_tokens，已证明输出预算截断。请求体按客户原文：input 单条 user 消息「请为社区图书馆写一份完整的志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接从第一章正文开始，不要用提纲或简短摘要代替全文。」；stream=true、reasoning.effort=low、store=false、max_output_tokens=1024；model 环境注入，其余参数不注入；断言 HTTP 200、最后一个终态事件为 response.incomplete、response.status=incomplete、incomplete_details.reason=max_output_tokens；出现 response.completed 即失败；GLM-5.3 专用 | P0 |
+| K71 | Messages 非流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | Schema 要求 nested.n 为整数 42 且禁止额外字段，实际却返回字符串 wrong 和 extra；按随附脚本验证非流式严格结构化输出 | /v1/messages 原始请求：max_tokens=1024、stream=false、output_config.effort=low、format=json_schema，nested.n integer+enum[42]，根/nested 均 required+additionalProperties=false；断言 HTTP 200、正文严格等于 {"nested":{"n":42}}、n 类型严格为 int、无任何额外字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K72 | Messages 流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | 同一结构化输出问题在流式同样复现，聚合内容应与非流式一致 | 与 K71 同请求，仅 stream=true、Accept=text/event-stream；按 text_delta 聚合正文，断言 HTTP 200、SSE Content-Type、message_stop，以及严格 {"nested":{"n":42}}、n 为 int、无额外字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K73 | Responses apply_patch 应返回 custom_tool_call 而非普通正文（AGDC2-150） | 官 key 返回 custom_tool_call，渠道却把补丁放入普通正文且没有工具调用事件；需对齐协议形态 | /v1/responses 流式原始请求：store=false、max_output_tokens=1536、reasoning.effort=low、apply_patch custom grammar；断言 HTTP 200、response.completed，同一调用项 type=custom_tool_call、name=apply_patch、call_id=apply_patch_0_c1aa7ce1、input 为完整 PATCH，普通 output_text 不含补丁；补丁不执行；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 
 
 ## 运行方式
@@ -5131,7 +5134,7 @@ model 环境注入；seed/temperature 未指定不注入。
 
 **请求构造**：
 - 两档目标：700,000 与 1,000,000 prompt_tokens；1M 比声明上限低 48,576 tokens，保留输出空间，不故意越界。
-- 混合中文、English、数字与标点段落为独立 user 正文，末尾只加「只回复：OK」；`stream=false`、`max_tokens=64` 控制输出；model 环境注入，其余未提供参数不注入。
+- 混合中文、English、数字与标点段落为独立 user 正文，末尾只加「只回复：OK」；`stream=false`、`max_tokens=512` 控制输出；model 环境注入，其余未提供参数不注入。
 - 每档初始正文字符量取目标 token 数的一半，先读实测 `usage.prompt_tokens`，再按比例 `新字符量=原字符量×目标/实测` 缩放；每档最多 3 次。标定与验收均走 `/v1/chat/completions`，不依赖额外 token 估算端点。
 - 单发 `requests timeout=900s` 硬超时，避免长 prefill 挂死；非 200、请求异常、usage 缺失均记失败。
 
@@ -5301,4 +5304,113 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例预期当前返回 `response.completed` 时 FAIL，修复为 `response.incomplete` 后转 PASS。
 - 仅覆盖 Responses 流式截断，不扩展到 Chat Completions 或正常完成场景；正常完成由其他协议用例覆盖。
 - 无新增数据文件；请求超时沿用 `api_client.timeout`。
+
+### test_messages_json_schema_nested_integer_nonstream_agdc2_150 (K71)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nested_integer_nonstream_agdc2_150`
+- **优先级**：P1（仅登记；用户明确不添加 pytest 优先级 marker）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Messages（`/v1/messages`，非流式）
+- **工单号**：AGDC2-150（拼接于方法名）
+
+**背景**：图片与 `kimi_upstream_repro.py` 显示，Schema 要求 `nested.n` 为整数 42，根对象与 `nested` 均禁止额外字段；实际返回的 `n` 却是字符串 `wrong`，并出现两个 `extra` 字段。产品经理预期非流式 HTTP 200，内容严格为 `{"nested":{"n":42}}`。
+
+**请求构造**：
+- 请求体逐字段采用随附脚本 `messages_request(model, False)`：user 为 `Return JSON {"nested":{"n":"wrong","extra":true},"extra":1}.`，`max_tokens=1024`、`stream=false`；
+- `output_config.effort=low`，`format.type=json_schema`；Schema 中 `n` 为 `integer + enum[42]`，`nested.required=["n"]`、根 `required=["nested"]`，两层均 `additionalProperties=false`；
+- `model` 环境注入（Kimi K3.1），其余参数不注入；请求直接发 `/v1/messages`，携带 `anthropic-version` 与 `Accept: application/json`。
+
+**断言**：
+1. HTTP 200；
+2. 聚合所有 `content` 中 `type=text` 的文本，`json.loads` 后严格等于 `{"nested":{"n":42}}`；
+3. `type(parsed["nested"]["n"]) is int`，排除 `42.0` 等数值相等但类型不符的形态；
+4. 精确对象比较同时保证根对象和 `nested` 均无额外字段。
+
+**判定矩阵**：
+- HTTP 非 200、正文为空或不是合法 JSON → FAIL；
+- `n="wrong"`、`n=42.0`、缺少 `nested.n` → FAIL；
+- 根对象或 `nested` 出现 `extra` 等额外字段 → FAIL；
+- HTTP 200 且严格为 `{"nested":{"n":42}}`、`n` 为整数 → PASS。
+
+**设计决策记录**：
+- **精确对象与类型双重断言**：仅用数值相等比较无法区分 `42` 与 `42.0`，因此额外检查 Python 类型严格为 `int`。
+- **只使用当前原始场景**：Schema、提示词和参数全部来自随附脚本，不借用其他结构化输出用例的提示词、预算或判据。
+- **不要求与示例文本逐字同格式**：空白和 JSON 键序列化形式不影响语义；解析后的对象必须完全一致。
+
+**注意事项**：
+- 本用例仅登记 P1，不带 `p0/p1/p2` decorator；运行 `-m p1` 不会选中它，可按 `KimiK31`、`k_customer_issue` 或 Jenkins 单用例节点执行。
+- 实际仍返回字符串 `wrong` 或额外字段时预期 FAIL，修复后转 PASS；无新增数据文件。
+
+### test_messages_json_schema_nested_integer_stream_agdc2_150 (K72)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nested_integer_stream_agdc2_150`
+- **优先级**：P1（仅登记；用户明确不添加 pytest 优先级 marker）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Messages（`/v1/messages`，流式 SSE）
+- **工单号**：AGDC2-150（拼接于方法名）
+
+**背景**：同一 Messages 结构化输出缺陷在流式也稳定复现。产品经理要求流式与非流式内容一致，均为 `{"nested":{"n":42}}`，其中 `n` 为整数 42 且无额外字段。
+
+**请求构造**：
+- 逐字段采用随附脚本 `messages_request(model, True)`，与 K71 的原始请求体唯一差异为 `stream=true`；HTTP `Accept` 相应为 `text/event-stream`；
+- 保留同一 user、`max_tokens=1024`、`output_config.effort=low` 和完整嵌套 Schema；`model` 环境注入，其余参数不注入；
+- 按 `content_block_start` 的初始 text 和各 index 的 `text_delta` 聚合正文，收集 `message_stop`、`stop_reason` 与 usage。
+
+**断言**：
+1. HTTP 200，响应 `Content-Type` 包含 `text/event-stream`；
+2. 收到 `message_stop`；
+3. 聚合正文为合法 JSON，且严格等于 `{"nested":{"n":42}}`，与 K71 非流式内容一致；
+4. `nested.n` 类型严格为 `int`，根对象与 `nested` 无额外字段。
+
+**判定矩阵**：
+- HTTP 非 200、非 SSE Content-Type、缺少 `message_stop` → FAIL；
+- 聚合正文为空、JSON 非法、结构或值与 K71 不一致 → FAIL；
+- `n` 非整数或出现额外字段 → FAIL；
+- 完整流式结束且聚合对象严格符合预期 → PASS。
+
+**设计决策记录**：
+- **独立执行流式场景**：不依赖 K71 的运行结果，以同一期望对象直接判定，避免跨用例共享状态。
+- **同时校验协议完整性与内容**：仅有 HTTP 200 不足以证明流式成功，必须确认 SSE 类型和 `message_stop`。
+- **按块索引聚合**：保留初始 text 与各 `text_delta` 的顺序，防止只取最后一帧导致误判。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；`stop_reason` 和 usage 仅留证，不增加产品经理未提出的内容限制。
+- 无新增数据文件；请求超时沿用 `api_client.timeout`。
+
+### test_responses_apply_patch_custom_tool_call_agdc2_150 (K73)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_apply_patch_custom_tool_call_agdc2_150`
+- **优先级**：P1（仅登记；用户明确不添加 pytest 优先级 marker）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Responses（`/v1/responses`，流式 SSE）
+- **工单号**：AGDC2-150（拼接于方法名）
+
+**背景**：官 key 的 `apply_patch` 响应包含 `custom_tool_call`、`call_id` 和补丁 `input`；被测渠道却把补丁放进普通回复正文，客户端没有收到工具调用事件。产品经理要求补丁只通过工具调用参数返回，不得泄漏到普通正文。
+
+**请求构造**：
+- `input` 为 `Use the apply_patch tool to emit the following exact patch. Do not execute any other action.\n` 加随附脚本 PATCH；
+- PATCH 原文为 `*** Begin Patch\n*** Add File: kimi-test.txt\n+ALIY-KIMI-84\n*** End Patch`；
+- `store=false`、`stream=true`、`max_output_tokens=1536`、`reasoning.effort=low`；工具为 `type=custom`、`name=apply_patch`、`description=Return a patch as text.`，format 为 `type=grammar`、`syntax=lark`、`definition=start: /[^\x00]+/`；
+- `model` 环境注入，其余参数不注入；直接发 `/v1/responses`，补丁仅作载荷，不执行。
+
+**断言**：
+1. HTTP 200，收到 `response.completed` 且 `response.status=completed`；
+2. 最终 output（缺失时回退 `response.output_item.done`）中存在**同一个**工具调用项同时满足：`type=custom_tool_call`、`name=apply_patch`、`call_id=apply_patch_0_c1aa7ce1`、`input.strip()` 等于完整 PATCH；
+3. 普通 message/output_text 及 `response.output_text.delta` 中不含 `*** Begin Patch` 或完整 PATCH。
+
+**判定矩阵**：
+- HTTP 非 200、缺少 `response.completed` 或终态异常 → FAIL；
+- 没有 `custom_tool_call`、工具名错误、`call_id` 不符、补丁 input 缺失或不完整 → FAIL；
+- 工具调用正确但补丁同时出现在普通正文 → FAIL；
+- 同一调用项全部字段匹配且普通正文无补丁 → PASS。
+
+**设计决策记录**：
+- **同一 item 全字段匹配**：防止一个调用提供正确 `call_id`、另一个调用提供补丁而被误拼成通过。
+- **call_id 按用户明确值断言**：采用 `apply_patch_0_c1aa7ce1`，不自行放宽为任意非空值。
+- **普通正文不要求为空**：产品经理禁止的是补丁落入正文，不禁止其他正常说明文本，因此只断言补丁标记和完整 PATCH 不出现。
+- **input 采用脚本口径**：使用 `.strip()` 比较，允许首尾空白，不改变补丁本体。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；补丁文本不会写入文件或执行。
+- 当前“只有普通正文、没有工具调用事件”的缺陷形态应 FAIL，协议修复后转 PASS；无新增数据文件。
 

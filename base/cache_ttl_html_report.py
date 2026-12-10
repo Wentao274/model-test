@@ -150,8 +150,10 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
                 endpoint, "/v1/chat/completions")
     url = f"{(base_url or '').rstrip('/')}{path}"
     body = json.dumps(rd.get("req_body") or {}, ensure_ascii=False)
-    key_ref = ("$TTL_API_KEY" if rd.get("auth_env") == "TTL_API_KEY"
-               else "$API_KEY")
+    key_ref = {"TTL_API_KEY": "$TTL_API_KEY",
+               "TTL_API_KEY_3": "$TTL_API_KEY_3",
+               "INVALID_API_KEY": "$INVALID_API_KEY"}.get(
+                   rd.get("auth_env"), "$API_KEY")
     parts = [f'curl -s -X POST "{url}"',
              '-H "Content-Type: application/json"']
     if endpoint == "anthropic":

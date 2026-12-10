@@ -4,7 +4,8 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K73 为 P1，K33/K34、K67 为 P2。
+K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1478,7 +1479,7 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断
   prompt_tokens（1M 低于声明上限 48,576 tokens）各独立执行：初始以
   安全长度发送混合文本，读取 usage.prompt_tokens 后按比例缩放正文，
   每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时
-  HTTP 200+正文非空；超时/非 200/实测缺失均 FAIL。max_tokens=64 限制
+  HTTP 200+正文非空；超时/非 200/实测缺失均 FAIL。max_tokens=512 限制
   输出，单发 900s 硬超时（防挂死）；model 环境注入，其他参数不注入。
   KimiK31。无新增数据文件。（不进 smoke 集：超长上下文多轮标定）
 - K67: 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144）
@@ -1527,6 +1528,30 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断
   最后一个终态事件为 response.incomplete、response.status=incomplete、
   incomplete_details.reason=max_output_tokens；出现 response.completed 即
   失败。GLM-5.3 专用。无新增数据文件。
+- K71: Messages JSON Schema 嵌套整数与额外字段约束（非流式，AGDC2-150）
+  [P1——仅登记，不加优先级 marker]
+  客户问题：Schema 要求 nested.n 为整数 42 且禁止额外字段，实际 n 返回字符串
+  wrong 并出现 extra。按随附 kimi_upstream_repro.py 原样请求 /v1/messages：
+  用户要求返回错误示例 JSON，output_config.effort=low、format=json_schema、
+  max_tokens=1024、stream=false；model 环境注入，其余参数不注入。断言 HTTP
+  200，正文解析后严格等于 {"nested":{"n":42}}，且 n 的 Python 类型严格为
+  int（排除 42.0），嵌套及根对象均无额外字段。KimiK31。无新增数据文件。
+- K72: Messages JSON Schema 嵌套整数与额外字段约束（流式，AGDC2-150）
+  [P1——仅登记，不加优先级 marker]
+  与 K71 同一独立原始场景，唯一请求差异为 stream=true、Accept=text/event-stream。
+  按 SSE content_block_start/text_delta 聚合正文，要求收到 message_stop；HTTP
+  200、Content-Type 为 text/event-stream，聚合 JSON 同样严格等于
+  {"nested":{"n":42}} 且 n 严格为 int，保证流式与 K71 非流式内容一致。
+  KimiK31。无新增数据文件。
+- K73: Responses apply_patch 应返回 custom_tool_call 而非普通正文
+  （AGDC2-150）[P1——仅登记，不加优先级 marker]
+  官 key 与产品经理预期：apply_patch 必须以 custom_tool_call 返回，name=
+  apply_patch、call_id=apply_patch_0_c1aa7ce1，input 为随附脚本 PATCH 原文
+  （*** Begin Patch → Add File kimi-test.txt → +ALIY-KIMI-84 → End Patch），
+  补丁不得泄漏到普通 output_text。请求按脚本：store=false、stream=true、
+  max_output_tokens=1536、reasoning.effort=low、custom grammar 工具定义；
+  断言 HTTP 200、response.completed 且同一工具调用项全部字段匹配，普通正文
+  不含 Begin Patch 标记。补丁仅作测试载荷，绝不执行。KimiK31。无新增数据文件。
 """
 
 import base64
@@ -19484,7 +19509,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
 
         请求构造与标定（避免按“约 2 字符/token”误判覆盖深度）：
         - 混合中文/English/数字段落为独立 user 正文，末尾仅加
-          「只回复：OK」；model 环境注入、stream=false、max_tokens=64，
+          「只回复：OK」；model 环境注入、stream=false、max_tokens=512，
           其余未提供参数不注入。
         - 每档从目标 token 数一半字符量的安全长度发起，读取响应
           usage.prompt_tokens，按比例缩放正文后重发；每档最多 3 次。
@@ -19540,13 +19565,13 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             payload: Dict[str, Any] = {
                 "model": api_client.model_name,
                 "stream": False,
-                "max_tokens": 64,
+                "max_tokens": 512,
                 "messages": [{"role": "user", "content": body + suffix}],
             }
             TestLogger.log_request(
                 test_logger, payload["messages"],
                 {"endpoint": "/v1/chat/completions", "stream": False,
-                 "max_tokens": 64,
+                 "max_tokens": 512,
                  "scene": f"K66 {label} 标定/验收第 {attempt} 次"})
             started = time.time()
             try:
@@ -20264,3 +20289,422 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "客户问题整改验证通过: Responses 达到 max_output_tokens 时，"
             "终态 response.incomplete、status=incomplete、"
             "incomplete_details.reason=max_output_tokens 均符合协议")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_messages_json_schema_nested_integer_nonstream_agdc2_150(
+            self, api_client: ModelAPIClient, test_logger):
+        """K71 [P1]: Messages 非流式 JSON Schema 嵌套整数与额外字段约束
+        （工单 AGDC2-150；仅登记 P1，不添加 pytest 优先级 marker）
+
+        按随附 kimi_upstream_repro.py 的 messages_request(model, False) 原样
+        请求 /v1/messages。产品经理预期：HTTP 200，正文严格为
+        {"nested":{"n":42}}，n 为整数 42，根对象和 nested 均无额外字段。
+        """
+        test_logger.info(
+            "=== 测试开始: K71 Messages 非流式 JSON Schema 嵌套整数约束 "
+            "（AGDC2-150）===")
+        failures: List[str] = []
+        schema = {
+            "type": "object",
+            "properties": {
+                "nested": {
+                    "type": "object",
+                    "properties": {"n": {"type": "integer", "enum": [42]}},
+                    "required": ["n"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["nested"],
+            "additionalProperties": False,
+        }
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "messages": [{
+                "role": "user",
+                "content": 'Return JSON {"nested":{"n":"wrong","extra":true},"extra":1}.',
+            }],
+            "max_tokens": 1024,
+            "stream": False,
+            "output_config": {
+                "effort": "low",
+                "format": {"type": "json_schema", "schema": schema},
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/messages", "stream": False,
+             "scene": "K71 Messages 非流式 nested n=42"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/messages", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=False)
+        except requests.RequestException as exc:
+            failures.append(f"[K71] 请求异常: {exc}（应 HTTP 200）")
+        if response is not None:
+            test_logger.info(f"[K71] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K71] HTTP {response.status_code}（应 200），"
+                    f"响应截500={response.text[:500]!r}")
+            else:
+                try:
+                    data = response.json()
+                except (ValueError, TypeError) as exc:
+                    failures.append(f"[K71] 响应不是合法 JSON: {exc}；"
+                                    f"响应截500={response.text[:500]!r}")
+                else:
+                    text = "".join(
+                        str(block.get("text") or "")
+                        for block in data.get("content", [])
+                        if isinstance(block, dict) and block.get("type") == "text")
+                    test_logger.info(
+                        f"[K71] stop_reason={data.get('stop_reason')!r}，"
+                        f"正文={text!r}，usage={data.get('usage')!r}")
+                    if not text.strip():
+                        failures.append("[K71] HTTP 200 但 text 正文为空")
+                    else:
+                        try:
+                            parsed = json.loads(text)
+                        except (ValueError, TypeError) as exc:
+                            failures.append(f"[K71] 正文不是合法 JSON: {exc}；"
+                                            f"正文={text!r}")
+                        else:
+                            expected = {"nested": {"n": 42}}
+                            if parsed != expected:
+                                failures.append(
+                                    f"[K71] 结构化输出应严格等于 {expected!r}，"
+                                    f"实际={parsed!r}（含额外字段或字段值错误）")
+                            if (not isinstance(parsed, dict)
+                                    or not isinstance(parsed.get("nested"), dict)
+                                    or type(parsed["nested"].get("n")) is not int):
+                                failures.append(
+                                    "[K71] nested.n 应为整数 42，实际类型或结构不符："
+                                    f"{parsed!r}")
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K71 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Messages 非流式输出严格为 "
+            '{"nested":{"n":42}}，n 为整数且无额外字段')
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_messages_json_schema_nested_integer_stream_agdc2_150(
+            self, api_client: ModelAPIClient, test_logger):
+        """K72 [P1]: Messages 流式 JSON Schema 嵌套整数与额外字段约束
+        （工单 AGDC2-150；仅登记 P1，不添加 pytest 优先级 marker）
+
+        与 K71 使用同一原始请求，仅 stream=true 且 Accept=text/event-stream。
+        聚合 text_delta 后应与 K71 非流式内容一致：HTTP 200，严格为
+        {"nested":{"n":42}}，n 为整数且无额外字段。
+        """
+        test_logger.info(
+            "=== 测试开始: K72 Messages 流式 JSON Schema 嵌套整数约束 "
+            "（AGDC2-150）===")
+        failures: List[str] = []
+        schema = {
+            "type": "object",
+            "properties": {
+                "nested": {
+                    "type": "object",
+                    "properties": {"n": {"type": "integer", "enum": [42]}},
+                    "required": ["n"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["nested"],
+            "additionalProperties": False,
+        }
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "messages": [{
+                "role": "user",
+                "content": 'Return JSON {"nested":{"n":"wrong","extra":true},"extra":1}.',
+            }],
+            "max_tokens": 1024,
+            "stream": True,
+            "output_config": {
+                "effort": "low",
+                "format": {"type": "json_schema", "schema": schema},
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "anthropic-version": "2023-06-01",
+        }
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/messages", "stream": True,
+             "scene": "K72 Messages 流式 nested n=42"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/messages", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K72] 请求异常: {exc}（应 HTTP 200）")
+        if response is not None:
+            test_logger.info(f"[K72] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K72] HTTP {response.status_code}（应 200），"
+                    f"响应截500={response.text[:500]!r}")
+            else:
+                content_type = response.headers.get("content-type", "")
+                if "text/event-stream" not in content_type.lower():
+                    failures.append(
+                        f"[K72] 流式响应 Content-Type={content_type!r}"
+                        "（应包含 text/event-stream）")
+                blocks: Dict[int, List[str]] = {}
+                stop_reason = None
+                stopped = False
+                usage: Dict[str, Any] = {}
+                for raw in response.iter_lines():
+                    if not raw:
+                        continue
+                    line = raw.decode("utf-8", errors="replace")
+                    if not line.startswith("data:"):
+                        continue
+                    data_text = line[5:].strip()
+                    if not data_text or data_text == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(data_text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K72] SSE data 不是合法 JSON: {exc}；"
+                                        f"data={data_text[:300]!r}")
+                        continue
+                    if not isinstance(event, dict):
+                        failures.append(f"[K72] SSE data 应为对象，实际={event!r}")
+                        continue
+                    kind = event.get("type")
+                    if kind == "error":
+                        failures.append(
+                            f"[K72] Messages 流式错误事件: {event.get('error')!r}")
+                    elif kind == "message_start":
+                        message = event.get("message") or {}
+                        if isinstance(message.get("usage"), dict):
+                            usage.update(message["usage"])
+                    elif kind == "content_block_start":
+                        block = event.get("content_block") or {}
+                        if block.get("type") == "text":
+                            blocks[event.get("index", 0)] = [str(block.get("text") or "")]
+                    elif kind == "content_block_delta":
+                        delta = event.get("delta") or {}
+                        if delta.get("type") == "text_delta":
+                            blocks.setdefault(event.get("index", 0), []).append(
+                                str(delta.get("text") or ""))
+                    elif kind == "message_delta":
+                        delta = event.get("delta") or {}
+                        stop_reason = delta.get("stop_reason") or stop_reason
+                        if isinstance(event.get("usage"), dict):
+                            usage.update(event["usage"])
+                    elif kind == "message_stop":
+                        stopped = True
+                if not stopped:
+                    failures.append("[K72] Messages 流式未收到 message_stop")
+                text = "".join(
+                    part for index in sorted(blocks) for part in blocks[index])
+                test_logger.info(
+                    f"[K72] stop_reason={stop_reason!r}，聚合正文={text!r}，"
+                    f"usage={usage!r}")
+                if not text.strip():
+                    failures.append("[K72] HTTP 200 但流式聚合正文为空")
+                else:
+                    try:
+                        parsed = json.loads(text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K72] 聚合正文不是合法 JSON: {exc}；"
+                                        f"正文={text!r}")
+                    else:
+                        expected = {"nested": {"n": 42}}
+                        if parsed != expected:
+                            failures.append(
+                                f"[K72] 流式结构化输出应与 K71 一致且严格等于 "
+                                f"{expected!r}，实际={parsed!r}")
+                        if (not isinstance(parsed, dict)
+                                or not isinstance(parsed.get("nested"), dict)
+                                or type(parsed["nested"].get("n")) is not int):
+                            failures.append(
+                                "[K72] nested.n 应为整数 42，实际类型或结构不符："
+                                f"{parsed!r}")
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K72 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Messages 流式聚合输出与非流式一致，"
+            '严格为 {"nested":{"n":42}}，n 为整数且无额外字段')
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_responses_apply_patch_custom_tool_call_agdc2_150(
+            self, api_client: ModelAPIClient, test_logger):
+        """K73 [P1]: Responses apply_patch 应返回 custom_tool_call
+        （工单 AGDC2-150；仅登记 P1，不添加 pytest 优先级 marker）
+
+        官 key 与产品经理预期：同一 custom_tool_call 项须包含 name=apply_patch、
+        call_id=apply_patch_0_c1aa7ce1 和随附脚本的完整 PATCH input；补丁不得
+        出现在普通 output_text 中。补丁仅作为测试载荷，绝不执行。
+        """
+        test_logger.info(
+            "=== 测试开始: K73 Responses apply_patch custom_tool_call "
+            "（AGDC2-150）===")
+        failures: List[str] = []
+        patch = ("*** Begin Patch\n*** Add File: kimi-test.txt\n"
+                 "+ALIY-KIMI-84\n*** End Patch")
+        expected_call_id = "apply_patch_0_c1aa7ce1"
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "input": (
+                "Use the apply_patch tool to emit the following exact patch. "
+                "Do not execute any other action.\n" + patch),
+            "store": False,
+            "stream": True,
+            "max_output_tokens": 1536,
+            "reasoning": {"effort": "low"},
+            "tools": [{
+                "type": "custom",
+                "name": "apply_patch",
+                "description": "Return a patch as text.",
+                "format": {
+                    "type": "grammar",
+                    "syntax": "lark",
+                    "definition": r"start: /[^\x00]+/",
+                },
+            }],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        }
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(
+            test_logger, [{"role": "user", "content": payload["input"]}],
+            {"endpoint": "/v1/responses", "stream": True,
+             "scene": "K73 Responses apply_patch custom_tool_call"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/responses", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K73] 请求异常: {exc}（应 HTTP 200）")
+        if response is not None:
+            test_logger.info(f"[K73] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K73] HTTP {response.status_code}（应 200），"
+                    f"响应截500={response.text[:500]!r}")
+            else:
+                final_response: Optional[Dict[str, Any]] = None
+                finished_items: List[Dict[str, Any]] = []
+                text_deltas: List[str] = []
+                for raw in response.iter_lines():
+                    if not raw:
+                        continue
+                    line = raw.decode("utf-8", errors="replace")
+                    if not line.startswith("data:"):
+                        continue
+                    data_text = line[5:].strip()
+                    if not data_text or data_text == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(data_text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K73] SSE data 不是合法 JSON: {exc}；"
+                                        f"data={data_text[:300]!r}")
+                        continue
+                    if not isinstance(event, dict):
+                        failures.append(f"[K73] SSE data 应为对象，实际={event!r}")
+                        continue
+                    kind = event.get("type")
+                    if kind in {"error", "response.failed", "response.incomplete"}:
+                        failures.append(f"[K73] Responses 异常终态: {kind}，"
+                                        f"事件={event!r}")
+                    elif kind == "response.output_item.done":
+                        item = event.get("item")
+                        if isinstance(item, dict):
+                            finished_items.append(item)
+                    elif kind == "response.output_text.delta":
+                        text_deltas.append(str(event.get("delta") or ""))
+                    elif kind == "response.completed":
+                        final_response = event.get("response") or {}
+                if final_response is None:
+                    failures.append("[K73] 未收到 response.completed")
+                    items = finished_items
+                else:
+                    if final_response.get("status") != "completed":
+                        failures.append(
+                            f"[K73] response.status={final_response.get('status')!r}"
+                            "（应 completed）")
+                    items = final_response.get("output") or finished_items
+                final_text = "".join(
+                    str(part.get("text") or "")
+                    for item in items if item.get("type") == "message"
+                    for part in item.get("content", [])
+                    if isinstance(part, dict) and part.get("type") == "output_text")
+                normal_text = final_text + "".join(text_deltas)
+                calls = [item for item in items
+                         if item.get("type") == "custom_tool_call"]
+                matched_call = next((
+                    call for call in calls
+                    if call.get("name") == "apply_patch"
+                    and call.get("call_id") == expected_call_id
+                    and isinstance(call.get("input"), str)
+                    and call["input"].strip() == patch
+                ), None)
+                test_logger.info(
+                    f"[K73] custom_tool_calls={calls!r}，普通正文={normal_text!r}，"
+                    f"usage={(final_response or {}).get('usage')!r}")
+                if matched_call is None:
+                    failures.append(
+                        "[K73] 未收到符合预期的同一 custom_tool_call 项："
+                        "name=apply_patch、call_id=apply_patch_0_c1aa7ce1、"
+                        f"input={patch!r}；实际 custom_tool_calls={calls!r}")
+                if "*** Begin Patch" in normal_text or patch in normal_text:
+                    failures.append(
+                        "[K73] 补丁泄漏到普通 output_text，应仅存在于 "
+                        "custom_tool_call.input")
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K73 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: apply_patch 以 custom_tool_call 返回，"
+            "call_id 与完整 PATCH input 匹配，普通正文无补丁泄漏")
