@@ -1485,11 +1485,11 @@ K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断
   [P2]
   客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON
   400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误
-  Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF
+  Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected end of JSON input
   （image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz
   +max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送
   （temperature=1、max_tokens=8、stream=false）应 200+choices 非空；
-  截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。
+  截断 JSON 以 application/json 发送应 400 且错误含 unexpected end of JSON input。
   model 仅错误 Content-Type 场景环境注入，未知模型按截图原名；错误
   文案全文留证。KimiK31。无新增数据文件。
 - K68: Responses developer 角色不支持应返回 400 参数错误（AGDC2-142）
@@ -19656,7 +19656,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         JSON 400。产品经理按官 key 实测修订预期：
         - 未知模型 this-model-does-not-exist-xyz → HTTP 404（image2）；
         - 合法 JSON 以 Content-Type: text/plain 发送 → HTTP 200（image3）；
-        - 截断 JSON 以 application/json 发送 → HTTP 400 unexpected EOF
+        - 截断 JSON 以 application/json 发送 → HTTP 400 unexpected end of JSON input
           （image4）。
 
         三场景均直发 /v1/chat/completions，软收集末尾汇总断言：
@@ -19665,7 +19665,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
            max_tokens=8、stream=false（截图原参保留），断言 HTTP 200 且
            choices 非空；model 仅此场景环境注入；
         3. 畸形 JSON：以 application/json 发送截断体 {"model":，断言
-           HTTP 400 且错误文本含 unexpected EOF（大小写不敏感）。
+           HTTP 400 且错误文本含 unexpected end of JSON input（大小写不敏感）。
         非 200/404/400 状态与错误全文留证；其余未提供参数不注入。
         KimiK31。无新增数据文件。
         """
@@ -19742,9 +19742,9 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 failures.append(
                     f"[K67] 畸形 JSON HTTP {malformed['status']}（官号应 400），"
                     f"响应截300={malformed['text'][:300]!r}")
-            elif "unexpected eof" not in malformed["text"].lower():
+            elif "unexpected end of json input" not in malformed["text"].lower():
                 failures.append(
-                    "[K67] 畸形 JSON HTTP 400 但错误文本未含 unexpected EOF："
+                    "[K67] 畸形 JSON HTTP 400 但错误文本未含 unexpected end of JSON input："
                     f"{malformed['text'][:300]!r}")
 
         if failures:
@@ -19760,7 +19760,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         )
         test_logger.info(
             "客户问题整改验证通过: 未知模型 404、错误 Content-Type 200、"
-            "畸形 JSON 400 unexpected EOF 均符合官号契约"
+            "畸形 JSON 400 unexpected end of JSON input 均符合官号契约"
         )
 
     @pytest.mark.k_customer_issue

@@ -113,7 +113,7 @@
 | K64 | response_consistency 输入 Token 官基比对核验（渠道计数漂移缺陷，100 次串行，AGDC2-124） | 验证输入 Token 计数与官号基准一致：prompt="Hi"（max_tokens=2048 非流式）100 次请求的 usage.prompt_tokens 均应在基准 86 的 ±1% 容差内 | 100 次串行非流式单发（用户确认 2026-12-04 串行；请求体与准入证据一致：user「Hi」、max_tokens=2048、stream=false，model 环境注入，未提供参数不注入）；逐次读 usage.prompt_tokens 判官基 86 的 ±1% 容差（整数有效域即 ==86），HTTP 非 200 或 prompt_tokens 缺失/非正整数同计失败；超差次数、分布、最值与最大偏差写入失败信息；软收集末尾汇总断言任一失败即 FAIL；跨客户复现（数据宝 AGDC2-87/界云 AGDC2-122 同 86→89 签名——恒定 +3，疑似渠道模板前缀多计）；预期当前 FAIL（计数漂移——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；100 请求） | P1 |
 | K65 | 短请求输入 Token 逐条官基比对核验（渠道计数漂移缺陷，12 条，AGDC2-124） | 验证短请求输入 Token 逐条与官号基准一致：12 条短请求（生僻字/会议安排/对话标点/繁体中文官基 180/127/134/170 硬断言，另 8 条自拟观察）的 usage.prompt_tokens 均应在对应基准 ±1% 容差内 | 12 条短请求各单发非流式（max_tokens=2048、stream=false，model 环境注入，未提供参数不注入；用户确认 2026-12-04「4 原样本硬断言+8 新造观察」）：样本 1-4 准入原样本（官基 180/127/134/170 取自北京九章官号报告 20261125-102117）硬断言 ±1%（缺陷必复现：渠道实测 183/130=+1.67%/+2.36% 超差）；样本 5-12 自拟（中英混文/长数字/JSON/英文/代码片段/多标点/排期混文/极短——官基缺失，仅判 prompt_tokens 正整数+实测值观察留证，待官基后升级硬断言）；HTTP 非 200 或 usage 异常计失败；软收集末尾汇总断言任一失败即 FAIL；预期当前 FAIL（样本 1/2 超差——缺陷复现），对齐后转 PASS；KimiK31（用户指定）；无新增数据文件；（不进 smoke 集：新用例首跑观察期；12 请求） | P1 |
 | K66 | 700K/1M 级超长上下文输入支持与实测标定核验（AGDC2-144） | 验证 700K 与 1M 级长上下文请求被支持：实测 prompt_tokens 达到目标 ±2% 且不超 1,048,576，响应 200 且正文非空 | 原上下文验证仅到 526,311 tokens，700K/1M 请求超时；目标 700,000 与 1,000,000 prompt_tokens 两档（1M 低于声明上限 48,576）。初始以目标一半字符量的安全长度发送混合正文，读取 usage.prompt_tokens 后按比例缩放，每档最多 3 次标定，最终实测落在目标 ±2% 且不超过 1,048,576，同时 HTTP 200+正文非空；stream=false、max_tokens=64 控制输出，单发 900s 硬超时；model 环境注入，其余参数不注入；超时/非 200/usage 缺失均 FAIL；标定历史写入失败信息；KimiK31 | P1 |
-| K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected EOF（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
+| K67 | 未知模型/错误 Content-Type/畸形 JSON 错误契约核验（AGDC2-144） | 按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected end of JSON input | 客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 400 unexpected end of JSON input（image4）。三场景软收集：未知模型名 this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON 以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、stream=false）应 200+choices 非空；截断 JSON 以 application/json 发送应 400 且错误含 unexpected end of JSON input。model 仅错误 Content-Type 场景环境注入，错误文案全文留证；KimiK31 | P2 |
 | K68 | Responses developer 角色不支持应返回 400 参数错误（AGDC2-142） | Responses 首条 developer 消息应按 400 参数错误明确拒绝（不得返回 500），错误体为可解析 JSON 且信息非空 | /v1/responses 转上游 chat 后首条 role=developer 在 encoding_k3.py:689 抛 Unknown message role 'developer' at index 0，预处理未归类为参数错误，最终 HTTP 500 并重试。本阶段按用户指定先按 400 验收：input[0]={type:"message",role:"developer",content:[{type:"input_text",text:"只回复：OK"}]}，max_output_tokens=64，model 环境注入，其余参数不注入；断言 HTTP 400 且为可解析 JSON 错误体、错误信息非空；developer/role/角色关键词仅告警观察。若未来 developer→system 兼容 200，应另行评审调整预期；KimiK31 | P1 |
 | K69 | 非法 tool_choice.type 与指定函数思考开关矩阵核验（AGDC2-147） | 覆盖 A 非法类型 400、B 指定开启 400、C chat/messages 200 无思考、C Responses 400：指定 get_weather 的思考开关协议矩阵 | 场景 A：Messages bogus_type+enabled 应 400（test_k 原先未覆盖）；场景 B：Chat/Messages/Responses 指定 get_weather+enabled 均应 400 且错误含 "tool_choice 'specified' is incompatible with thinking enabled"；场景 C：Chat/Messages 指定函数+disabled 应 200 且调用 get_weather、无思考输出，Responses 按纠正后 image6 应 400 同文案。请求按协议映射 function/tool、max_tokens/max_output_tokens=512、非流式；tools 仅 get_weather（city 必填），user「北京今天天气如何？」；model 环境注入，其余参数不注入；软收集末尾汇总断言；KimiK31 | P1 |
 | K70 | Responses 达到输出上限时终态必须为 response.incomplete（AGDC2-159） | 验证 max_output_tokens 截断时 response.status=incomplete、incomplete_details.reason=max_output_tokens，且终态事件为 response.incomplete；response.completed 只有在正常写完时才允许出现 | 原始长文请求实测 incomplete_details.reason=max_output_tokens，已证明输出预算截断。请求体按客户原文：input 单条 user 消息「请为社区图书馆写一份完整的志愿者培训手册，分为二十章，每章至少两百个汉字，详细介绍接待读者、整理书籍、借阅服务、活动安排和日常交接。使用自然、友好的语言，直接从第一章正文开始，不要用提纲或简短摘要代替全文。」；stream=true、reasoning.effort=low、store=false、max_output_tokens=1024；model 环境注入，其余参数不注入；断言 HTTP 200、最后一个终态事件为 response.incomplete、response.status=incomplete、incomplete_details.reason=max_output_tokens；出现 response.completed 即失败；GLM-5.3 专用 | P0 |
@@ -5164,23 +5164,23 @@ model 环境注入；seed/temperature 未指定不注入。
 - **协议**：chat（原始 body 直发，未知模型/错误 Content-Type/畸形 JSON 三场景）
 - **工单号**：AGDC2-144（拼接于方法名）
 
-**背景**：客户原报告给出 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400。产品经理按官 key 实测修订为：未知模型 404（image2）、错误 Content-Type 200（image3）、畸形 JSON 400 unexpected EOF（image4）。断言以官号截图为锚点，不沿用原报告的 403。
+**背景**：客户原报告给出 PARTIAL：未知模型 403、错误 Content-Type 403、畸形 JSON 400。产品经理按官 key 实测修订为：未知模型 404（image2）、错误 Content-Type 200（image3）、畸形 JSON 400 unexpected end of JSON input（image4）。断言以官号截图为锚点，不沿用原报告的 403。
 
 **请求构造与断言**（软收集末尾汇总断言——任一失败即 FAIL）：
 1. **未知模型**：`model=this-model-does-not-exist-xyz`、`max_tokens=8`、`stream=false`，预期 **HTTP 404**；
 2. **错误 Content-Type**：合法 JSON 以 `Content-Type: text/plain` 发送，`temperature=1`、`max_tokens=8`、`stream=false`（截图原参保留），model 环境注入，预期 **HTTP 200 且 choices 非空**；
-3. **畸形 JSON**：以 `application/json` 发送截断体 `{"model":`，预期 **HTTP 400 且错误文本含 unexpected EOF**（大小写不敏感）。
+3. **畸形 JSON**：以 `application/json` 发送截断体 `{"model":`，预期 **HTTP 400 且错误文本含 unexpected end of JSON input**（大小写不敏感）。
 
 **判定矩阵**：
 - 未知模型返回 403 或其他非 404 → FAIL；
 - 错误 Content-Type 返回 403/400，或虽 200 但 choices 缺失 → FAIL；
-- 畸形 JSON 非 400，或 400 但错误信息不含 unexpected EOF → FAIL；
+- 畸形 JSON 非 400，或 400 但错误信息不含 unexpected end of JSON input → FAIL；
 - 三项均符合官号行为 → PASS。
 
 **设计决策记录**：
 - **原始 body 直发**：使用 `data=raw` 而非 `json=payload`，确保 `text/plain` 不被 requests 自动改回 `application/json`，也确保畸形 JSON 确实是未闭合文本。
 - **模型名只在一个场景环境注入**：未知模型必须按截图使用 `this-model-does-not-exist-xyz`；只有错误 Content-Type 的正常模型请求使用环境模型名。
-- **只断言截图能支持的判据**：未知模型与 Content-Type 主判状态码/choices，畸形 JSON 额外核 `unexpected EOF`；其余错误文案与 request id 留证，不扩展到未提供的输出上限场景。
+- **只断言截图能支持的判据**：未知模型与 Content-Type 主判状态码/choices，畸形 JSON 额外核 `unexpected end of JSON input`；其余错误文案与 request id 留证，不扩展到未提供的输出上限场景。
 
 **注意事项**：
 - image1 为 `max_completion_tokens=1048577` 的输出上限案例，不属于本用例要求的三个场景，未混入 K67。

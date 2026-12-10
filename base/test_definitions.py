@@ -2307,15 +2307,15 @@ TEST_CATEGORIES = {
                 "客户原报告 PARTIAL：未知模型 403、错误 Content-Type 403、"
                 "畸形 JSON 400；产品经理按官 key 实测修订——未知模型应 404 "
                 "（image2）、错误 Content-Type 应 200（image3）、畸形 JSON 应 "
-                "400 unexpected EOF（image4）。三场景软收集：未知模型名 "
+                "400 unexpected end of JSON input（image4）。三场景软收集：未知模型名 "
                 "this-model-does-not-exist-xyz+max_tokens=8 应 404；合法 JSON "
                 "以 Content-Type: text/plain 发送（temperature=1、max_tokens=8、"
                 "stream=false）应 200+choices 非空；截断 JSON 以 application/json "
-                "发送应 400 且错误含 unexpected EOF。model 仅错误 Content-Type "
+                "发送应 400 且错误含 unexpected end of JSON input。model 仅错误 Content-Type "
                 "场景环境注入，错误文案全文留证。KimiK31。无新增数据文件",
                 "negative_request_contract_agdc2_144",
                 "P2",
-                "按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected EOF",
+                "按官号行为验证负向请求契约：未知模型 404、错误 Content-Type 200 且 choices 非空、畸形 JSON 400 unexpected end of JSON input",
             ),
             (
                 "K68",
