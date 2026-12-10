@@ -80,6 +80,15 @@ AGDC2-114 官方规则对齐：
   按 2026-12-09 官号与供应商实测无思考，请求7/8 显式 enabled 优先
   有思考（M3），请求9/10 disabled 无思考（M5）；专用处理器
   _kind_messages_thinking_align 取代统一“必须有思考”的反推断言。
+- idx30/36 原报告仅写“存在不兼容的请求模式”，未明确预期行为，
+  按 2026-12-09 双端实测的 Kimi 官方行为精确断言正文为“协议兼容
+  测试通过”（_kind_protocol_compat），不再只判断非空。
+- idx01/02/05/10 预算耗尽重试：仅当 HTTP 200 且正文为空、
+  finish=length、completion_tokens 已达原预算，且存在思考正文或
+  reasoning_tokens 时，认定思考耗尽预算；将 max_tokens/
+  max_completion_tokens 提升至原值 4 倍，原样保留其他请求字段并重试
+  一次，重试后重新执行原有断言（_retry_budget_exhausted）。其他
+  空正文场景及 idx19 原截断场景不适用，不得借重试掩盖协议缺陷。
 
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
@@ -143,6 +152,8 @@ _EXPECTED_400_REQUESTS = {
 # 正文可为空的用例（原文实测小 max_tokens 截断、正文为空仍判通过——
 # 断言 finish=length，见 _kind_finish_length）
 _CONTENT_OPTIONAL_IDX = {19}
+# 思考耗尽预算后允许按原预算 4 倍重试一次的用例（idx19 截断基线不在其列）。
+_BUDGET_RETRY_IDX = {1, 2, 5, 10}
 
 # 缓存 TTL 用例冷写去热度伪影（用户确认 2026-12-02 方案B 及推广）：
 # 请求体内 __COLD_PREFIX__ 占位标签在发送前替换为运行时唯一标签—
@@ -390,7 +401,13 @@ def _a_basic(fail: List[str], tag: str, r: Dict[str, Any],
         return False
     if not content_optional and not r["content"].strip() \
             and not _is_tool_turn(r):
-        fail.append(f"[{tag}] HTTP 200 但正文为空")
+        retry = r.get("budget_retry")
+        if retry:
+            fail.append(f"[{tag}] HTTP 200 但正文为空（原预算 "
+                        f"{retry['from']} 已提升至 {retry['to']}（4 倍）重试"
+                        "后仍为空）")
+        else:
+            fail.append(f"[{tag}] HTTP 200 但正文为空")
         return False
     return True
 
@@ -402,6 +419,46 @@ def _a_not_403(fail: List[str], tag: str, r: Dict[str, Any]) -> bool:
             f"响应: {r['text'][:300]}")
         return False
     return True
+
+
+def _retry_budget_exhausted(case, payload, r, api_client, test_logger, n):
+    """确认思考耗尽原预算后，仅将预算字段提升至 4 倍并重试一次。
+
+    仅在 idx01/02/05/10 且同时满足以下条件时触发：HTTP 200、正文为空、
+    finish=length、completion_tokens 已达原预算、存在思考正文或思考
+    Token。空正文但 finish=stop、用量不足或非目标用例均不重试，避免把
+    非流式协议/解析问题误归因于预算。
+    """
+    if case["idx"] not in _BUDGET_RETRY_IDX:
+        return payload, r
+    if r["status"] != 200 or r["content"].strip() or r["finish"] != "length":
+        return payload, r
+    budget_key = "max_tokens" if "max_tokens" in payload else (
+        "max_completion_tokens" if "max_completion_tokens" in payload else None)
+    if budget_key is None:
+        return payload, r
+    original_budget = payload[budget_key]
+    if not isinstance(original_budget, int) or original_budget <= 0:
+        return payload, r
+    usage = r.get("usage") or {}
+    completion_tokens = usage.get("completion_tokens")
+    if not isinstance(completion_tokens, int) or completion_tokens < original_budget:
+        return payload, r
+    details = usage.get("completion_tokens_details") or {}
+    reasoning_tokens = details.get("reasoning_tokens") or 0
+    if reasoning_tokens <= 0 and not r["reasoning"].strip():
+        return payload, r
+
+    new_budget = original_budget * 4
+    retry_payload = json.loads(json.dumps(payload, ensure_ascii=False))
+    retry_payload[budget_key] = new_budget
+    test_logger.info(
+        f"[{case['slug']} 请求{n}] 思考耗尽原预算 {original_budget}，"
+        f"按 4 倍提升为 {new_budget} 后重试一次")
+    case["requests"][n - 1] = retry_payload  # 报告记录实际重试请求体
+    retried = _send(api_client, case["endpoint"], retry_payload, case["stream"])
+    retried["budget_retry"] = {"from": original_budget, "to": new_budget}
+    return retry_payload, retried
 
 
 def _run_basic(api_client, test_logger, case, extra=None):
@@ -422,6 +479,8 @@ def _run_basic(api_client, test_logger, case, extra=None):
             {"endpoint": _url(case["endpoint"], api_client),
              "stream": case["stream"]})
         r = _send(api_client, case["endpoint"], payload, case["stream"])
+        payload, r = _retry_budget_exhausted(
+            case, payload, r, api_client, test_logger, n)
         results.append(r)
         test_logger.info(
             f"[{tag}] HTTP {r['status']}, elapsed={r['elapsed']:.1f}s, "
@@ -749,6 +808,20 @@ def _kind_responses_thinking_align(case, results, fail):
                         "思考，但响应无思考（R19/R5——缺陷复现）" % n)
 
 
+def _kind_protocol_compat(case, results, fail):
+    """idx30/36：原预期未明确，按 Kimi 官方实测正文精确断言。"""
+    expected = "协议兼容测试通过"
+    for n, r in enumerate(results, 1):
+        if not _a_not_403(fail, f"请求{n}", r):
+            continue
+        if r["status"] != 200:
+            continue
+        actual = r["content"].strip()
+        if actual != expected:
+            fail.append("请求%d 正文应严格为 %r（Kimi 官方行为），实际为 %r"
+                        % (n, expected, actual[:160]))
+
+
 def _kind_tool_loop(case, results, fail):
     expected400 = _EXPECTED_400_REQUESTS.get(case["idx"], set())
     for n, r in enumerate(results, 1):
@@ -954,10 +1027,10 @@ def _post_for(case):
         20: _kind_video,
         32: _kind_cache_metering, 38: _kind_cache_metering,
         37: _kind_tool_choice_matrix,
+        30: _kind_protocol_compat, 36: _kind_protocol_compat,
         42: _kind_thinking_switch, 45: _kind_thinking_switch,
         43: _kind_thinking_effort, 46: _kind_thinking_effort,
         44: _kind_messages_thinking_align, 47: _kind_responses_thinking_align,
-        30: _kind_tool_loop, 36: _kind_tool_loop,
         31: _kind_messages_tool_loop,
         12: _kind_thinking_effort,
     }
