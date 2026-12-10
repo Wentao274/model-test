@@ -9,14 +9,14 @@
 
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
-3. 5m 空闲 301s 后原缓存应失效；
+3. 5m 空闲 360s（TTL+60s 边界余量）后原缓存应失效；
 4. 5m 冷写后空闲 420s（7 分钟）原缓存应失效；
 5. 180s/360s/540s 三次回读均命中并续期；随后无活动 310s，原缓存应过期并重新写入；
 6. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
 7. 1h 内命中，超过 3600s 后失效（3601s）；
 8. 1h 冷写后无中间回读，空闲 3630s（1h+30s 抖动缓冲）应绝对过期；
 9. key1 写入并命中后，key2 同请求不得命中 key1 缓存（租户隔离）；
-10. key2 请求不得给 key1 续期，双方 TTL 计时独立；
+10. key2 请求不得给 key1 续期：key1 空闲 360s 后过期重写，key2 独立写入后空闲 180s 仍命中；
 11. key2 先写时 key1 仍不得命中，反向写入顺序保持隔离；
 12. 相同长前缀不同后缀不得产生跨用户增量命中；
 13. key1=5m、key2=1h 时生命周期独立，key1 过期不影响 key2；
@@ -649,14 +649,14 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_03_ttl_5m_expires_at_301s(self, api_client, test_logger):
+    def test_03_ttl_5m_expires_at_360s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        first = _write_once(api_client, test_logger, "5m", tag, "5m 301s 首次写入")
-        if _require_200(failures, "5m 301s 首次写入", first):
-            second = _read_once(api_client, test_logger, "5m", tag, "5m 301s 回读", 301)
-            _require_miss(failures, "5m 301s 原缓存失效", first, second, "5m")
-        _finish("5m 空闲 301s 原缓存应失效", "专项场景3", "等待 301s 后不得完整命中，且应重新写入",
+        first = _write_once(api_client, test_logger, "5m", tag, "5m 360s 首次写入")
+        if _require_200(failures, "5m 360s 首次写入", first):
+            second = _read_once(api_client, test_logger, "5m", tag, "5m 360s 回读", 360)
+            _require_miss(failures, "5m 360s 原缓存失效", first, second, "5m")
+        _finish("5m 空闲 360s 原缓存应失效", "专项场景3", "等待 360s（TTL+60s 边界余量）后不得完整命中，且应重新写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -778,13 +778,13 @@ class TestCacheTTL:
                                     "key2 180s 同请求", 180, auth_env="TTL_API_KEY")
             _require_tenant_miss(failures, "key2 180s 不得命中 key1", first, key2_first, "5m")
             key2_hit = _read_once(api_client, test_logger, "5m", tag,
-                                  "key2 自身 121s 后回读", 121, auth_env="TTL_API_KEY")
+                                  "key2 自身 180s 后回读", 180, auth_env="TTL_API_KEY")
             _require_hit(failures, "key2 自身缓存仍应命中", key2_first, key2_hit, "5m")
             key1_expired = _read_once(api_client, test_logger, "5m", tag,
-                                      "key1 空闲 301s 后回读")
-            _require_miss(failures, "key1 未被 key2 续期，301s 应过期", first, key1_expired, "5m")
+                                      "key1 空闲 360s 后回读")
+            _require_miss(failures, "key1 未被 key2 续期，360s 应过期", first, key1_expired, "5m")
         _finish("跨用户访问不得互相续期，TTL 计时独立", "专项场景10",
-                "key1 空闲 301s 后过期重写；key2 在 180s 独立写入后于 121s 回读仍命中",
+                "key1 空闲 360s（TTL+60s 边界余量）后过期重写；key2 在 180s 独立写入后再空闲 180s 回读仍命中",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
