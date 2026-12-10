@@ -10,7 +10,7 @@
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
 3. 5m 空闲 301s 后原缓存应失效；
-4. 180s 回读续期后，301s（超过首次 TTL）仍应命中；
+4. 180s 第一次回读续期、360s 第二次回读续期、540s 第三次回读仍应命中（覆盖两次续期，超过第一次续期到期点）；
 5. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
 6. 1h 内命中，超过 3600s 后失效（3601s）；
 7. key1 写入并命中后，key2 同请求不得命中 key1 缓存（租户隔离）。
@@ -529,16 +529,19 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_04_ttl_5m_renewed_at_180s_hit_at_301s(self, api_client, test_logger):
+    def test_04_ttl_5m_renewed_twice_hit_at_540s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         first = _write_once(api_client, test_logger, "5m", tag, "5m 续期首次写入")
         if _require_200(failures, "5m 续期首次写入", first):
-            second = _read_once(api_client, test_logger, "5m", tag, "180s 回读续期", 180)
-            _require_hit(failures, "180s 回读续期", first, second, "5m")
-            third = _read_once(api_client, test_logger, "5m", tag, "301s 续期内回读", 121)
-            _require_hit(failures, "301s 续期内回读", first, third, "5m")
-        _finish("180s 续期后 301s 仍应命中", "专项场景4", "第二次 180s 续期后，第三次超过首次 300s 仍命中",
+            second = _read_once(api_client, test_logger, "5m", tag, "180s 第一次回读续期", 180)
+            _require_hit(failures, "180s 第一次回读续期", first, second, "5m")
+            third = _read_once(api_client, test_logger, "5m", tag, "360s 第二次回读续期", 180)
+            _require_hit(failures, "360s 第二次回读续期", first, third, "5m")
+            fourth = _read_once(api_client, test_logger, "5m", tag, "540s 两次续期内回读", 180)
+            _require_hit(failures, "540s 两次续期内回读", first, fourth, "5m")
+        _finish("180s/360s 两次续期后 540s 仍应命中", "专项场景4",
+                "180s 第一次续期、360s 第二次续期后，540s（超过第一次续期到期点）仍命中",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
