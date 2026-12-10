@@ -23,6 +23,8 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 _CSS = """
 :root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--card:#fff;--bd:#e7e5e4;--code:#f5f5f4;--p:#15803d;--f:#b91c1c;--n:#a16207}
 *{box-sizing:border-box}
@@ -186,6 +188,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             f"<pre>{_esc(_fmt_body(r.get('req_body')))}</pre></details>"
             f"<details><summary>响应摘要</summary>"
             f"<pre>{_esc(_fmt_body(r.get('resp_body'), 1400))}</pre></details>"
+            f"{full_response_html(r.get('resp_body'))}"
             f"<details><summary>curl 复现</summary>"
             f"<pre>{_esc(_curl_for_case(r, base_url))}</pre></details>"
             f"{actual_html}"
@@ -276,6 +279,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         if r.get("status") is not None or r.get("resp_body") is not None:
             lines.append(f"**实测结果：** {_round_summary_line(r)}")
             lines.append("")
+            raw_md = full_response_markdown(r.get("resp_body"), indent="")
+            if raw_md:
+                lines.append(raw_md)
+                lines.append("")
             lines.append("<details><summary>curl 复现</summary>")
             lines.append("")
             lines.append("```bash")

@@ -26,6 +26,8 @@ import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_markdown
+
 _CASES_FILE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "tests", "data", "yqzl_agdc2_75_cases.json")
 
@@ -523,6 +525,26 @@ def build_markdown(allure: Dict[str, dict], records: List[dict],
         for t in case_obs:
             lines.append(f"- {t}")
         lines.append("")
+
+    lines.append("## 用例明细（完整原始响应）")
+    lines.append("")
+    for c in cases:
+        case_recs = [r for r in records if r.get("case_id") == c["id"]]
+        st = allure.get(c["id"], {}).get("status", "not_run")
+        mark = {"passed": "✅", "failed": "❌", "broken": "⚠️"}.get(st, "➖")
+        lines.append(f"### {mark} {c['id']} · {c.get('title', '')}")
+        lines.append("")
+        if not case_recs:
+            lines.append("（无请求记录）")
+            lines.append("")
+            continue
+        for i, r in enumerate(case_recs, 1):
+            lines.append(f"#### 请求 {i} · {r.get('kind') or 'unknown'} · "
+                         f"HTTP {r.get('status', '—')}")
+            lines.append("")
+            response_block = full_response_markdown(r.get("resp_body"))
+            lines.append(response_block or "（无响应原文）")
+            lines.append("")
 
     skip_cases = [c for c in cases
                   if allure.get(c["id"], {}).get("status") == "skipped"]

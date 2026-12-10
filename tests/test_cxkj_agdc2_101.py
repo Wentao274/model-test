@@ -187,6 +187,7 @@ def _resp_summary(r: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "content": (r.get("content") or "")[:600],
         "reasoning": (r.get("reasoning") or "")[:300],
         "text_head": (r.get("text") or "")[:400],
+        "raw_response": r.get("text") or "",
     }
 
 

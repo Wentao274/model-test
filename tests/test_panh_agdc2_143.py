@@ -74,6 +74,7 @@ def _append_round(path: str, payload: Any, out: Dict[str, Any]) -> None:
             "content": (out.get("content") or "")[:600],
             "reasoning": (out.get("reasoning") or "")[:300],
             "text_head": (out.get("text") or "")[:500],
+            "raw_response": out.get("text") or "",
             "header_count": len(out.get("headers") or {}),
             "msh_headers": msh_headers,
         },

@@ -14,6 +14,8 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 _CSS = """
   :root { color-scheme: light; --page: #f5f7fa; --surface: #fff; --line: #e5eaf0; --line-soft: #edf1f5; --text: #1f2933; --muted: #667085; --blue: #1677ff; }
   * { box-sizing: border-box; }
@@ -162,6 +164,7 @@ def _round_html(round_: Dict[str, Any], multi: bool) -> str:
     parts.append(f"<h5>请求体</h5><pre>{_esc(_fmt_body(round_.get('req_body')))}</pre>")
     parts.append('<h5>请求头</h5><pre>{{\n  "Content-Type": "application/json"\n}}</pre>')
     parts.append(f"<h5>响应体</h5><pre>{_esc(_fmt_body(resp))}</pre>")
+    parts.append(full_response_html(resp))
     parts.append(f"<h5>响应头</h5><pre>{_esc(_fmt_body(resp.get('msh_headers') or {}))}</pre>")
     assertions = resp.get("assertions") or []
     if assertions:
@@ -249,7 +252,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                     f"<p class='meta'>分组：{_esc(case.get('rule'))}　·　说明："
                     f"{_esc(case.get('expect'))}　·　耗时：{duration}ms　·　"
                     f"Token：输入 {input_t} · 输出 {output_t}</p>"
-                    + "".join(_round_html(r, len(rounds) > 1) for r in rounds)
+                    + ("".join(_round_html(r, len(rounds) > 1) for r in rounds)
+                       if rounds else _round_html(case, False))
                     + "</details>")
             case_html.append("</div>")
         chunks.append(
@@ -351,10 +355,19 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
             f"- 说明：{case.get('expect')}",
             "",
         ])
-        for round_ in case.get("rounds") or []:
+        rounds = case.get("rounds") or []
+        fallback = not rounds and (case.get("status") is not None
+                                   or case.get("resp_body") is not None)
+        if fallback:
+            rounds = [case]
+        for round_ in rounds:
             resp = round_.get("resp_body") or {}
-            lines.append(f"- {round_.get('scene')}：HTTP {resp.get('status')}，"
+            scene = "末轮汇总（rounds 为空）" if fallback else round_.get("scene")
+            lines.append(f"- {scene}：HTTP {resp.get('status')}，"
                          f"finish={resp.get('finish')}")
+            raw_response = full_response_markdown(resp)
+            if raw_response:
+                lines.extend(["", raw_response])
             for assertion in resp.get("assertions") or []:
                 text = assertion.get("text") or assertion.get("kind") or ""
                 text = __import__("re").sub(r"^\[[^\]]+\]\s*", "", text)

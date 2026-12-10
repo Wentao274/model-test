@@ -141,6 +141,7 @@ def _append_round(payload: Dict[str, Any], out: Dict[str, Any]) -> None:
             "content": (out.get("content") or "")[:600],
             "reasoning": (out.get("reasoning") or "")[:300],
             "text_head": (out.get("text") or "")[:400],
+            "raw_response": out.get("text") or "",
         },
         "status": out.get("status"),
         "elapsed": round(out.get("elapsed") or 0, 2),

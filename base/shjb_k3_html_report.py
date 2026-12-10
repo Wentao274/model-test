@@ -23,6 +23,8 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 _CSS = """
 :root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--card:#fff;--bd:#e7e5e4;--code:#f5f5f4;--p:#15803d;--f:#b91c1c;--n:#a16207}
 *{box-sizing:border-box}
@@ -222,6 +224,10 @@ def build_markdown(records: List[dict], skipped: int, model_name: str,
             if r.get("status") is not None or r.get("resp_body") is not None:
                 lines.append("")
                 lines.append(f"**实测结果（末轮）：** {_round_summary_line(r)}")
+            raw_md = full_response_markdown(r.get("resp_body"), indent="")
+            if raw_md:
+                lines.append("")
+                lines.append(raw_md)
             if r.get("endpoint"):
                 for n, payload in enumerate(r.get("req_bodies") or [], 1):
                     lines.append("")
@@ -317,7 +323,8 @@ def build_html(records: List[dict], skipped: int, model_name: str,
                 resp_html = ("<details><summary>响应摘要（最后一轮）</summary>"
                              "<pre>"
                              + _esc(_fmt_body(r["resp_body"], 1200))
-                             + "</pre></details>")
+                             + "</pre></details>"
+                             + full_response_html(r["resp_body"]))
             # 可见实测结果块（末轮 HTTP/耗时/finish/块序列/usage 要点）
             actual_html = ""
             if r.get("status") is not None or r.get("resp_body") is not None:

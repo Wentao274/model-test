@@ -232,11 +232,18 @@ def _send_stream(api_client: ModelAPIClient, endpoint: str,
         "text": "", "usage": {}, "content": "", "reasoning": "",
         "block_types": [], "finish": None, "elapsed": elapsed,
         "json": None, "first_reasoning_idx": -1, "first_content_idx": -1,
+        "raw_response": "",
     }
     chunks: List[str] = []
+    raw_lines: List[str] = []
     idx = 0
     for line in resp.iter_lines(decode_unicode=True):
-        if not line or not line.startswith("data:"):
+        if not line:
+            continue
+        if isinstance(line, bytes):
+            line = line.decode("utf-8")
+        raw_lines.append(line)
+        if not line.startswith("data:"):
             continue
         data = line[len("data:"):].strip()
         if not data or data == "[DONE]":
@@ -265,6 +272,7 @@ def _send_stream(api_client: ModelAPIClient, endpoint: str,
         if choices[0].get("finish_reason"):
             out["finish"] = choices[0]["finish_reason"]
         idx += 1
+    out["raw_response"] = "\n".join(raw_lines)
     if chunks:
         out["text"] = "\n".join(chunks)
     else:
@@ -274,6 +282,8 @@ def _send_stream(api_client: ModelAPIClient, endpoint: str,
             out["json"] = resp.json()
         except ValueError:
             pass
+    if not out["raw_response"]:
+        out["raw_response"] = out["text"]
     return out
 
 
@@ -339,6 +349,9 @@ def _resp_summary(r: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "content": (r.get("content") or "")[:600],
         "reasoning": (r.get("reasoning") or "")[:300],
         "text_head": (r.get("text") or "")[:400],
+        "raw_response": (r.get("raw_response")
+                         if r.get("raw_response") is not None
+                         else r.get("text")) or "",
     }
 
 

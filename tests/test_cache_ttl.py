@@ -75,7 +75,7 @@ _CURRENT_SCENE = ""
 def _url(api_client: ModelAPIClient, endpoint: str) -> str:
     if endpoint == "responses":
         return f"{api_client.api_prefix}/responses"
-    if endpoint == "anthropic":
+    if endpoint in ("anthropic", "messages"):
         return f"{api_client.base_url}/anthropic/v1/messages"
     return f"{api_client.api_prefix}/chat/completions"
 
@@ -89,7 +89,7 @@ def _headers_for(api_client: ModelAPIClient, endpoint: str,
     else:
         key = os.environ.get(auth_env, "")
     headers = {"Content-Type": "application/json"}
-    if endpoint == "anthropic":
+    if endpoint in ("anthropic", "messages"):
         headers["anthropic-version"] = "2023-06-01"
         if key:
             headers["x-api-key"] = key
@@ -118,6 +118,7 @@ def _append_round(endpoint: str, payload: Dict[str, Any], out: Dict[str, Any],
             "content": (out.get("content") or "")[:600],
             "reasoning": (out.get("reasoning") or "")[:200],
             "text_head": (out.get("text") or "")[:400],
+            "raw_response": out.get("raw_response") or out.get("text") or "",
             "msh_headers": _msh_headers(out.get("headers") or {}),
             "done": out.get("done"),
         },
@@ -162,7 +163,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["reasoning"] = str(msg.get("reasoning_content") or "")
                 out["finish"] = choices[0].get("finish_reason")
                 out["tool_calls"] = msg.get("tool_calls") or []
-        elif endpoint == "anthropic":
+        elif endpoint in ("anthropic", "messages"):
             for block in data.get("content") or []:
                 if not isinstance(block, dict):
                     continue
@@ -242,8 +243,12 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = response.get("status")
                 if isinstance(response.get("usage"), dict):
                     out["usage"].update(response["usage"])
-        elif endpoint == "anthropic":
-            if event_type == "content_block_start":
+        elif endpoint in ("anthropic", "messages"):
+            if event_type == "message_start":
+                usage = (frame.get("message") or {}).get("usage")
+                if isinstance(usage, dict) and usage:
+                    out["usage"].update(usage)
+            elif event_type == "content_block_start":
                 out["block_types"].append((frame.get("content_block") or {}).get("type"))
             elif event_type == "content_block_delta":
                 delta = frame.get("delta") or {}
@@ -253,6 +258,8 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                     out["reasoning"] += str(delta.get("thinking") or "")
             elif event_type == "message_delta":
                 out["finish"] = (frame.get("delta") or {}).get("stop_reason")
+            elif event_type == "message_stop":
+                out["done"] = True
         else:
             choices = frame.get("choices") or []
             if not choices:
@@ -596,7 +603,7 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
                         failures.append(f"{cid} 流式未以 [DONE] 结束")
                     if case["kind"] == "responses" and "response.completed" not in out["event_types"]:
                         failures.append(f"{cid} 缺少 response.completed")
-                    if case["kind"] == "anthropic" and "message_stop" not in out["event_types"]:
+                    if case["kind"] in ("anthropic", "messages") and "message_stop" not in out["event_types"]:
                         failures.append(f"{cid} 缺少 message_stop")
                     if case["kind"] == "chat" and out["finish"] is None:
                         failures.append(f"{cid} 缺少 finish_reason")

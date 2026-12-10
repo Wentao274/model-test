@@ -20,6 +20,8 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 _TITLE = "缓存 TTL 专项测试报告"
 _BATCH = "tests/test_cache_ttl.py"
 _VERDICT_LABELS = {
@@ -146,7 +148,8 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
     endpoint = rd.get("endpoint") or "chat"
     path = {"chat": "/v1/chat/completions",
             "responses": "/v1/responses",
-            "anthropic": "/anthropic/v1/messages"}.get(
+            "anthropic": "/anthropic/v1/messages",
+            "messages": "/anthropic/v1/messages"}.get(
                 endpoint, "/v1/chat/completions")
     url = f"{(base_url or '').rstrip('/')}{path}"
     body = json.dumps(rd.get("req_body") or {}, ensure_ascii=False)
@@ -156,7 +159,7 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
                    rd.get("auth_env"), "$API_KEY")
     parts = [f'curl -s -X POST "{url}"',
              '-H "Content-Type: application/json"']
-    if endpoint == "anthropic":
+    if endpoint in ("anthropic", "messages"):
         parts.append(f'-H "x-api-key: {key_ref}"')
         parts.append('-H "anthropic-version: 2023-06-01"')
     else:
@@ -265,6 +268,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<pre>{_esc(_fmt_body(rd.get('req_body')))}</pre></details>"
                 f"<details><summary>响应摘要</summary>"
                 f"<pre>{_esc(_fmt_body(_response_for_display(rd), 1200))}</pre></details>"
+                f"{full_response_html(rd.get('resp_body'))}"
                 f"{headers_html}"
                 f"<details><summary>curl 复现</summary>"
                 f"<pre>{_esc(_curl_for_round(rd, base_url))}</pre></details>"
@@ -277,6 +281,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<pre>{_esc(_fmt_body(record.get('req_body')))}</pre></details>"
                 f"<details><summary>响应摘要</summary>"
                 f"<pre>{_esc(_fmt_body(_response_for_display(record), 1200))}</pre></details>"
+                f"{full_response_html(record.get('resp_body'))}"
                 f"<details><summary>curl 复现</summary>"
                 f"<pre>{_esc(_curl_for_round(record, base_url))}</pre></details>"
                 "</div>")
@@ -439,6 +444,8 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     "",
                     "  </details>",
                     "",
+                    full_response_markdown(rd.get("resp_body")),
+                    "",
                     "  <details><summary>curl 复现</summary>",
                     "",
                     "  ```bash",
@@ -472,6 +479,8 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                 "```",
                 "",
                 "</details>",
+                "",
+                full_response_markdown(record.get("resp_body"), indent=""),
                 "",
                 "<details><summary>curl 复现</summary>",
                 "",

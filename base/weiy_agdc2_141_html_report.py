@@ -19,6 +19,8 @@ import os
 from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 
 _TITLE = "AGDC2-141 唯元协议工具与缓存 TTL 问题核验报告"
 
@@ -263,6 +265,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                     "<b>响应头：</b>{}</div>"
                     "<details><summary>请求体</summary><pre>{}</pre></details>"
                     "<details><summary>响应摘要</summary><pre>{}</pre></details>"
+                    "{}"
                     "<details><summary>curl 复现</summary><pre>{}</pre></details>"
                     "</div>".format(
                         number, _esc(scene), _esc(rd.get("endpoint", "")),
@@ -270,6 +273,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                         _esc(_header_summary_line(rd)),
                         _esc(_fmt_body(rd.get("req_body"))),
                         _esc(_fmt_body(rd.get("resp_body"), 1800)),
+                        full_response_html(rd.get("resp_body")),
                         _esc(_curl_for_case(record, rd, base_url))))
         else:
             # 没有 rounds 仍保留顶层请求、响应和复现入口，且可安全处理空记录。
@@ -286,11 +290,13 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 "<span class='muted'>（未录制 rounds）</span></h3>{}"
                 "<details><summary>请求体</summary><pre>{}</pre></details>"
                 "<details><summary>响应摘要</summary><pre>{}</pre></details>"
+                "{}"
                 "<details><summary>curl 复现</summary><pre>{}</pre></details>"
                 "</div>".format(
                     actual_html,
                     _esc(_fmt_body(record.get("req_body"))),
                     _esc(_fmt_body(record.get("resp_body"), 1800)),
+                    full_response_html(record.get("resp_body")),
                     _esc(_curl_for_case(record, record, base_url))))
 
         expect_html = ""
@@ -431,6 +437,9 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     number, scene, rd.get("endpoint", ""),
                     _round_summary_line(rd)))
                 lines.append("  - 响应头：{}".format(_header_summary_line(rd)))
+                raw_response = full_response_markdown(rd.get("resp_body"))
+                if raw_response:
+                    lines.extend(["", raw_response])
                 lines.extend([
                     "",
                     "  <details><summary>轮次 {} curl 复现</summary>".format(
@@ -453,6 +462,9 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     _header_summary_line(record)))
             else:
                 lines.append("- 未录制请求轮次；以下复现参数取用例顶层字段。")
+            raw_response = full_response_markdown(record.get("resp_body"))
+            if raw_response:
+                lines.extend(["", raw_response])
             lines.extend([
                 "",
                 "<details><summary>curl 复现</summary>",

@@ -18,6 +18,8 @@ import os
 from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
+from base.raw_response_report import full_response_html, full_response_markdown
+
 _CSS = """
 :root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--card:#fff;--bd:#e7e5e4;--code:#f5f5f4;--p:#15803d;--f:#b91c1c;--n:#a16207}
 *{box-sizing:border-box}
@@ -171,6 +173,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<pre>{_esc(_fmt_body(round_data.get('req_body')))}</pre></details>"
                 f"<details><summary>响应摘要与关键帧</summary>"
                 f"<pre>{_esc(_fmt_body(round_data.get('resp_body'), 1800))}</pre></details>"
+                f"{full_response_html(round_data.get('resp_body') or {})}"
                 f"<details><summary>curl 复现</summary>"
                 f"<pre>{_esc(_curl_for_round(round_data, base_url))}</pre></details>"
                 f"</div>")
@@ -179,7 +182,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<details><summary>请求体</summary>"
                 f"<pre>{_esc(_fmt_body(record.get('req_body')))}</pre></details>"
                 f"<details><summary>响应摘要</summary>"
-                f"<pre>{_esc(_fmt_body(record.get('resp_body'), 1200))}</pre></details>")
+                f"<pre>{_esc(_fmt_body(record.get('resp_body'), 1200))}</pre></details>"
+                f"{full_response_html(record.get('resp_body') or {})}")
         ref_text = (f"<p class='muted'>追溯：{_esc(record['ref'])}</p>"
                     if record.get("ref") else "")
         actual_lines = []
@@ -301,6 +305,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     f"{round_data.get('scene', '') or round_data.get('endpoint', '')}"
                     f"（{round_data.get('endpoint', '')}）："
                     f"{_round_summary_line(round_data)}")
+                raw_md = full_response_markdown(
+                    round_data.get("resp_body") or {})
+                if raw_md:
+                    lines.extend(["", raw_md])
                 lines.extend([
                     "",
                     "  <details><summary>curl 复现</summary>",
@@ -312,6 +320,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     "",
                     "  </details>",
                 ])
+        else:
+            raw_md = full_response_markdown(record.get("resp_body") or {})
+            if raw_md:
+                lines.extend(["", raw_md])
         if record.get("expect"):
             lines.extend(["", f"**期望结果：** {record['expect']}"])
         if record.get("failures"):

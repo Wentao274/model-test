@@ -38,6 +38,8 @@ import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from base.raw_response_report import full_response_markdown
+
 LEVIN_MODULE = "tests.test_lexin_agdc2_65"
 
 STATUS_LABEL = {
@@ -583,6 +585,27 @@ def build_markdown(allure: Dict[str, dict], records: List[dict],
                              f"{m.get('no', '')} {m.get('title', f)}"
                              f"（{verdict}）：{msg0[:200]}")
     lines.append("")
+    lines.append("## 用例明细（完整原始响应）")
+    lines.append("")
+    for f in order:
+        m = meta.get(f, {})
+        case_recs = [r for r in records if r.get("test") == f]
+        st = allure.get(f, {}).get("status", "not_run")
+        mark = {"passed": "✅", "failed": "❌", "broken": "⚠️"}.get(st, "➖")
+        lines.append(f"### {mark} #{m.get('no', '?')} "
+                     f"{m.get('title', f)}（{m.get('type', '')}）")
+        lines.append("")
+        if not case_recs:
+            lines.append("（无请求记录）")
+            lines.append("")
+            continue
+        for i, r in enumerate(case_recs, 1):
+            lines.append(f"#### 请求 {i} · {r.get('kind') or 'unknown'} · "
+                         f"HTTP {r.get('status', '—')}")
+            lines.append("")
+            response_block = full_response_markdown(r.get("resp_body"))
+            lines.append(response_block or "（无响应原文）")
+            lines.append("")
     skip_cases = [f for f in order
                   if allure.get(f, {}).get("status") in ("skipped",)
                   or f not in allure]

@@ -161,6 +161,7 @@ def _append_round(payload: Dict[str, Any], out: Dict[str, Any]) -> None:
             "content": (out.get("content") or "")[:600],
             "reasoning": (out.get("reasoning") or "")[:300],
             "text_head": (out.get("text") or "")[:400],
+            "raw_response": out.get("text") or "",
         },
         "status": out.get("status"),
         "elapsed": round(out.get("elapsed") or 0, 2),
@@ -463,6 +464,7 @@ class TestVideoUnderstandingK31:
                 "status": resp.status_code, "finish": None,
                 "block_types": [], "usage": {}, "content": "",
                 "reasoning": "", "text_head": text[:400],
+                "raw_response": text,
             },
             "status": resp.status_code, "elapsed": round(elapsed, 2),
         })
@@ -767,6 +769,7 @@ class TestVideoUnderstandingK31:
                 "status": status, "finish": None, "block_types": [],
                 "usage": {}, "content": "", "reasoning": "",
                 "text_head": text[:400],
+                "raw_response": text,
             },
             "status": status, "elapsed": round(elapsed, 2),
         })
