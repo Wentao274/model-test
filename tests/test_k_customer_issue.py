@@ -19896,7 +19896,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
 
         请求按协议映射：Chat tool_choice={"type":"function","function":
         {"name":"get_weather"}}；Messages tool_choice={"type":"tool",
-        "name":"get_weather"}；Responses 使用 Chat 同款 function 对象及
+        "name":"get_weather"}；Responses 使用原生扁平 function/name 结构及
         max_output_tokens=512。tools 仅 get_weather（input_schema city
         必填），user「北京今天天气如何？」；max_tokens=512、非流式，
         model 环境注入，其余参数不注入。
@@ -19926,8 +19926,11 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "parameters": schema}}
         tool_messages = {"name": "get_weather", "description": "查天气",
                          "input_schema": schema}
+        tool_responses = {"type": "function", "name": "get_weather",
+                          "description": "查天气", "parameters": schema}
         choice_chat = {"type": "function", "function": {"name": "get_weather"}}
         choice_messages = {"type": "tool", "name": "get_weather"}
+        choice_responses = {"type": "function", "name": "get_weather"}
 
         def post(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
             headers: Dict[str, Any] = {"Content-Type": "application/json"}
@@ -20023,7 +20026,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                     "model": api_client.model_name, "max_output_tokens": 512,
                     "input": [{"role": "user", "content": [
                         {"type": "input_text", "text": "北京今天天气如何？"}]}],
-                    "tools": [tool_chat], "tool_choice": choice_chat,
+                    "tools": [tool_responses], "tool_choice": choice_responses,
                     "thinking": {"type": "enabled"},
                     "_scene": "B 指定函数+思考开启",
                 }
@@ -20106,7 +20109,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             "model": api_client.model_name, "max_output_tokens": 512,
             "input": [{"role": "user", "content": [
                 {"type": "input_text", "text": "北京今天天气如何？"}]}],
-            "tools": [tool_chat], "tool_choice": choice_chat,
+            "tools": [tool_responses], "tool_choice": choice_responses,
             "thinking": {"type": "disabled"},
             "_scene": "C 指定函数+思考关闭（Responses）",
         }

@@ -5235,7 +5235,7 @@ model 环境注入；seed/temperature 未指定不注入。
 
 **请求构造**：
 - A：`tool_choice={"type":"bogus_type","name":"get_weather"}` + `thinking.enabled`，Messages 单发。
-- B：Chat 使用 `{"type":"function","function":{"name":"get_weather"}}`，Messages 使用 `{"type":"tool","name":"get_weather"}`，Responses 使用 Chat 同款 function 对象；均 `thinking.enabled`。
+- B：Chat 使用 `{"type":"function","function":{"name":"get_weather"}}`，Messages 使用 `{"type":"tool","name":"get_weather"}`，Responses 使用原生扁平 `{"type":"function","name":"get_weather"}`；均 `thinking.enabled`。
 - C：与 B 相同指定函数选择器，仅把 thinking 改为 `disabled`。
 - tools 仅 get_weather（`input_schema`/`parameters` 均要求 city），user 为「北京今天天气如何？」；Chat/Messages `max_tokens=512`，Responses `max_output_tokens=512`，非流式；model 环境注入，其余参数不注入。
 
@@ -5255,7 +5255,7 @@ model 环境注入；seed/temperature 未指定不注入。
 
 **设计决策记录**：
 - **A 纳入而非复用 K63**：K63 仅验证合法 allowed_tools 子集，bogus_type 属于独立非法选择器场景，必须新增覆盖。
-- **协议字段不混用**：Anthropic 用 `tool`，Chat/Responses 用 `function`，避免把 Messages 选择器误发到其他协议造成假阴性。
+- **协议字段不混用**：Anthropic 用 `tool`，Chat/Responses 用 `function`，避免把 Messages 选择器误发到其他协议造成假阴性；Responses 的 `tools` 与 `tool_choice` 均使用原生扁平 `type="function"` + 顶层 `name`，不得嵌套 Chat 的 `function` 对象。
 - **Responses C 按纠正后的 400**：disabled 被忽略时，指定函数与 thinking enabled 的不兼容仍存在，不能按产品旧文字“200 无思考”放行。
 - **C 同时核调用与无思考**：200 不仅要求状态正确，还必须确认 get_weather 被调用且 reasoning 字段/计数为空或 0，避免“200 但未按指定函数执行”的误判。
 
