@@ -310,7 +310,8 @@ def build_html(allure: Dict[str, dict], records: List[dict],
         case_recs = [r for r in records if r.get("case_id") == c["id"]]
         case_evals = evals.get(c["id"]) or []
         node_key = "test_case[%s]" % c["id"]
-        case_obs = obs.get(node_key) or []
+        case_obs = (obs.get(node_key)
+                    or obs.get("test_ttl_boundary[%s]" % c["id"]) or [])
         msg = (a.get("message") or "").strip().splitlines()
         msg0 = msg[0] if msg else ""
         if st == "passed":
@@ -353,8 +354,8 @@ def build_html(allure: Dict[str, dict], records: List[dict],
                 parts.append('<li><span class="REVIEW">未执行</span> · %s</li>\n'
                              % _esc(a2.get("text", "")))
         parts.append('</ul><p class="muted">官方实测：未执行。断言基准为报告'
-                     '「规范要求 / 场景期望」与逐项判定；记录式判定项只记录'
-                     '不判。</p></div>\n')
+                     '「规范要求 / 场景期望」与逐项判定；原 REVIEW 用例按'
+                     '标题与期望严格判定，必要证据缺失判不通过。</p></div>\n')
         # 右栏：重放 · 实际表现
         parts.append('<div class="side"><h3>重放 · 实际表现</h3>')
         if not case_recs:
@@ -516,7 +517,8 @@ def build_markdown(allure: Dict[str, dict], records: List[dict],
     lines.append("")
     for c in cases:
         node_key = "test_case[%s]" % c["id"]
-        case_obs = obs.get(node_key) or []
+        case_obs = (obs.get(node_key)
+                    or obs.get("test_ttl_boundary[%s]" % c["id"]) or [])
         if not case_obs:
             continue
         st = allure.get(c["id"], {}).get("status", "not_run")

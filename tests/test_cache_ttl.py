@@ -1,11 +1,12 @@
-"""缓存 TTL 专项测试套件（94 个报告检查项 + 19 个计时/隔离场景，共 113 个 pytest 节点）。
+"""缓存 TTL 专项测试套件（87 个报告检查项 + 19 个计时/隔离场景，共 106 个 pytest 节点）。
 
 报告来源：ones工单/杭州耘擎智联/AGDC2-75/九章kimi-k3测试报告_
-20261119-192419.html。完整回放其中 94 个缓存检查项（上下文缓存、
-通用协议完整性、缓存响应头、缓存真实性），不因 test_yqzl_agdc2_75.py
-已有覆盖而删减。原报告 PASS 按通过语义断言，FAIL 按应有行为验证并
-复现缺陷，REVIEW 只留证不强判；TTL 报告项不重复历史等待，真实计时由
-本套件 19 个专项场景负责：
+20261119-192419.html。原始 94 个缓存检查项中，7 个与专项完全重复的
+原 REVIEW 项已移除（TTL-001/005/006 及 4 个同协议 CACHE-TRUTH），保留
+87 个不重复回放项；其余 REVIEW 36 项严格判为 PASS/FAIL，原始 badge 仅作
+追溯，遥测或协议结束标记等必要证据缺失即 FAIL。保留的 TTL 报告项按报告
+时长真实静默等待后二次探测，等待<TTL 应命中、等待>=TTL 应过期；其余真实
+计时与隔离验证由本套件 19 个专项场景负责：
 
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
@@ -29,14 +30,15 @@
 
 专项按场景使用 Chat/Responses/Messages 及流式/非流式协议；Chat/Responses
 使用 prompt_cache_options.mode=implicit，Messages 使用 cache_control ephemeral，
-均使用运行时唯一 220 条库存记录前缀。真实计时采用 time.monotonic()，等待
-完整响应后开始计算无活动时间。19 个专项均标记 slow_ttl。
-收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；-m quick_ttl
-仅执行这些节点，纯 1h 与混合 1h 用例均排除，cache_ttl 全量口径不变。
+均使用运行时唯一 220 条库存记录前缀。专项真实计时采用 time.monotonic()，
+等待完整响应后开始计算无活动时间。19 个专项及 TTL- 报告回放项均标记
+slow_ttl。收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；
+-m quick_ttl 仅执行这些节点，纯 1h 与混合 1h 用例均排除，cache_ttl
+全量口径不变。
 
 报告：全轮次 recorder，conftest 会话末导出 cache_ttl_records.json，并由
 base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 支持
-MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 19 个专项；94 个报告检查项
+MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 19 个专项；87 个报告检查项
 不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
 17 场景使用。调用方须保证各 Key 属于不同租户，字符串不同不等于租户不同。
 报告只用 key1/key2/key3 和 $API_KEY/$TTL_API_KEY/
@@ -61,8 +63,19 @@ _CASES_PATH = __file__.replace("test_cache_ttl.py", "data/yqzl_agdc2_75_cases.js
 with open(_CASES_PATH, encoding="utf-8") as _f:
     _ALL_YQZL_CASES = json.load(_f)
 _CACHE_CATEGORIES = {"上下文缓存", "通用协议完整性", "缓存响应头", "缓存真实性"}
-CACHE_CASES = [c for c in _ALL_YQZL_CASES if c["category"] in _CACHE_CATEGORIES]
-assert len(CACHE_CASES) == 94, len(CACHE_CASES)
+# 专项已完整覆盖的 7 个回放项：TTL-001（专项5）、TTL-005/006（专项6）、
+# CACHE-TRUTH-chat-False-5m（专项1）、CACHE-TRUTH-chat-False-1h（专项6）、
+# CACHE-TRUTH-responses-False-5m（专项18）、CACHE-TRUTH-chat-True-5m（专项15）。
+# 其余 TTL 的等待点/判据及其他协议、流式形态、1h 场景无完整替代，保留。
+_DEDUP_SPECIAL_COVERED_IDS = {
+    "TTL-001", "TTL-005", "TTL-006",
+    "CACHE-TRUTH-chat-False-5m", "CACHE-TRUTH-chat-False-1h",
+    "CACHE-TRUTH-responses-False-5m", "CACHE-TRUTH-chat-True-5m",
+}
+CACHE_CASES = [c for c in _ALL_YQZL_CASES
+               if c["category"] in _CACHE_CATEGORIES
+               and c["id"] not in _DEDUP_SPECIAL_COVERED_IDS]
+assert len(CACHE_CASES) == 87, len(CACHE_CASES)
 
 _RECORDER: List[Dict[str, Any]] = []
 _PENDING_ROUNDS: List[Dict[str, Any]] = []
@@ -240,6 +253,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["reasoning"] += str(frame.get("delta") or "")
             elif event_type == "response.completed":
                 response = frame.get("response") or {}
+                out["done"] = True
                 out["finish"] = response.get("status")
                 if isinstance(response.get("usage"), dict):
                     out["usage"].update(response["usage"])
@@ -314,6 +328,80 @@ def _write_tokens(out: Dict[str, Any], endpoint: str, ttl: str) -> Optional[int]
     if isinstance(value, int):
         return value
     return _header_int(out.get("headers") or {}, f"Msh-Usage-Cache-Write-Tokens-{ttl}")
+
+
+def _replay_nonnegative_int(value: Any) -> Optional[int]:
+    """报告回放缓存计量仅接受非负整数，布尔/缺失/畸形值不作 0。"""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _replay_body_write_tokens(out: Dict[str, Any], endpoint: str) -> Optional[int]:
+    """读取正文缓存写入总量；Messages 必要时汇总两个 ephemeral 分档。"""
+    usage = out.get("usage") or {}
+    if endpoint in ("anthropic", "messages"):
+        total = _replay_nonnegative_int(usage.get("cache_creation_input_tokens"))
+        if total is not None:
+            return total
+        creation = usage.get("cache_creation") or {}
+        values = [_replay_nonnegative_int(
+            creation.get(f"ephemeral_{ttl}_input_tokens"))
+            for ttl in ("5m", "1h")]
+        if any(value is None for value in values):
+            return None
+        return sum(value for value in values if value is not None)
+    detail_key = ("prompt_tokens_details" if endpoint == "chat"
+                  else "input_tokens_details")
+    details = usage.get(detail_key) or {}
+    total = _replay_nonnegative_int(details.get("cache_write_tokens"))
+    if total is not None:
+        return total
+    return _replay_nonnegative_int(usage.get("cache_write_tokens"))
+
+
+def _replay_ttl_spec(case: Dict[str, Any]):
+    """从报告期望和首请求 payload 提取实际等待秒数及 TTL 秒数。"""
+    import re
+
+    match = re.search(r"实际静默等待\s*([\d.]+)\s*s",
+                      case.get("expect") or "")
+    try:
+        wait_seconds = float(match.group(1)) if match else None
+    except ValueError:
+        wait_seconds = None
+    if wait_seconds is not None and wait_seconds <= 0:
+        wait_seconds = None
+    requests_ = case.get("requests") or []
+    payload = (requests_[0].get("payload") or {}) if requests_ else {}
+    options = (payload.get("prompt_cache_options")
+               or payload.get("cache_control") or {})
+    ttl_name = str(options.get("ttl") or "").strip().lower()
+    ttl_seconds = {"5m": 300.0, "1h": 3600.0}.get(ttl_name)
+    return wait_seconds, ttl_name, ttl_seconds
+
+
+def _replay_expectation(case: Dict[str, Any], wait_seconds=None,
+                        ttl_name: str = "", ttl_seconds=None) -> str:
+    """原 REVIEW 项展示严格判定口径，不再展示“待复核”作为最终期望。"""
+    cid = case["id"]
+    if cid.startswith("TTL-"):
+        if wait_seconds is None or ttl_seconds is None:
+            return ("等待时长与 payload ttl 必须可解析；两次 HTTP 200、首次缓存写入>0，"
+                    "第二次 cached/read tokens 按 TTL 严格判定，证据缺失即 FAIL")
+        hit_expectation = ("== 0（等待>=TTL，原缓存应过期）"
+                           if wait_seconds >= ttl_seconds else
+                           "> 0（等待<TTL，原缓存应命中）")
+        return (f"首次 HTTP 200 且缓存写入>0；实际静默等待 {wait_seconds:g}s 后"
+                f"第二次 HTTP 200；ttl={ttl_name}（{ttl_seconds:g}s），第二次 "
+                f"cached/read tokens {hit_expectation}；计量缺失即 FAIL")
+    if cid.endswith("-CONSISTENCY"):
+        return ("HTTP 200；精确的 5m/1h 缓存写入响应头均为非负整数，正文总写入量完整；"
+                "header_sum(5m+1h) == body_total，缺失或不一致即 FAIL")
+    if cid.startswith("CACHE-TRUTH-"):
+        return ("至少两次 HTTP 200；第二次 cached/read tokens > 0（不要求大于第一次），"
+                "作为服务端自报复用证据；计数缺失或为 0 即 FAIL")
+    return case["expect"]
 
 
 def _wait_until(target: float) -> None:
@@ -546,15 +634,40 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
     global _CURRENT_SCENE
     failures: List[str] = []
     results = []
-    for request in case["requests"]:
-        payload = copy.deepcopy(request["payload"])
-        payload["model"] = api_client.model_name
-        _CURRENT_SCENE = f"{case['id']} 请求{request['n']}"
-        out = _send(api_client, case["kind"], payload, case["stream"])
-        _append_round(case["kind"], payload, out)
-        results.append(out)
-
     cid = case["id"]
+    wait_seconds = ttl_seconds = None
+    ttl_name = ""
+
+    if cid.startswith("TTL-"):
+        wait_seconds, ttl_name, ttl_seconds = _replay_ttl_spec(case)
+        requests_ = case.get("requests") or []
+        if len(requests_) < 2:
+            failures.append(f"{cid} TTL 探测需要请求1和请求2，实际={len(requests_)}")
+        if wait_seconds is None:
+            failures.append(f"{cid} 场景期望中的实际静默等待时长未知或无效")
+        if ttl_seconds is None:
+            failures.append(f"{cid} 首请求 payload 的 ttl 未知或无效：{ttl_name!r}")
+        if not failures:
+            for index, request in enumerate(requests_[:2]):
+                if index == 1:
+                    # 两次请求之间只等待，不访问该前缀；保留报告的 300.1s 边界。
+                    time.sleep(wait_seconds)
+                payload = copy.deepcopy(request["payload"])
+                payload["model"] = api_client.model_name
+                _CURRENT_SCENE = f"{cid} 请求{request['n']}"
+                out = _send(api_client, case["kind"], payload, case["stream"])
+                _append_round(case["kind"], payload, out,
+                              wait_seconds=wait_seconds if index == 1 else 0)
+                results.append(out)
+    else:
+        for request in case["requests"]:
+            payload = copy.deepcopy(request["payload"])
+            payload["model"] = api_client.model_name
+            _CURRENT_SCENE = f"{cid} 请求{request['n']}"
+            out = _send(api_client, case["kind"], payload, case["stream"])
+            _append_round(case["kind"], payload, out)
+            results.append(out)
+
     if cid == "EX-CACHE-INVALID-ttl":
         for out in results:
             if not (400 <= out["status"] < 500):
@@ -568,6 +681,24 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
             _require_200(failures, cid, out)
         if results and (_cached_tokens(results[-1], "chat") or 0) < 256:
             failures.append("第二次起应出现 cached_tokens>=256 的明确命中")
+    elif cid.startswith("TTL-"):
+        for index, out in enumerate(results, 1):
+            _require_200(failures, f"{cid} 请求{index}", out)
+        if len(results) >= 2:
+            first_write = _replay_nonnegative_int(
+                _write_tokens(results[0], case["kind"], ttl_name))
+            if first_write is None or first_write <= 0:
+                failures.append(f"{cid} 首次请求缺少有意义的缓存写入：{first_write!r}")
+            second_cached = _replay_nonnegative_int(
+                _cached_tokens(results[1], case["kind"]))
+            if second_cached is None:
+                failures.append(f"{cid} 第二次 cached/read tokens 缺失或非法，不得视为 0")
+            elif wait_seconds < ttl_seconds and second_cached <= 0:
+                failures.append(f"{cid} 等待 {wait_seconds:g}s < TTL {ttl_seconds:g}s，"
+                                f"第二次应命中，实际={second_cached}")
+            elif wait_seconds >= ttl_seconds and second_cached != 0:
+                failures.append(f"{cid} 等待 {wait_seconds:g}s >= TTL {ttl_seconds:g}s，"
+                                f"第二次应过期未命中，实际={second_cached}")
     else:
         for out in results:
             _require_200(failures, cid, out)
@@ -579,28 +710,27 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
                         if value is None or value < 0:
                             failures.append(f"{cid} 响应头 {ttl} 缺失或非负整数：{value!r}")
             elif cid.endswith("-CONSISTENCY"):
-                for out in results:
+                for index, out in enumerate(results, 1):
                     values = [_header_int(out["headers"],
                                           f"Msh-Usage-Cache-Write-Tokens-{ttl}")
                               for ttl in ("5m", "1h")]
+                    body_total = _replay_body_write_tokens(out, case["kind"])
                     if any(value is None or value < 0 for value in values):
-                        # 原报告缺少可比遥测时保留待复核，不将缺失误判为 0。
-                        continue
-                    for ttl, header_value in zip(("5m", "1h"), values):
-                        body_value = _write_tokens(out, case["kind"], ttl)
-                        if body_value is None:
-                            continue
-                        if header_value != body_value:
-                            failures.append(
-                                f"{cid} {ttl} 响应头写入 {header_value} != "
-                                f"正文写入 {body_value}")
+                        failures.append(f"{cid} 请求{index} 5m/1h 响应头必须均为非负整数："
+                                        f"5m={values[0]!r}，1h={values[1]!r}")
+                    elif body_total is None:
+                        failures.append(f"{cid} 请求{index} 正文缓存写入总量缺失或非法")
+                    elif sum(values) != body_total:
+                        failures.append(f"{cid} 请求{index} header_sum={sum(values)} "
+                                        f"(5m={values[0]} + 1h={values[1]}) != "
+                                        f"body_total={body_total}")
         elif case["category"] == "通用协议完整性":
             for out in results:
                 if not out["usage"]:
                     failures.append(f"{cid} 缺少 usage")
                 if case["stream"]:
                     if not out["done"]:
-                        failures.append(f"{cid} 流式未以 [DONE] 结束")
+                        failures.append(f"{cid} 流式缺少协议结束标记")
                     if case["kind"] == "responses" and "response.completed" not in out["event_types"]:
                         failures.append(f"{cid} 缺少 response.completed")
                     if case["kind"] in ("anthropic", "messages") and "message_stop" not in out["event_types"]:
@@ -610,16 +740,25 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
                 elif out["finish"] is None:
                     failures.append(f"{cid} 缺少结束状态")
         elif case["category"] == "缓存真实性":
-            pass  # 原报告仅要求保存两次响应，无独立计费/缓存真实性证据。
+            successful = [out for out in results if out["status"] == 200]
+            if len(successful) < 2:
+                failures.append(f"{cid} 成功响应不足两次：{len(successful)}")
+            if len(results) >= 2:
+                second_cached = _replay_nonnegative_int(
+                    _cached_tokens(results[1], case["kind"]))
+                if second_cached is None:
+                    failures.append(f"{cid} 第二次 cached/read tokens 缺失或非法")
+                elif second_cached <= 0:
+                    failures.append(f"{cid} 第二次 cached/read tokens 应 > 0，实际={second_cached}")
         elif case["category"] == "上下文缓存":
-            pass  # 原 TTL 报告项仅记录行为，本套件专项场景负责真实计时。
+            pass  # 其余原 PASS/FAIL 上下文缓存项保持原有判定语义。
 
-    verdict = "REVIEW" if case["badge"] == "REVIEW" and not failures else (
-        "FAIL" if failures else "PASS")
+    verdict = "FAIL" if failures else "PASS"
     if case["category"] == "缓存响应头" and not results:
         verdict = "FAIL"
     _finish(case["title"], f"AGDC2-75 {cid}（原结论 {case['badge']}）",
-            case["expect"], verdict, failures, test_logger)
+            _replay_expectation(case, wait_seconds, ttl_name, ttl_seconds),
+            verdict, failures, test_logger)
 
 
 class TestCacheTTL:

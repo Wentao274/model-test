@@ -752,6 +752,11 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shsh_agdc2_139)
         elif "test_cache_ttl" in item.nodeid:
             item.add_marker(pytest.mark.cache_ttl)
+            callspec = getattr(item, "callspec", None)
+            params = getattr(callspec, "params", {}) or {}
+            case = params.get("case") or {}
+            if str(case.get("id") or "").startswith("TTL-"):
+                item.add_marker(pytest.mark.slow_ttl)
             if not _cache_ttl_item_uses_1h(item):
                 item.add_marker(pytest.mark.quick_ttl)
         elif "test_video_understanding_" in item.nodeid:
@@ -970,7 +975,7 @@ def pytest_collection_modifyitems(config, items):
     # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl/quick_ttl
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL/
     # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 19 个专项、本地
-    # -m cache_ttl/quick_ttl/指定路径均属显式；94 个报告检查项不进
+    # -m cache_ttl/quick_ttl/指定路径均属显式；87 个报告检查项不进
     # SPECIFIC_TEST）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
     cache_ttl_explicit = any(name in markexpr for name in ("cache_ttl", "quick_ttl")) or any(
         "test_cache_ttl" in str(a) for a in (config.args or [])
@@ -1093,7 +1098,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cache_ttl: 缓存 TTL 专项套件（94 个 AGDC2-75 报告检查项 + 19 个计时/隔离场景，共 113 个 pytest 节点；5m/1h 命中、360s/420s 失效、多用户 301s TTL 隔离、540s 三次续期后 310s 过期、3601s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+        "cache_ttl: 缓存 TTL 专项套件（87 个 AGDC2-75 报告检查项 + 19 个计时/隔离场景，共 106 个 pytest 节点；5m/1h 命中、360s/420s 失效、多用户 301s TTL 隔离、540s 三次续期后 310s 过期、3601s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
     )
     config.addinivalue_line(
         "markers",

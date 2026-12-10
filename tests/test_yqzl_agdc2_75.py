@@ -15,10 +15,12 @@ Responses 协议/缓存协议矩阵（chat/responses/messages × stream × 5m/1h
   RAW_SAMPLING_EXEMPT_FILES 整模块豁免，不注入采样参数）；
 - 断言基准 = 报告「规范要求 / 场景期望」与「逐项判定」清单（用户口
   径：报告里有预期先按报告行为断言）——逐项判定文本经映射器转为
-  可执行断言；记录式判定项（报告明示「记录行为/观察」）只记录不判；
-  未映射判定项降级为观察，不硬断；
-- 无场景期望 / 报告 SKIP / 不适用项（multipart 文件上传 fixture 未随
-  报告提供）→ pytest.skip 标记跳过（用户口径）；
+  可执行断言；原报告 82 个 REVIEW 用例现派生严格 PASS/FAIL 期望：
+  响应必须可解释，缓存/ttl 等必要证据缺失或判定映射缺失均失败，
+  不再以观察或空 PASS 兜底；其他 badge 的记录式语义保持不变；
+- 无场景期望 / 报告 SKIP / 不适用项 → pytest.skip 标记跳过；
+  FILES-VIDEO-EXTENSION 使用既有 fixtures/videos/water.mp4 实际执行
+  multipart 上传，fixture 缺失属于 harness FAIL；
 - auth 变体：AUTH-missing 不带鉴权头、AUTH-invalid 携带无效 token
   （报告curl推断）；kind ∈ chat/responses/messages/compact（chat 走
   {api_prefix}、messages 走 {base_url}/anthropic/v1/messages——lexin
@@ -40,6 +42,7 @@ import time
 import pytest
 import requests
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 # 用例定义（报告程序化提取产物；勿手工编辑——重提取会覆盖）
@@ -217,17 +220,21 @@ def _yqzl_sse_summary(kind: str, lines) -> Dict[str, Any]:
     finish_reason = None
     usage = None
     events = []
+    malformed = 0
     for ln in lines:
-        if ln.strip() == "data: [DONE]":
-            done = True
-            continue
         if not ln.startswith("data:"):
             continue
+        data_text = ln[5:].strip()
+        if data_text == "[DONE]":
+            done = True
+            continue
         try:
-            ev = json.loads(ln[5:].strip())
+            ev = json.loads(data_text)
         except Exception:
+            malformed += 1
             continue
         if not isinstance(ev, dict):
+            malformed += 1
             continue
         events.append(ev)
         if ev.get("error"):
@@ -284,7 +291,7 @@ def _yqzl_sse_summary(kind: str, lines) -> Dict[str, Any]:
                     usage = u
     return {"err_bit": err_bit, "content": content, "reasoning": reasoning,
             "done": done, "finish_reason": finish_reason, "usage": usage,
-            "events": events}
+            "events": events, "malformed": malformed}
 
 
 def _yqzl_send(api_client, kind: str, payload: dict, stream: bool,
@@ -319,6 +326,7 @@ def _yqzl_send(api_client, kind: str, payload: dict, stream: bool,
                     "reasoning": s["reasoning"], "usage": s["usage"],
                     "finish_reason": s["finish_reason"], "sse": True,
                     "done": s["done"], "events": s["events"],
+                    "malformed": s["malformed"], "kind": kind,
                     "resp_headers": resp_headers}
         raw = "\n".join(lines)
     else:
@@ -336,12 +344,57 @@ def _yqzl_send(api_client, kind: str, payload: dict, stream: bool,
     return {"status": status, "raw": raw, "json": parsed, "err_bit": s["err_bit"],
             "content": s["content"], "reasoning": s["reasoning"],
             "usage": s["usage"], "finish_reason": s["finish_reason"],
-            "sse": False, "done": None, "events": [],
+            "sse": False, "done": None, "events": [], "malformed": 0,
+            "kind": kind, "resp_headers": resp_headers}
+
+
+def _yqzl_send_video(api_client, auth: str = "session") -> Dict[str, Any]:
+    """上传既有视频 fixture；requests 自动生成 multipart Content-Type。"""
+    test = _yqzl_current_test()
+    url = f"{api_client.api_prefix}/files"
+    fixture = (Path(__file__).resolve().parent.parent / "fixtures" / "videos"
+               / "water.mp4")
+    if not fixture.is_file():
+        pytest.fail(f"FILES-VIDEO-EXTENSION harness FAIL：视频 fixture 不存在: "
+                    f"{fixture}")
+    headers = _yqzl_headers("chat", api_client, auth)
+    # None 可覆盖 Session 默认 application/json，交由 requests 生成 multipart 头。
+    headers["Content-Type"] = None
+    req_body = {"multipart": {"file": "water.mp4", "purpose": "video",
+                              "model": api_client.model_name}}
+    data = {"purpose": "video", "model": api_client.model_name}
+    t0 = time.time()
+    try:
+        with fixture.open("rb") as f:
+            resp = api_client.session.post(
+                url, files={"file": ("water.mp4", f, "video/mp4")},
+                data=data, headers=headers, timeout=api_client.timeout,
+            )
+    except Exception as e:
+        _yqzl_record(test, url, "files", headers, req_body,
+                     error=e, elapsed=time.time() - t0)
+        pytest.fail(f"FILES-VIDEO-EXTENSION 请求发送异常（{url}）: {e}")
+    raw = resp.text
+    elapsed = time.time() - t0
+    resp_headers = dict(resp.headers)
+    _yqzl_record(test, url, "files", headers, req_body,
+                 status=resp.status_code, elapsed=elapsed,
+                 resp_headers=resp_headers, resp_body=raw)
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        parsed = None
+    s = _yqzl_json_summary("files", parsed)
+    return {"status": resp.status_code, "raw": raw, "json": parsed,
+            "err_bit": s["err_bit"], "content": s["content"],
+            "reasoning": s["reasoning"], "usage": s["usage"],
+            "finish_reason": s["finish_reason"], "sse": False,
+            "done": None, "events": [], "malformed": 0, "kind": "files",
             "resp_headers": resp_headers}
 
 
 # ---------------------------------------------------------------------------
-# 断言映射器（逐项判定文本 → 可执行断言；记录式/未映射 → 观察）
+# 断言映射器（逐项判定文本 → 可执行断言；其他 badge 记录式/未映射 → 观察）
 # ---------------------------------------------------------------------------
 
 def _last(results):
@@ -350,15 +403,17 @@ def _last(results):
 
 def _resp_identity(r: Dict[str, Any]):
     """响应标识四元组（id/object/model/created）：非流式取 JSON 顶层，
-    流式取首个 SSE 事件顶层（流式无整体 JSON）。"""
+    流式取首个 SSE 事件的 response 子对象或事件顶层。"""
     if isinstance(r.get("json"), dict):
         b = r["json"]
         return (b.get("id"), b.get("object"), b.get("model"),
                 b.get("created", b.get("created_at")))
     for ev in r.get("events") or []:
         if isinstance(ev, dict):
-            return (ev.get("id"), ev.get("object"), ev.get("model"),
-                    ev.get("created", ev.get("created_at")))
+            response = ev.get("response")
+            b = response if isinstance(response, dict) else ev
+            return (b.get("id"), b.get("object"), b.get("model"),
+                    b.get("created", b.get("created_at")))
     return (None, None, None, None)
 
 
@@ -370,14 +425,67 @@ def _usage_of(r):
     return r.get("usage") if isinstance(r.get("usage"), dict) else {}
 
 
-def _cached_tokens(r):
+def _optional_tokens(value) -> Optional[int]:
+    """token 计数仅接受整数（bool 除外）；缺失/畸形值不伪造为 0。"""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _cached_tokens(r, kind: Optional[str] = None) -> Optional[int]:
+    """按协议读取缓存命中数；支持本模块的非流式/流式 usage 摘要。"""
+    kind = kind or r.get("kind") or "chat"
     u = _usage_of(r)
-    pd = u.get("prompt_tokens_details")
-    if isinstance(pd, dict) and isinstance(pd.get("cached_tokens"), (int, float)):
-        return pd["cached_tokens"]
-    if isinstance(u.get("cached_tokens"), (int, float)):
-        return u["cached_tokens"]
-    return 0
+    if kind == "messages":
+        return _optional_tokens(u.get("cache_read_input_tokens"))
+    detail_key = ("prompt_tokens_details" if kind == "chat"
+                  else "input_tokens_details")
+    details = u.get(detail_key)
+    if isinstance(details, dict):
+        value = _optional_tokens(details.get("cached_tokens"))
+        if value is not None:
+            return value
+    return _optional_tokens(u.get("cached_tokens"))
+
+
+def _cache_write_tokens(r, kind: Optional[str] = None) -> Optional[int]:
+    """按协议读取响应体缓存写入总量，缺失时返回 None。"""
+    kind = kind or r.get("kind") or "chat"
+    u = _usage_of(r)
+    if kind == "messages":
+        total = _optional_tokens(u.get("cache_creation_input_tokens"))
+        if total is not None:
+            return total
+        creation = u.get("cache_creation")
+        if isinstance(creation, dict):
+            values = [_optional_tokens(creation.get(
+                f"ephemeral_{ttl}_input_tokens")) for ttl in ("5m", "1h")]
+            if all(v is not None for v in values):
+                return sum(values)
+        return None
+    detail_key = ("prompt_tokens_details" if kind == "chat"
+                  else "input_tokens_details")
+    details = u.get(detail_key)
+    if isinstance(details, dict):
+        value = _optional_tokens(details.get("cache_write_tokens"))
+        if value is not None:
+            return value
+    return _optional_tokens(u.get("cache_write_tokens"))
+
+
+def _cache_write_header(r, ttl: str) -> Optional[int]:
+    """精确、大小写不敏感地读取一档 TTL 缓存写入响应头。"""
+    expected = f"msh-usage-cache-write-tokens-{ttl}"
+    for key, value in (r.get("resp_headers") or {}).items():
+        if str(key).lower() != expected:
+            continue
+        try:
+            if isinstance(value, bool):
+                return None
+            return int(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def _cache_write_headers(r):
@@ -387,6 +495,69 @@ def _cache_write_headers(r):
         if "cache-write-tokens" in k:
             out[k] = v
     return out
+
+
+def _logical_tool_calls(r):
+    """按 id/index 归并逻辑工具调用，避免流式分片被重复计数。"""
+    records = {}
+
+    def add(call_id=None, index=None, name=None, arguments=None):
+        key = (f"id:{call_id}" if call_id else
+               f"index:{index}" if index is not None else f"auto:{len(records)}")
+        record = records.setdefault(key, {"id": call_id, "index": index,
+                                          "name": "", "arguments": ""})
+        if record["id"] is None:
+            record["id"] = call_id
+        if record["index"] is None:
+            record["index"] = index
+        if name and not record["name"]:
+            record["name"] = name
+        if arguments is not None:
+            record["arguments"] += str(arguments)
+
+    if isinstance(r.get("json"), dict):
+        for tc in (r["json"].get("choices") or [{}])[0].get(
+                "message", {}).get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            function = tc.get("function") or {}
+            add(tc.get("id") or tc.get("call_id"), tc.get("index"),
+                function.get("name"), function.get("arguments"))
+    for ev in r.get("events") or []:
+        if not isinstance(ev, dict):
+            continue
+        for tc in (ev.get("choices") or [{}])[0].get(
+                "delta", {}).get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            function = tc.get("function") or {}
+            add(tc.get("id") or tc.get("call_id"), tc.get("index"),
+                function.get("name"), function.get("arguments"))
+        if ev.get("type") == "function_call" or (
+                isinstance(ev.get("item"), dict)
+                and ev["item"].get("type") == "function_call"):
+            obj = ev.get("item") or ev
+            add(obj.get("id") or obj.get("call_id") or obj.get("item_id"),
+                obj.get("index", obj.get("sequence_number")), obj.get("name"),
+                obj.get("arguments"))
+    return list(records.values())
+
+
+def _tool_argument_name(call):
+    raw = call.get("arguments")
+    if isinstance(raw, dict):
+        value = raw.get("name")
+        return str(value) if value is not None else ""
+    text = str(raw or "")
+    try:
+        value = (json.loads(text or "{}") or {}).get("name")
+        if value is not None:
+            return str(value)
+    except (ValueError, TypeError, AttributeError):
+        pass
+    import re as _re
+    match = _re.search(r"\bname\b\s*[:=]\s*['\"]?([A-Za-z0-9_]+)", text)
+    return match.group(1) if match else ""
 
 
 def _tool_names(r):
@@ -462,6 +633,116 @@ def _err_message(r):
     return str(r["json"].get("message") or "")
 
 
+def _structured_error_message(body: Dict[str, Any]) -> str:
+    err = body.get("error")
+    if isinstance(err, dict):
+        for key in ("message", "code"):
+            value = err.get(key)
+            if value is not None and str(value).strip():
+                return str(value)
+    elif err is not None and str(err).strip():
+        return str(err)
+    for key in ("message", "code"):
+        value = body.get(key)
+        if value is not None and str(value).strip():
+            return str(value)
+    return ""
+
+
+def _structured_4xx(r: Dict[str, Any]) -> bool:
+    st = r.get("status")
+    if not isinstance(st, int) or not 400 <= st < 500 or r.get("malformed"):
+        return False
+    bodies = ([r["json"]] if isinstance(r.get("json"), dict) else [])
+    bodies.extend(ev for ev in r.get("events") or [] if isinstance(ev, dict))
+    return any(_structured_error_message(body) for body in bodies)
+
+
+def _has_embedded_error(r: Dict[str, Any]) -> bool:
+    if r.get("err_bit"):
+        return True
+    bodies = ([r["json"]] if isinstance(r.get("json"), dict) else [])
+    bodies.extend(ev for ev in r.get("events") or [] if isinstance(ev, dict))
+    for body in bodies:
+        if "error" in body and body.get("error") is not None:
+            return True
+        if body.get("type") in ("error", "response.failed"):
+            return True
+        response = body.get("response")
+        if (isinstance(response, dict) and "error" in response
+                and response.get("error") is not None):
+            return True
+    return False
+
+
+def _valid_success_response(r: Dict[str, Any], kind: Optional[str] = None,
+                            stream: bool = False):
+    """2xx 的二元可解释性：协议结构、无内嵌错误、流式完整。"""
+    kind = kind or r.get("kind") or "chat"
+    st = r.get("status")
+    if not isinstance(st, int) or not 200 <= st < 300:
+        return False, f"实测 HTTP {st}（预期可解释的 2xx）"
+    if _has_embedded_error(r):
+        return False, f"HTTP {st} 含内嵌 error"
+    if r.get("malformed"):
+        return False, f"响应含 {r['malformed']} 个畸形数据块"
+    if r.get("sse"):
+        events = r.get("events") or []
+        if not r.get("done"):
+            return False, "SSE 未完整结束"
+        if not events:
+            return False, "SSE 无有效协议事件"
+        if kind == "chat":
+            valid = any(isinstance(ev.get("choices"), list) and ev["choices"]
+                        for ev in events if isinstance(ev, dict))
+        elif kind == "messages":
+            valid = any(ev.get("type") == "message_start"
+                        and isinstance(ev.get("message"), dict)
+                        for ev in events if isinstance(ev, dict))
+        elif kind in ("responses", "compact"):
+            valid = any(
+                ev.get("type") == "response.completed"
+                and isinstance(ev.get("response"), dict)
+                and ev["response"].get("object") == "response"
+                for ev in events if isinstance(ev, dict))
+        else:
+            valid = True
+        return (bool(valid), "SSE 完整且协议结构有效" if valid
+                else f"SSE 缺少完整 {kind} 协议结构")
+    if stream:
+        return False, "流式请求的 2xx 响应不是 SSE"
+    body = r.get("json")
+    if not isinstance(body, dict):
+        return False, "2xx 正文不是合法 JSON 对象"
+    if kind == "chat":
+        choices = body.get("choices")
+        valid = (isinstance(choices, list) and bool(choices)
+                 and isinstance(choices[0], dict)
+                 and isinstance(choices[0].get("message"), dict))
+    elif kind == "messages":
+        valid = body.get("type") == "message" and isinstance(body.get("content"), list)
+    elif kind in ("responses", "compact"):
+        valid = (body.get("object") == "response"
+                 and isinstance(body.get("output"), list))
+    elif kind == "files":
+        valid = bool(body.get("id")) and body.get("object") == "file"
+    else:
+        valid = bool(body)
+    return (bool(valid), f"HTTP {st} JSON 结构有效" if valid
+            else f"HTTP {st} 缺少有效 {kind} 响应结构")
+
+
+def _interpretable_response(r: Dict[str, Any], kind: Optional[str] = None,
+                            stream: bool = False):
+    """可解释 2xx 或带 message/code 的结构化 4xx；其余一律失败。"""
+    st = r.get("status")
+    if isinstance(st, int) and 400 <= st < 500:
+        ok = _structured_4xx(r)
+        return ok, ("结构化 4xx 兼容性拒绝" if ok
+                    else "4xx 缺少 error message/code 或响应畸形")
+    return _valid_success_response(r, kind, stream)
+
+
 def _eval_assertion(text: str, case: Dict[str, Any],
                     results: List[Dict[str, Any]], api_client):
     """返回 (ok, detail)：True 通过 / False 失败 / None 记录式（观察）。
@@ -474,11 +755,44 @@ def _eval_assertion(text: str, case: Dict[str, Any],
     st = r.get("status")
     sts = [x.get("status") for x in results]
     body = r.get("json") if isinstance(r.get("json"), dict) else {}
+    kind = r.get("kind") or case.get("kind") or "chat"
+    stream = bool(case.get("stream"))
 
-    # ---- 记录式判定项（报告明示记录/保留/观察，不判） ----
-    if ("记录 2xx/4xx 行为" in t or "缺少可比" in t or "观察实际行为" in t
+    # ---- 原 REVIEW 响应观察项：可解释 2xx / 结构化 4xx ----
+    if ("记录 2xx/4xx 行为" in t or "观察实际行为" in t
             or "记录可解释" in t or "记录服务端响应" in t):
-        return None, f"实测 HTTP {st}（记录式判定项）"
+        return _interpretable_response(r, kind, stream)
+
+    if "缺少可比" in t:
+        ok, detail = _valid_success_response(r, kind, stream)
+        if not ok:
+            return False, f"缓存遥测响应前提失败：{detail}"
+        h5 = _cache_write_header(r, "5m")
+        h1 = _cache_write_header(r, "1h")
+        body_write = _cache_write_tokens(r, kind)
+        if h5 is None or h1 is None or body_write is None:
+            return False, (f"缓存遥测缺失：5m_header={h5!r}，"
+                           f"1h_header={h1!r}，body_write={body_write!r}")
+        if min(h5, h1, body_write) < 0:
+            return False, (f"缓存遥测不得为负：5m={h5}，1h={h1}，"
+                           f"body_write={body_write}")
+        header_sum = h5 + h1
+        return (header_sum == body_write), (
+            f"header_sum={header_sum}（5m={h5} + 1h={h1}），"
+            f"body_write={body_write}")
+
+    # ---- EX-NAMED-THINK：2xx 必须 lookup；结构化 4xx 可兼容拒绝 ----
+    if (case["id"].startswith("EX-NAMED-THINK")
+            and ("请求未出现服务端错误" in t or "接受请求后应调用指定 lookup" in t)):
+        if isinstance(st, int) and 400 <= st < 500:
+            ok = _structured_4xx(r)
+            return ok, ("结构化 4xx 兼容性拒绝" if ok
+                        else "4xx 缺少 error message/code 或响应畸形")
+        ok, detail = _valid_success_response(r, kind, stream)
+        if not ok:
+            return False, detail
+        names = _tool_names(r)
+        return ("lookup" in names), f"2xx 实测工具 {names!r}（必须调用 lookup）"
 
     # ---- 固定值组（PARAM-*）：按报告实测状态对齐 ----
     if "固定值应接受" in t:
@@ -511,7 +825,8 @@ def _eval_assertion(text: str, case: Dict[str, Any],
             f"实测 HTTP {st}，正文 {len(c)} 字")
     if "HTTP 200 且 response 标识、对象类型正确" in t:
         rid, obj, mdl, _ = _resp_identity(r)
-        ok = (st == 200 and bool(rid) and bool(obj)
+        obj_ok = obj == "response" if kind in ("responses", "compact") else bool(obj)
+        ok = (st == 200 and bool(rid) and obj_ok
               and mdl == api_client.model_name)
         return ok, (f"实测 HTTP {st}，id={str(rid)[:20]!r}，"
                     f"object={obj!r}，model={mdl!r}")
@@ -746,7 +1061,24 @@ def _eval_assertion(text: str, case: Dict[str, Any],
         return bool(names), f"工具 {names!r}"
     if "关闭并行时单轮至多一次调用" in t:
         names = _tool_names(r)
-        return (len(names) <= 1), f"单轮工具调用 {len(names)} 次（{names!r}）"
+        payload = ((case.get("requests") or [{}])[-1].get("payload") or {})
+        parallel = payload.get("parallel_tool_calls")
+        if not isinstance(parallel, bool):
+            return False, ("EX-PARALLEL mapper/oracle error：payload 缺少布尔 "
+                           "parallel_tool_calls")
+        logical_calls = _logical_tool_calls(r)
+        if parallel:
+            targets = {_tool_argument_name(call) for call in logical_calls
+                       if call["name"] == "lookup"}
+            ok = len(logical_calls) >= 2 and {"A", "B"} <= targets
+            expectation = ("parallel_tool_calls=True，去重后至少两个 lookup 调用，"
+                           "且分别查询 A/B")
+            detail = f"逻辑调用 {len(logical_calls)} 个，查询目标={sorted(targets)!r}"
+        else:
+            ok = len(logical_calls) <= 1
+            expectation = "parallel_tool_calls=False，至多一个逻辑调用"
+            detail = f"逻辑调用 {len(logical_calls)} 个"
+        return ok, f"{detail}（{names!r}；{expectation}）"
 
     # ---- 缓存 ----
     if "写入量响应头" in t and "非负整数" in t:
@@ -761,11 +1093,24 @@ def _eval_assertion(text: str, case: Dict[str, Any],
             except ValueError:
                 bad.append(k)
         return (not bad), f"缓存写入头 {hds!r}"
+    if "已保存同前缀两次响应" in t:
+        if len(results) < 2:
+            return False, f"成功响应不足两次（实测 {len(results)} 次）"
+        for index, result in enumerate(results[:2], 1):
+            ok, detail = _valid_success_response(result, kind, stream)
+            if not ok:
+                return False, f"第 {index} 次响应不成功：{detail}"
+        second_cached = _cached_tokens(results[1], kind)
+        return (second_cached is not None and second_cached > 0), (
+            f"第二次 cached/read tokens={second_cached!r}（预期 >0；"
+            "不要求第二次大于第一次）")
     if "同前缀" in t or "缓存命中" in t or "达到一次明确命中" in t:
-        ct = max((_cached_tokens(x) for x in results), default=0)
+        values = [_cached_tokens(x, kind) for x in results]
+        ct = max((v for v in values if v is not None), default=0)
         return (ct > 0), f"cached_tokens 最大 {ct}"
     if "二次起出现 cached_tokens" in t:
-        ct = max((_cached_tokens(x) for x in results[1:]), default=0)
+        values = [_cached_tokens(x, kind) for x in results[1:]]
+        ct = max((v for v in values if v is not None), default=0)
         return (ct >= 256), f"第二次起 cached_tokens 最大 {ct}（预期 ≥256）"
 
     # ---- 内容/JSON 读取 ----
@@ -813,7 +1158,6 @@ def _eval_assertion(text: str, case: Dict[str, Any],
 _YQZL_SKIP_IDS = {
     "VISION-VIDEO": "报告标记 SKIP（依赖文件上传成功）",
     "FILES-VIDEO": "不适用：multipart 文件上传且 fixture 视频文件未随报告提供",
-    "FILES-VIDEO-EXTENSION": "不适用：multipart 文件上传且 fixture 视频文件未随报告提供",
 }
 
 
@@ -838,30 +1182,47 @@ class TestYqzlAGDC2_75:
         """报告用例重放（参数化：239 条，节点名=报告用例 id）。
 
         断言基准 = 报告「规范要求 / 场景期望」与「逐项判定」清单（用
-        户口径：报告里有预期先按报告行为断言）；记录式判定项只记录；
-        未映射判定项降级观察；无期望/不适用项 skip。
+        户口径：报告里有预期先按报告行为断言）；原 REVIEW 用例缺失
+        mapper/oracle 或证据时失败关闭；其他 badge 记录式项仍只记录。
         """
         cid = case["id"]
         _YQZL_CURRENT_CASE[0] = cid
         reason = _yqzl_skip_reason(case)
         if reason:
             pytest.skip(f"{cid}: {reason}")
+        if case.get("badge") == "REVIEW" and not case.get("assertions"):
+            pytest.fail(f"{cid} mapper/oracle error：REVIEW 用例没有可执行断言")
         test_logger.info(
             "=== 重放 %s（%s · %s · 报告总判定 %s）: %d 请求 ===",
             cid, case.get("category"), case.get("title"),
             case.get("badge"), len(case["requests"]))
         results: List[Dict[str, Any]] = []
         for i, req in enumerate(case["requests"], 1):
-            payload = req.get("payload")
-            if payload is None:
-                pytest.skip(f"{cid}: 请求 #{i} 无 payload（报告提取缺失）")
-            payload = json.loads(json.dumps(payload))
-            if isinstance(payload, dict) and "model" in payload:
-                payload["model"] = api_client.model_name
-            r = _yqzl_send(api_client, case.get("kind") or "chat", payload,
-                           bool(case.get("stream")),
-                           case.get("auth") or "session")
+            if cid == "FILES-VIDEO-EXTENSION":
+                r = _yqzl_send_video(api_client, case.get("auth") or "session")
+            else:
+                payload = req.get("payload")
+                if payload is None:
+                    message = f"{cid}: 请求 #{i} 无 payload（报告提取缺失）"
+                    if case.get("badge") == "REVIEW":
+                        pytest.fail(f"{message}；REVIEW 缺失证据失败关闭")
+                    pytest.skip(message)
+                payload = json.loads(json.dumps(payload))
+                if isinstance(payload, dict) and "model" in payload:
+                    payload["model"] = api_client.model_name
+                r = _yqzl_send(api_client, case.get("kind") or "chat", payload,
+                               bool(case.get("stream")),
+                               case.get("auth") or "session")
             results.append(r)
+            if (case.get("badge") == "REVIEW"
+                    and isinstance(r.get("status"), int)
+                    and 200 <= r["status"] < 300):
+                valid_ok, valid_detail = _valid_success_response(
+                    r, r.get("kind") or case.get("kind") or "chat",
+                    bool(case.get("stream")))
+                if not valid_ok:
+                    pytest.fail(f"{cid} REVIEW 响应结构/内嵌错误判定失败："
+                                f"{valid_detail}")
             test_logger.info(
                 "%s 请求 %d/%d 实测: HTTP %s（报告实测 HTTP %s）",
                 cid, i, len(case["requests"]), r["status"], req.get("status"))
@@ -869,6 +1230,10 @@ class TestYqzlAGDC2_75:
         _YQZL_EVALS[cid] = []
         for a in case.get("assertions") or []:
             ok, detail = _eval_assertion(a["text"], case, results, api_client)
+            if ok is None and case.get("badge") == "REVIEW":
+                ok = False
+                detail = (f"REVIEW mapper/oracle error：判定仍返回 None，"
+                          f"禁止观察/空 PASS 兜底；原明细：{detail}")
             _YQZL_EVALS[cid].append((a["text"], ok, detail))
             if ok is False:
                 fails.append(f"[{a['text']}] {detail}")
@@ -906,22 +1271,26 @@ class TestYqzlAGDC2_75:
         cid = case["id"]
         _YQZL_CURRENT_CASE[0] = cid
         if not case.get("requests") or len(case["requests"]) < 2:
-            pytest.skip(f"{cid}: 报告请求不足 2 条（无法执行边界探针）")
-        # 报告等待时长提取（场景期望「实际静默等待 Xs」）
+            pytest.fail(f"{cid}: 报告请求不足 2 条（无法执行边界探针）")
+        # 报告等待时长提取（场景期望「实际静默等待 Xs」，保留 300.1）。
         wm = _re.search(r"实际静默等待\s*([\d.]+)\s*s", case.get("expect") or "")
-        wait_s = float(wm.group(1)) if wm else 0.0
-        if wait_s <= 0:
-            pytest.skip(f"{cid}: 场景期望未含等待时长（无法复刻边界探针）")
+        try:
+            wait_s = float(wm.group(1)) if wm else None
+        except ValueError:
+            wait_s = None
+        if wait_s is None or wait_s <= 0:
+            pytest.fail(f"{cid}: 场景期望等待时长未知或无效（TTL 判定失败关闭）")
         # 严格 TTL 语义分组（方案 B，用户确认 2026-11-24）：等待 ≥ TTL
         # → 过期探针（预期二次未命中）；等待 < TTL → 命中控制（预期二
         # 次命中）。TTL 取请求 1 的 prompt_cache_options.ttl。
-        pco = ((case["requests"][0]["payload"] or {}).get(
-            "prompt_cache_options") or {})
-        ttl_s = {"5m": 300.0, "1h": 3600.0}.get(str(pco.get("ttl") or ""))
+        payload0 = case["requests"][0].get("payload") or {}
+        pco = payload0.get("prompt_cache_options") or {}
+        ttl_name = str(pco.get("ttl") or "").strip().lower()
+        ttl_s = {"5m": 300.0, "1h": 3600.0}.get(ttl_name)
         if ttl_s is None:
-            _yqzl_obs(f"{cid} TTL 参数未识别（ttl={pco.get('ttl')!r}），"
-                      f"按命中控制口径判定")
-        expect_expired = ttl_s is not None and wait_s >= ttl_s
+            pytest.fail(f"{cid}: TTL 参数未知（ttl={pco.get('ttl')!r}），"
+                        "禁止降级为观察或命中控制")
+        expect_expired = wait_s >= ttl_s
 
         def _payload_of(req):
             p = json.loads(json.dumps(req["payload"]))
@@ -933,18 +1302,19 @@ class TestYqzlAGDC2_75:
         r1 = _yqzl_send(api_client, case.get("kind") or "chat",
                         _payload_of(case["requests"][0]),
                         bool(case.get("stream")), case.get("auth") or "session")
-        w1 = _usage_of(r1)
         _yqzl_obs(f"{cid} 首次请求: HTTP {r1['status']}，"
-                  f"cache_write_tokens="
-                  f"{((w1.get('prompt_tokens_details') or {}).get('cache_write_tokens'))!r}，"
+                  f"cache_write_tokens={_cache_write_tokens(r1)!r}，"
                   f"cached_tokens={_cached_tokens(r1)}")
         test_logger.info(
             "%s 首次请求 HTTP %s，等待报告时长 %.1fs 后二次请求……",
             cid, r1["status"], wait_s)
-        assert r1["status"] == 200, (
-            f"{cid} 首次请求应 HTTP 200（缓存写入前提），"
-            f"实测 HTTP {r1['status']}；响应: {r1['raw'][:200]}"
-        )
+        if r1["status"] != 200:
+            pytest.fail(f"{cid} 首次请求应 HTTP 200（缓存写入前提），"
+                        f"实测 HTTP {r1['status']}；响应: {r1['raw'][:200]}")
+        valid_ok, valid_detail = _valid_success_response(
+            r1, case.get("kind") or "chat", bool(case.get("stream")))
+        if not valid_ok:
+            pytest.fail(f"{cid} 首次响应结构/内嵌错误判定失败：{valid_detail}")
 
         time.sleep(wait_s)
 
@@ -956,12 +1326,12 @@ class TestYqzlAGDC2_75:
         if expect_expired:
             eval_txt = ("二次 cached_tokens 过期未命中"
                         "（等待≥TTL，缓存应已过期）")
-            eval_ok = ct2 == 0
+            eval_ok = ct2 is not None and ct2 == 0
             exp_note = "预期未命中=0（等待≥TTL 应过期）"
         else:
             eval_txt = ("二次 cached_tokens 命中"
                         "（TTL 内缓存应存活；报告实测 1728）")
-            eval_ok = ct2 > 0
+            eval_ok = ct2 is not None and ct2 > 0
             exp_note = "预期命中>0（TTL 内应存活）"
         _yqzl_obs(f"{cid} 二次请求（等待 {wait_s}s 后）: HTTP {r2['status']}，"
                   f"cached_tokens={ct2}（报告 20261119 实测 1728；"
@@ -973,10 +1343,16 @@ class TestYqzlAGDC2_75:
              f"实测 HTTP {r2['status']}"),
             (eval_txt, eval_ok, f"实测 cached_tokens={ct2}"),
         ]
-        assert r2["status"] == 200, (
-            f"{cid} 二次请求应 HTTP 200，实测 HTTP {r2['status']}；"
-            f"响应: {r2['raw'][:200]}"
-        )
+        if r2["status"] != 200:
+            pytest.fail(f"{cid} 二次请求应 HTTP 200，实测 HTTP {r2['status']}；"
+                        f"响应: {r2['raw'][:200]}")
+        valid_ok, valid_detail = _valid_success_response(
+            r2, case.get("kind") or "chat", bool(case.get("stream")))
+        if not valid_ok:
+            pytest.fail(f"{cid} 二次响应结构/内嵌错误判定失败：{valid_detail}")
+        if ct2 is None:
+            pytest.fail(f"{cid} 二次响应缺少可解析的 cached/read tokens；"
+                        "缺失不得视为 0，也不得据此判定缓存已过期")
         if expect_expired:
             assert ct2 == 0, (
                 f"{cid} TTL 未生效：缓存未按设置过期——等待 {wait_s}s ≥ "
