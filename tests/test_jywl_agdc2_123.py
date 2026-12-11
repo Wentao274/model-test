@@ -634,8 +634,8 @@ class TestJywlAGDC2_123:
 
     @pytest.mark.jywl_agdc2_123
     def test_06_p25_max_token_null(self, api_client, test_logger):
-        """P25-6 规则②：max_token 为 null——应 HTTP 200（视为未提
-        供忽略）。"""
+        """P25-6 规则②：max_token 为 null——应 HTTP 200 且正常生成
+        （字段忽略）。"""
         fail: List[str] = []
         payload = _payload_chat(
             api_client,
@@ -644,10 +644,12 @@ class TestJywlAGDC2_123:
         r = _send(api_client, "chat", payload, False)
         test_logger.info(f"[max_token=null] HTTP {r['status']}, "
                          f"usage={r['usage']!r}")
-        _ok_200(fail, "max_token 为 null", r)
+        if _ok_200(fail, "max_token 为 null", r):
+            _ok_ct_gt(fail, "max_token 为 null", r, 0,
+                      "null 字段被忽略，应正常生成")
         _finish("max_token 为 null 应 200（规则②）", fail, test_logger,
                 ref="P25 max_token 兼容规则（用户补充 2026-12-03）",
-                expect="HTTP 200（null 视为未提供忽略）")
+                expect="HTTP 200 且 completion_tokens > 0（null 视为未提供并忽略，正常生成）")
 
     @pytest.mark.jywl_agdc2_123
     def test_07_p25_max_token_object(self, api_client, test_logger):

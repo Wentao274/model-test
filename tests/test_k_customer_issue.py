@@ -20012,10 +20012,14 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             message = error_message(result)
             if not message.strip():
                 failures.append(f"[K69 {tag}] HTTP 400 但错误信息为空")
-            elif exact and ("tool_choice 'specified' is incompatible with "
-                            "thinking enabled" not in message):
-                failures.append(f"[K69 {tag}] 错误未含 incompatibility 文案: "
-                                f"{message}")
+            elif exact:
+                allowed_messages = (
+                    "tool_choice 'specified' is incompatible with thinking enabled",
+                    "tool_choice with a specified function is not supported while thinking is enabled",
+                )
+                if not any(candidate in message for candidate in allowed_messages):
+                    failures.append(f"[K69 {tag}] 错误未含指定函数与思考开启的 "
+                                    f"incompatibility 文案（兼容两种官方文案）: {message}")
 
         # A：非法 tool_choice.type（Messages 单协议）
         payload = {
