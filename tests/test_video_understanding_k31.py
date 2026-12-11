@@ -1,4 +1,4 @@
-"""VM 类 kimi-k3.1 视频理解能力核验套件（33 用例，每用例一方法）。
+"""VM 类 kimi-k3.1 视频理解能力核验套件（37 用例，每用例一方法）。
 
 依据：《kimi-k31-视频理解特性对比说明.md》（自部署 kimi k3.1 视频理
 解开发文档，用户指定 2026-12-02）：
@@ -35,9 +35,14 @@
   同，应答「不同」——验证「全片减采样而非只取片头」）；
 - V33 观测指标探测（第五章 dynamo_frontend_videos_per_request——
   /metrics 端点存在性与 HELP 文案，软观察）。
+- V34-V37 最新官方实测编码扩展（用户确认 2026-12-11）：H.265/HEVC→MP4/
+  MKV、VP9→WebM 按应支持正向验证；H.265→真 MOV 官方实测不支持，但仍按
+  应支持正向验证，以失败暴露不支持。既有 V9/V11/V12/V14 原断言保持不变。
 
 fixtures/videos/formats/：由 fixtures/videos/water.mp4 统一转码生成
-（4s/320x240/25fps，ffmpeg 离线转码——生成脚本不入库）。
+（4s/320x240/25fps，ffmpeg 离线转码——生成脚本不入库）。V34-V37 新增
+water_h265.mp4/.mkv/.mov 与 water_vp9.webm 同由 formats/water/water.mp4
+转码，实测为 HEVC/VP9、4s/320x240/25fps、无音轨。
 
 报告构造（cyts 四要素同款）：全轮次录制 _VIDEO_K31_RECORDER（内存
 态），conftest 会话末导出 video_k31_records.json 并由
@@ -90,6 +95,19 @@ _FORMAT_CASES = [
     ("x_matroska", "water/water.mkv", "video/x-matroska",
      "x-matroska：自部署支持（官方未宣称）"),
     ("ogg", "water/water.ogg", "video/ogg", "ogg：自部署支持（官方未宣称）"),
+]
+
+# V34-V37 最新官方实测扩展（用户确认 2026-12-11）：新增编码/容器组合
+# 全部按“应该支持”正向判定，真实不支持时以用例失败直观暴露，不改既有用例。
+_EXTENDED_FORMAT_CASES = [
+    ("h265_mp4", "water/water_h265.mp4", "video/mp4",
+     "最新官方实测：H.265/HEVC→MP4 支持"),
+    ("h265_mkv", "water/water_h265.mkv", "video/x-matroska",
+     "最新官方实测：H.265/HEVC→MKV 支持"),
+    ("vp9_webm", "water/water_vp9.webm", "video/webm",
+     "最新官方实测：VP9→WebM 支持"),
+    ("h265_mov", "water/water_h265.mov", "video/mov",
+     "最新官方实测：H.265→真 MOV 不支持（容器问题）；仍按应支持正向判定"),
 ]
 
 # V19-V24 mountain（30s 中长视频）格式校验矩阵（用户指定 2026-12-02
@@ -800,3 +818,24 @@ class TestVideoUnderstandingK31:
                 ref="开发文档·观测指标：dynamo_frontend_videos_per_request"
                     "（Router 直方图）",
                 expect="非 5xx；若暴露则含该指标且 HELP 文案与文档一致")
+
+    @pytest.mark.video_understanding_k31
+    def test_34_format_h265_mp4(self, api_client, test_logger):
+        """V34：H.265/HEVC→MP4（官方实测支持；按应支持正向判定）。"""
+        _run_format_case(self, api_client, test_logger, *_EXTENDED_FORMAT_CASES[0])
+
+    @pytest.mark.video_understanding_k31
+    def test_35_format_h265_mkv(self, api_client, test_logger):
+        """V35：H.265/HEVC→MKV（官方实测支持；按应支持正向判定）。"""
+        _run_format_case(self, api_client, test_logger, *_EXTENDED_FORMAT_CASES[1])
+
+    @pytest.mark.video_understanding_k31
+    def test_36_format_vp9_webm(self, api_client, test_logger):
+        """V36：VP9→WebM（官方实测支持；按应支持正向判定）。"""
+        _run_format_case(self, api_client, test_logger, *_EXTENDED_FORMAT_CASES[2])
+
+    @pytest.mark.video_understanding_k31
+    def test_37_format_h265_mov_expected_support(self, api_client, test_logger):
+        """V37：H.265→真 MOV（官方实测不支持；仍按应支持正向判定，
+        以失败直观暴露当前部署不支持的格式）。"""
+        _run_format_case(self, api_client, test_logger, *_EXTENDED_FORMAT_CASES[3])

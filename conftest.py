@@ -1113,7 +1113,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 33 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+mountain 30s/water-15 5.2s 各 6 格式校验+抽帧定量/超预算全片减采样/观测指标探测；不进 SPECIFIC_TEST，用户指定）",
+        "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 37 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+H.265 MP4/MKV、VP9 WebM、H.265 MOV 4 个编码组合正向扩展+mountain 30s/water-15 5.2s 各 6 格式校验+抽帧定量/超预算全片减采样/观测指标探测；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",
