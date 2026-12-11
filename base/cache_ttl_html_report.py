@@ -149,7 +149,8 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
     path = {"chat": "/v1/chat/completions",
             "responses": "/v1/responses",
             "anthropic": "/anthropic/v1/messages",
-            "messages": "/anthropic/v1/messages"}.get(
+            "messages": "/anthropic/v1/messages",
+            "raw_messages": "/v1/messages"}.get(
                 endpoint, "/v1/chat/completions")
     url = f"{(base_url or '').rstrip('/')}{path}"
     body = json.dumps(rd.get("req_body") or {}, ensure_ascii=False)
@@ -159,9 +160,14 @@ def _curl_for_round(rd: dict, base_url: str) -> str:
                    rd.get("auth_env"), "$API_KEY")
     parts = [f'curl -s -X POST "{url}"',
              '-H "Content-Type: application/json"']
-    if endpoint in ("anthropic", "messages"):
+    if endpoint in ("anthropic", "messages", "raw_messages"):
         parts.append(f'-H "x-api-key: {key_ref}"')
         parts.append('-H "anthropic-version: 2023-06-01"')
+        request_headers = rd.get("request_headers") or {}
+        beta = next((value for key, value in request_headers.items()
+                     if str(key).lower() == "anthropic-beta"), None)
+        if beta:
+            parts.append(f'-H "anthropic-beta: {beta}"')
     else:
         parts.append(f'-H "Authorization: Bearer {key_ref}"')
     parts.append(f"-d '{body}'")

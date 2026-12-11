@@ -1,20 +1,20 @@
-"""缓存 TTL 专项测试套件（87 个报告检查项 + 19 个计时/隔离场景，共 106 个 pytest 节点）。
+"""缓存 TTL 专项测试套件（3 个 AGDC2-108 请求体分类 + 87 个报告检查项 + 2 个热读响应头回放 + 21 个计时/隔离场景，共 113 个 pytest 节点）。
 
 报告来源：ones工单/杭州耘擎智联/AGDC2-75/九章kimi-k3测试报告_
 20261119-192419.html。原始 94 个缓存检查项中，7 个与专项完全重复的
 原 REVIEW 项已移除（TTL-001/005/006 及 4 个同协议 CACHE-TRUTH），保留
 87 个不重复回放项；其余 REVIEW 36 项严格判为 PASS/FAIL，原始 badge 仅作
 追溯，遥测或协议结束标记等必要证据缺失即 FAIL。保留的 TTL 报告项按报告
-时长真实静默等待后二次探测，等待<TTL 应命中、等待>=TTL 应过期；其余真实
-计时与隔离验证由本套件 19 个专项场景负责：
+时长真实静默等待后二次探测，等待<TTL+10s 应命中、等待>=TTL+10s 应过期；其余真实
+计时与隔离验证由本套件 21 个专项场景负责：
 
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
-3. 5m 空闲 360s（TTL+60s 边界余量）后原缓存应失效；
+3. 5m 空闲 309s（TTL+9s，差值小于 10s）后仍应命中；
 4. 5m 冷写后空闲 420s（7 分钟）原缓存应失效；
 5. 180s/360s/540s 三次回读均命中并续期；随后无活动 310s，原缓存应过期并重新写入；
 6. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
-7. 1h 内命中，超过 3600s 后失效（3601s）；
+7. 1h 内命中并续期，最后一次命中后再空闲 3611s（差值大于 10s）失效；
 8. 1h 冷写后无中间回读，空闲 3630s（1h+30s 抖动缓冲）应绝对过期；
 9. key1 写入并命中后，key2 同请求不得命中 key1 缓存（租户隔离）；
 10. key2 请求不得给 key1 续期：key1 空闲 360s 后过期重写，key2 独立写入后空闲 180s 仍命中；
@@ -27,19 +27,34 @@
 17. key1/key2/key3 三用户两两隔离并各自回读命中；
 18. Chat 与 Responses 之间保持租户隔离并各自回读命中；
 19. 同一 API_KEY 经 Chat 冷写后，Responses 与 Messages 在 TTL 内均跨协议命中。
+20. 同一 API_KEY、同一逻辑前缀的 5m/1h 双档独立写入与命中；切档不复用，
+    1h 回读不给 5m 续期，5m 过期不影响 1h。
+21. prompt_cache_options 仅保留 mode=implicit、省略 ttl，默认 5m 写入并命中，
+    最后一次命中后空闲 320s（差值 20s，大于 10s）过期并重新写入。
+
+补充 2 个热读响应头回放（Chat 非流式 5m/1h）：唯一前缀冷写后立即热读，
+断言缓存读取增加量==冷写量、两个 Msh-Usage-Cache-Write-Tokens 响应头均
+存在且为 0、正文缓存写入总量为 0。
+
+AGDC2-108 原始 30 例按请求体分组：递归保留 text 字段名及结构但忽略其
+内容，其余字段和内容必须一致，形成 3 类（1h 12 例、显式 5m 5 例、默认
+5m 13 例），位于 21 个专项之前。每类取首个源用例的原始请求体，在报告原
+/v1/messages 路径回放 5 轮，逐轮断言 HTTP 200、基础 usage 计量及
+cache_creation 双分档字段；任意一轮字段缺失或类型非法即失败，0 不视为缺失。
 
 专项按场景使用 Chat/Responses/Messages 及流式/非流式协议；Chat/Responses
 使用 prompt_cache_options.mode=implicit，Messages 使用 cache_control ephemeral，
 均使用运行时唯一 220 条库存记录前缀。专项真实计时采用 time.monotonic()，
-等待完整响应后开始计算无活动时间。19 个专项及 TTL- 报告回放项均标记
-slow_ttl。收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；
+等待完整响应后开始计算无活动时间。TTL 过期统一采用 10s 边界：差值小于
+10s 仍命中，等于或大于 10s 过期；命中续期后从最后一次命中重新计算无活动。
+21 个专项及 TTL- 报告回放项均标记 slow_ttl。收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；
 -m quick_ttl 仅执行这些节点，纯 1h 与混合 1h 用例均排除，cache_ttl
 全量口径不变。
 
 报告：全轮次 recorder，conftest 会话末导出 cache_ttl_records.json，并由
 base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 支持
-MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 19 个专项；87 个报告检查项
-不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
+MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 21 个专项及 2 个热读回放；
+3 个 AGDC2-108 分类与 87 个报告检查项不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
 17 场景使用。调用方须保证各 Key 属于不同租户，字符串不同不等于租户不同。
 报告只用 key1/key2/key3 和 $API_KEY/$TTL_API_KEY/
 $TTL_API_KEY_3/$INVALID_API_KEY 别名，不保存真实鉴权头。
@@ -77,6 +92,35 @@ CACHE_CASES = [c for c in _ALL_YQZL_CASES
                and c["id"] not in _DEDUP_SPECIAL_COVERED_IDS]
 assert len(CACHE_CASES) == 87, len(CACHE_CASES)
 
+HOT_HEADER_ZERO_CASES = [
+    {"id": "HOT-HEADER-ZERO-chat-False-5m", "ttl": "5m"},
+    {"id": "HOT-HEADER-ZERO-chat-False-1h", "ttl": "1h"},
+]
+
+
+def _agdc2_108_group_signature(value: Any) -> Any:
+    """保留 text 字段名及原结构，仅忽略其内容用于请求体分类。"""
+    if isinstance(value, dict):
+        return {key: "<忽略 text 内容>" if key == "text"
+                else _agdc2_108_group_signature(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_agdc2_108_group_signature(item) for item in value]
+    return value
+
+
+_AGDC2_108_CASES_PATH = __file__.replace(
+    "test_cache_ttl.py", "data/jyzs_agdc2_108_cases.json")
+with open(_AGDC2_108_CASES_PATH, encoding="utf-8") as _f:
+    _AGDC2_108_DATA = json.load(_f)
+AGDC2_108_CASES = _AGDC2_108_DATA["cases"]
+assert _AGDC2_108_DATA["total_source_cases"] == 30
+assert len(AGDC2_108_CASES) == _AGDC2_108_DATA["unique_request_groups"] == 3
+assert sorted(n for case in AGDC2_108_CASES for n in case["source_cases"]) == list(range(1, 31))
+assert len({json.dumps(_agdc2_108_group_signature(case["payload"]),
+                       ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            for case in AGDC2_108_CASES}) == 3
+
 _RECORDER: List[Dict[str, Any]] = []
 _PENDING_ROUNDS: List[Dict[str, Any]] = []
 _CURRENT_SCENE = ""
@@ -88,6 +132,8 @@ _CURRENT_SCENE = ""
 def _url(api_client: ModelAPIClient, endpoint: str) -> str:
     if endpoint == "responses":
         return f"{api_client.api_prefix}/responses"
+    if endpoint == "raw_messages":
+        return f"{api_client.api_prefix}/messages"
     if endpoint in ("anthropic", "messages"):
         return f"{api_client.base_url}/anthropic/v1/messages"
     return f"{api_client.api_prefix}/chat/completions"
@@ -102,7 +148,7 @@ def _headers_for(api_client: ModelAPIClient, endpoint: str,
     else:
         key = os.environ.get(auth_env, "")
     headers = {"Content-Type": "application/json"}
-    if endpoint in ("anthropic", "messages"):
+    if endpoint in ("anthropic", "messages", "raw_messages"):
         headers["anthropic-version"] = "2023-06-01"
         if key:
             headers["x-api-key"] = key
@@ -117,11 +163,17 @@ def _msh_headers(headers: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _append_round(endpoint: str, payload: Dict[str, Any], out: Dict[str, Any],
-                  wait_seconds: float = 0, auth_env: str = "API_KEY") -> None:
+                  wait_seconds: float = 0, auth_env: str = "API_KEY",
+                  request_headers: Optional[Dict[str, str]] = None) -> None:
+    safe_request_headers = {
+        str(key): str(value) for key, value in (request_headers or {}).items()
+        if str(key).lower() in ("content-type", "anthropic-version", "anthropic-beta")
+    }
     _PENDING_ROUNDS.append({
         "scene": _CURRENT_SCENE,
         "endpoint": endpoint,
         "req_body": payload,
+        "request_headers": safe_request_headers,
         "resp_body": {
             "status": out.get("status"),
             "finish": out.get("finish"),
@@ -143,12 +195,15 @@ def _append_round(endpoint: str, payload: Dict[str, Any], out: Dict[str, Any],
 
 
 def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
-          stream: bool, auth_env: str = "API_KEY") -> Dict[str, Any]:
+          stream: bool, auth_env: str = "API_KEY",
+          extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     started = time.time()
+    request_headers = _headers_for(api_client, endpoint, auth_env)
+    request_headers.update(extra_headers or {})
     try:
         resp = api_client.session.post(
             _url(api_client, endpoint), json=payload,
-            headers=_headers_for(api_client, endpoint, auth_env),
+            headers=request_headers,
             timeout=api_client.timeout, stream=stream)
     except requests.RequestException as exc:
         return {"status": None, "headers": {}, "text": str(exc), "usage": {},
@@ -176,7 +231,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["reasoning"] = str(msg.get("reasoning_content") or "")
                 out["finish"] = choices[0].get("finish_reason")
                 out["tool_calls"] = msg.get("tool_calls") or []
-        elif endpoint in ("anthropic", "messages"):
+        elif endpoint in ("anthropic", "messages", "raw_messages"):
             for block in data.get("content") or []:
                 if not isinstance(block, dict):
                     continue
@@ -257,7 +312,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 out["finish"] = response.get("status")
                 if isinstance(response.get("usage"), dict):
                     out["usage"].update(response["usage"])
-        elif endpoint in ("anthropic", "messages"):
+        elif endpoint in ("anthropic", "messages", "raw_messages"):
             if event_type == "message_start":
                 usage = (frame.get("message") or {}).get("usage")
                 if isinstance(usage, dict) and usage:
@@ -360,6 +415,9 @@ def _replay_body_write_tokens(out: Dict[str, Any], endpoint: str) -> Optional[in
     return _replay_nonnegative_int(usage.get("cache_write_tokens"))
 
 
+_TTL_EXPIRY_GRACE_SECONDS = 10.0
+
+
 def _replay_ttl_spec(case: Dict[str, Any]):
     """从报告期望和首请求 payload 提取实际等待秒数及 TTL 秒数。"""
     import re
@@ -389,9 +447,10 @@ def _replay_expectation(case: Dict[str, Any], wait_seconds=None,
         if wait_seconds is None or ttl_seconds is None:
             return ("等待时长与 payload ttl 必须可解析；两次 HTTP 200、首次缓存写入>0，"
                     "第二次 cached/read tokens 按 TTL 严格判定，证据缺失即 FAIL")
-        hit_expectation = ("== 0（等待>=TTL，原缓存应过期）"
-                           if wait_seconds >= ttl_seconds else
-                           "> 0（等待<TTL，原缓存应命中）")
+        expiry_threshold = ttl_seconds + _TTL_EXPIRY_GRACE_SECONDS
+        hit_expectation = ("== 0（等待>=TTL+10s，原缓存应过期）"
+                           if wait_seconds >= expiry_threshold else
+                           "> 0（等待<TTL+10s，原缓存应命中）")
         return (f"首次 HTTP 200 且缓存写入>0；实际静默等待 {wait_seconds:g}s 后"
                 f"第二次 HTTP 200；ttl={ttl_name}（{ttl_seconds:g}s），第二次 "
                 f"cached/read tokens {hit_expectation}；计量缺失即 FAIL")
@@ -492,6 +551,29 @@ def _require_tenant_miss(fail: List[str], tag: str, first: Dict[str, Any],
         fail.append(f"[{tag}] 另一租户应独立写入，实际={second_write!r}")
 
 
+def _require_ttl_pool_independent_write(
+        fail: List[str], tag: str, first: Dict[str, Any],
+        second: Dict[str, Any], first_ttl: str, second_ttl: str) -> None:
+    """同一租户切换 TTL 档位时不得复用另一档，且新档必须独立写入。"""
+    if not _require_200(fail, tag, second):
+        return
+    pre_hit = _cached_tokens(first, "chat")
+    hit = _cached_tokens(second, "chat")
+    first_write = _write_tokens(first, "chat", first_ttl)
+    second_write = _write_tokens(second, "chat", second_ttl)
+    if (pre_hit is None or hit is None or first_write is None or first_write <= 0
+            or second_write is None):
+        fail.append(f"[{tag}] 双档计量不完整：前置命中={pre_hit!r}，切档命中={hit!r}，"
+                    f"{first_ttl} 写入={first_write!r}，{second_ttl} 写入={second_write!r}")
+        return
+    delta = hit - pre_hit
+    if delta > 0:
+        fail.append(f"[{tag}] {first_ttl}→{second_ttl} 错误复用另一档缓存："
+                    f"命中增量={delta}，应为 0")
+    if second_write <= 0:
+        fail.append(f"[{tag}] {second_ttl} 应独立写入，实际={second_write!r}")
+
+
 def _require_tenant_keys(api_client: ModelAPIClient, title: str, ref: str,
                          count: int = 2) -> None:
     env_names = ["API_KEY", "TTL_API_KEY", "TTL_API_KEY_3"][:count]
@@ -531,6 +613,23 @@ def _read_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
         {"endpoint": "/v1/chat/completions", "stream": False, "scene": scene})
     out = _send(api_client, "chat", payload, False, auth_env=auth_env)
     _append_round("chat", payload, out, wait_seconds, auth_env=auth_env)
+    return out
+
+
+def _default_ttl_once(api_client: ModelAPIClient, test_logger, tag: str,
+                      scene: str, wait_seconds: float = 0) -> Dict[str, Any]:
+    """保留缓存 implicit 模式但省略 ttl，验证服务端默认 5m 生命周期。"""
+    global _CURRENT_SCENE
+    _CURRENT_SCENE = scene
+    payload = _cache_payload(api_client, "5m", tag)
+    payload["prompt_cache_options"].pop("ttl")
+    if wait_seconds > 0:
+        _wait_until(time.monotonic() + wait_seconds)
+    TestLogger.log_request(
+        test_logger, payload["messages"],
+        {"endpoint": "/v1/chat/completions", "stream": False, "scene": scene})
+    out = _send(api_client, "chat", payload, False)
+    _append_round("chat", payload, out, wait_seconds)
     return out
 
 
@@ -693,11 +792,13 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
                 _cached_tokens(results[1], case["kind"]))
             if second_cached is None:
                 failures.append(f"{cid} 第二次 cached/read tokens 缺失或非法，不得视为 0")
-            elif wait_seconds < ttl_seconds and second_cached <= 0:
-                failures.append(f"{cid} 等待 {wait_seconds:g}s < TTL {ttl_seconds:g}s，"
+            elif wait_seconds < ttl_seconds + _TTL_EXPIRY_GRACE_SECONDS and second_cached <= 0:
+                failures.append(f"{cid} 等待 {wait_seconds:g}s < TTL+10s "
+                                f"{ttl_seconds + _TTL_EXPIRY_GRACE_SECONDS:g}s，"
                                 f"第二次应命中，实际={second_cached}")
-            elif wait_seconds >= ttl_seconds and second_cached != 0:
-                failures.append(f"{cid} 等待 {wait_seconds:g}s >= TTL {ttl_seconds:g}s，"
+            elif wait_seconds >= ttl_seconds + _TTL_EXPIRY_GRACE_SECONDS and second_cached != 0:
+                failures.append(f"{cid} 等待 {wait_seconds:g}s >= TTL+10s "
+                                f"{ttl_seconds + _TTL_EXPIRY_GRACE_SECONDS:g}s，"
                                 f"第二次应过期未命中，实际={second_cached}")
     else:
         for out in results:
@@ -761,11 +862,108 @@ def _replay_case(api_client: ModelAPIClient, case: Dict[str, Any], test_logger) 
             verdict, failures, test_logger)
 
 
+def _replay_hot_header_zero_case(api_client: ModelAPIClient,
+                                 case: Dict[str, Any], test_logger) -> None:
+    """冷写后立即热读，显式验证两档 Msh 写入响应头和正文写入量均为 0。"""
+    failures: List[str] = []
+    ttl = case["ttl"]
+    tag = uuid.uuid4().hex
+    first = _write_once(api_client, test_logger, ttl, tag,
+                        f"{case['id']} 唯一前缀冷写")
+    if _require_200(failures, f"{case['id']} 冷写", first):
+        second = _read_once(api_client, test_logger, ttl, tag,
+                            f"{case['id']} 立即热读", 0)
+        _require_hit(failures, f"{case['id']} 热读命中且不重复写入",
+                     first, second, ttl)
+        for header_ttl in ("5m", "1h"):
+            value = _header_int(
+                second["headers"], f"Msh-Usage-Cache-Write-Tokens-{header_ttl}")
+            if value is None:
+                failures.append(f"{case['id']} 热读响应头 {header_ttl} 缺失，不得按 0 处理")
+            elif value != 0:
+                failures.append(f"{case['id']} 热读响应头 {header_ttl} 应为 0，实际={value}")
+        body_total = _replay_body_write_tokens(second, "chat")
+        if body_total is None:
+            failures.append(f"{case['id']} 热读正文缓存写入总量缺失或非法")
+        elif body_total != 0:
+            failures.append(f"{case['id']} 热读正文缓存写入总量应为 0，实际={body_total}")
+    _finish(f"{ttl} 热读双档 Msh 写入响应头及正文写入量均为 0",
+            f"回放补充 {case['id']}",
+            "唯一前缀冷写写入>0；立即热读 HTTP 200 且缓存读取增加量==冷写量；"
+            "Msh-Usage-Cache-Write-Tokens-5m/-1h 均存在且==0；正文缓存写入总量==0",
+            "FAIL" if failures else "PASS", failures, test_logger)
+
+
+def _require_agdc2_108_cache_fields(failures: List[str], tag: str,
+                                    out: Dict[str, Any]) -> None:
+    """每轮仅要求计量字段存在且为非负整数，0 是合法实测值。"""
+    if not _require_200(failures, tag, out):
+        return
+    usage = out.get("usage")
+    if not isinstance(usage, dict):
+        failures.append(f"[{tag}] 响应缺少 usage 对象")
+        return
+    for name in ("input_tokens", "output_tokens",
+                 "cache_creation_input_tokens", "cache_read_input_tokens"):
+        if _replay_nonnegative_int(usage.get(name)) is None:
+            failures.append(f"[{tag}] usage.{name} 缺失或不是非负整数："
+                            f"{usage.get(name)!r}")
+    creation = usage.get("cache_creation")
+    if not isinstance(creation, dict):
+        failures.append(f"[{tag}] usage.cache_creation 分档对象缺失或不是对象："
+                        f"{creation!r}")
+        return
+    for name in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+        if _replay_nonnegative_int(creation.get(name)) is None:
+            failures.append(f"[{tag}] usage.cache_creation.{name} 缺失或不是非负整数："
+                            f"{creation.get(name)!r}")
+
+
+def _replay_agdc2_108_case(api_client: ModelAPIClient, case: Dict[str, Any],
+                           test_logger) -> None:
+    """原始请求体不改字段，在报告原 /v1/messages 路径连续回放 5 轮。"""
+    global _CURRENT_SCENE
+    failures: List[str] = []
+    source_cases = "、".join(str(n) for n in case["source_cases"])
+    group_kind = ("单例分类" if len(case["source_cases"]) == 1
+                  else "忽略 text 内容后的同构请求体分类")
+    title = f"AGDC2-108 {case['id']}（源用例 {source_cases}，{case['ttl']}）"
+    for round_no in range(1, 6):
+        payload = copy.deepcopy(case["payload"])
+        _CURRENT_SCENE = f"{case['id']} 第 {round_no}/5 轮"
+        out = _send(api_client, "raw_messages", payload, False,
+                    extra_headers=case["headers"])
+        _append_round("raw_messages", payload, out,
+                      request_headers=case["headers"])
+        _require_agdc2_108_cache_fields(
+            failures, f"{case['id']} 第 {round_no}/5 轮", out)
+    expect = ("原请求体连续 5 轮均 HTTP 200；每轮 usage.input_tokens/output_tokens/"
+              "cache_creation_input_tokens/cache_read_input_tokens 均为非负整数；"
+              "usage.cache_creation 及 ephemeral_5m/1h_input_tokens 均存在且为非负整数；"
+              "任意一轮缺失或非法即失败，0 不视为缺失")
+    _finish(title, f"AGDC2-108 源用例 {source_cases}；{group_kind}", expect,
+            "FAIL" if failures else "PASS", failures, test_logger)
+
+
 class TestCacheTTL:
     @pytest.mark.cache_ttl
     @pytest.mark.parametrize("case", CACHE_CASES, ids=lambda c: c["id"])
     def test_report_cache_case(self, api_client, test_logger, case):
         _replay_case(api_client, case, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.parametrize("replay_case", HOT_HEADER_ZERO_CASES,
+                             ids=lambda case: case["id"])
+    def test_replay_hot_cache_write_headers_zero(
+            self, api_client, test_logger, replay_case):
+        _replay_hot_header_zero_case(api_client, replay_case, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.parametrize("customer_case", AGDC2_108_CASES,
+                             ids=lambda case: case["id"])
+    def test_agdc2_108_cache_creation_body_groups(
+            self, api_client, test_logger, customer_case):
+        _replay_agdc2_108_case(api_client, customer_case, test_logger)
 
     # ---------------------------------------------------------- 专项场景
 
@@ -795,14 +993,15 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_03_ttl_5m_expires_at_360s(self, api_client, test_logger):
+    def test_03_ttl_5m_hit_at_309s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        first = _write_once(api_client, test_logger, "5m", tag, "5m 360s 首次写入")
-        if _require_200(failures, "5m 360s 首次写入", first):
-            second = _read_once(api_client, test_logger, "5m", tag, "5m 360s 回读", 360)
-            _require_miss(failures, "5m 360s 原缓存失效", first, second, "5m")
-        _finish("5m 空闲 360s 原缓存应失效", "专项场景3", "等待 360s（TTL+60s 边界余量）后不得完整命中，且应重新写入",
+        first = _write_once(api_client, test_logger, "5m", tag, "5m 309s 宽限首次写入")
+        if _require_200(failures, "5m 309s 首次写入", first):
+            second = _read_once(api_client, test_logger, "5m", tag, "5m 309s 宽限回读", 309)
+            _require_hit(failures, "5m 309s 差值 9s 仍应命中", first, second, "5m")
+        _finish("5m 空闲 309s（差值小于 10s）仍应命中", "专项场景3",
+                "等待 309s（TTL+9s，差值小于 10s）后命中−前置命中==写入量，纯读不重复写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -851,16 +1050,18 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_07_ttl_1h_hit_within_and_expired_after_3601s(self, api_client, test_logger):
+    def test_07_ttl_1h_hit_within_and_expired_after_renewal_3611s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         first = _write_once(api_client, test_logger, "1h", tag, "1h 首次写入")
         if _require_200(failures, "1h 首次写入", first):
-            second = _read_once(api_client, test_logger, "1h", tag, "1h 内回读", 10)
-            _require_hit(failures, "1h 内回读", first, second, "1h")
-            third = _read_once(api_client, test_logger, "1h", tag, "超过 1h 回读", 3591)
-            _require_miss(failures, "超过 1h 原缓存失效", first, third, "1h")
-        _finish("1h 内命中，超过 1h 失效", "专项场景7", "1h 内命中；3601s 后失效并重新写入",
+            second = _read_once(api_client, test_logger, "1h", tag, "1h 内回读并续期", 10)
+            _require_hit(failures, "1h 内回读并续期", first, second, "1h")
+            third = _read_once(api_client, test_logger, "1h", tag,
+                               "最后一次命中后空闲 3611s 回读", 3611)
+            _require_miss(failures, "1h 续期后差值 11s 原缓存失效", first, third, "1h")
+        _finish("1h 内命中续期，续期后空闲 3611s 失效", "专项场景7",
+                "1h 内命中并续期；最后一次命中后空闲 3611s（差值 11s>10s）失效并重新写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -985,13 +1186,13 @@ class TestCacheTTL:
             _require_tenant_miss(failures, "key2 1h 不得命中 key1 5m", first, key2_first,
                                  "1h", first_ttl="5m")
             key1_expired = _read_once(api_client, test_logger, "5m", tag,
-                                      "key1 5m 空闲 301s 后回读", 301)
-            _require_miss(failures, "key1 5m 应过期", first, key1_expired, "5m")
+                                      "key1 5m 空闲 311s 后回读", 311)
+            _require_miss(failures, "key1 5m 差值 11s 应过期", first, key1_expired, "5m")
             key2_hit = _read_once(api_client, test_logger, "1h", tag,
                                   "key2 1h 同期回读", 0, auth_env="TTL_API_KEY")
             _require_hit(failures, "key2 1h 不受 key1 过期影响", key2_first, key2_hit, "1h")
         _finish("不同用户的 TTL 档位和生命周期互不影响", "专项场景13",
-                "301s 后 key1 的 5m 缓存过期重写，key2 的 1h 缓存仍命中且不重复写入",
+                "311s 后 key1 的 5m 缓存过期重写，key2 的 1h 缓存仍命中且不重复写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -1185,4 +1386,58 @@ class TestCacheTTL:
                                         messages, "anthropic")
         _finish("同一 Key 在三种协议间跨协议命中", "专项场景19",
                 "同一 API_KEY、同一逻辑前缀和 5m 存活期内，Chat 冷写后 Responses 与 Messages 均 HTTP 200 且命中至少 256 Token",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_20_same_tenant_ttl_pool_independence(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        five_first = _write_once(api_client, test_logger, "5m", tag,
+                                 "同租户同前缀 5m 首次写入")
+        if _require_200(failures, "同租户 5m 首次写入", five_first):
+            hour_first = _read_once(api_client, test_logger, "1h", tag,
+                                    "切换 1h 不得复用 5m 且独立写入", 0)
+            _require_ttl_pool_independent_write(
+                failures, "同租户 5m→1h 独立写入", five_first, hour_first, "5m", "1h")
+            five_hit = _read_once(api_client, test_logger, "5m", tag,
+                                  "1h 写入后 5m 独立命中", 0)
+            _require_hit(failures, "1h 写入后 5m 独立命中",
+                         five_first, five_hit, "5m")
+            hour_hit = _read_once(api_client, test_logger, "1h", tag,
+                                  "250s 时 1h 独立命中且不得给 5m 续期", 250)
+            _require_hit(failures, "250s 时 1h 独立命中",
+                         hour_first, hour_hit, "1h")
+            five_expired = _read_once(api_client, test_logger, "5m", tag,
+                                      "5m 累计空闲 311s 后过期", 61)
+            _require_miss(failures, "1h 回读未给 5m 续期，累计 311s 应过期",
+                          five_first, five_expired, "5m")
+            hour_after = _read_once(api_client, test_logger, "1h", tag,
+                                    "5m 过期后 1h 仍独立命中", 0)
+            _require_hit(failures, "5m 过期后 1h 仍独立命中",
+                         hour_first, hour_after, "1h")
+        _finish("同一租户同一前缀的 5m/1h 缓存池独立", "专项场景20",
+                "同一 API_KEY、同一逻辑前缀分别写入并命中 5m/1h；5m→1h 不复用另一档；"
+                "250s 时 1h 回读不得给 5m 续期，5m 累计空闲 311s 后过期，1h 仍命中",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_21_default_ttl_5m_expires_at_320s(self, api_client, test_logger):
+        failures: List[str] = []
+        tag = uuid.uuid4().hex
+        first = _default_ttl_once(api_client, test_logger, tag,
+                                  "省略 ttl 默认 5m 首次写入")
+        if _require_200(failures, "省略 ttl 默认 5m 首次写入", first):
+            second = _default_ttl_once(api_client, test_logger, tag,
+                                       "省略 ttl 默认 5m 存活命中")
+            _require_hit(failures, "省略 ttl 默认 5m 存活命中",
+                         first, second, "5m")
+            third = _default_ttl_once(api_client, test_logger, tag,
+                                      "默认 5m 最后一次命中后空闲 320s", 320)
+            _require_miss(failures, "省略 ttl 应按默认 5m 在差值 20s 时过期",
+                          first, third, "5m")
+        _finish("省略 ttl 时默认按 5m 存活和过期", "专项场景21",
+                "prompt_cache_options 仅保留 mode=implicit、省略 ttl；默认缓存应写入并命中，"
+                "最后一次命中后空闲 320s（差值 20s，大于 10s）应过期并重新写入 5m 缓存",
                 "FAIL" if failures else "PASS", failures, test_logger)

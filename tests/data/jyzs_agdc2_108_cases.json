@@ -1,0 +1,128 @@
+{
+  "source": "AGDC2-108/20271128测试用例.md",
+  "grouping": "递归保留 text 字段名但忽略其内容，按其余 JSON 结构与内容分组；每组取首个源用例的原始请求体；请求头仅保留非鉴权字段，鉴权使用运行时 API_KEY",
+  "total_source_cases": 30,
+  "unique_request_groups": 3,
+  "cases": [
+    {
+      "id": "AGDC2-108-BODY-001",
+      "source_cases": [
+        1,
+        2,
+        3,
+        6,
+        9,
+        11,
+        13,
+        17,
+        19,
+        23,
+        26,
+        29
+      ],
+      "ttl": "1h",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "anthropic-beta": "extended-cache-ttl-2025-04-11"
+      },
+      "payload": {
+        "model": "kimi-k3.1",
+        "max_tokens": 16,
+        "system": [
+          {
+            "type": "text",
+            "text": "R5-1h-5-d12ed7eafab94c61bef57ec3d0cf2273 :: The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. ",
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Reply with the single word: OK"
+          }
+        ]
+      }
+    },
+    {
+      "id": "AGDC2-108-BODY-002",
+      "source_cases": [
+        4,
+        15,
+        18,
+        21,
+        24
+      ],
+      "ttl": "5m-explicit",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json"
+      },
+      "payload": {
+        "model": "kimi-k3.1",
+        "max_tokens": 16,
+        "system": [
+          {
+            "type": "text",
+            "text": "R5-5m-explicit-12-507928302ac04aaea090f448a44138dc :: The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. ",
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "5m"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Reply with the single word: OK"
+          }
+        ]
+      }
+    },
+    {
+      "id": "AGDC2-108-BODY-003",
+      "source_cases": [
+        5,
+        7,
+        8,
+        10,
+        12,
+        14,
+        16,
+        20,
+        22,
+        25,
+        27,
+        28,
+        30
+      ],
+      "ttl": "5m",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json"
+      },
+      "payload": {
+        "model": "kimi-k3.1",
+        "max_tokens": 16,
+        "system": [
+          {
+            "type": "text",
+            "text": "R5-5m-16-51ebc32272f64917a8150741d994cfb6 :: The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. The quick brown fox jumps over the lazy dog near the riverbank. Prompt caching stores frequently used context for reuse across API requests, reducing latency and cost. A cache breakpoint set with cache_control writes the prefix to the cache with a five minute default TTL. ",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Reply with the single word: OK"
+          }
+        ]
+      }
+    }
+  ]
+}
