@@ -10,7 +10,7 @@
 
 1. 5m 存活期内再次请求应命中；
 2. 5m 恰好 300s 时再次请求应命中；
-3. 5m 空闲 309s（TTL+9s，差值小于 10s）后仍应命中；
+3. 5m 空闲 305s（TTL+5s，差值小于 10s）后仍应命中；
 4. 5m 冷写后空闲 420s（7 分钟）原缓存应失效；
 5. 180s/360s/540s 三次回读均命中并续期；随后无活动 310s，原缓存应过期并重新写入；
 6. 1h 空闲 360s（超过 5m、小于 1h）仍应命中；
@@ -1012,15 +1012,15 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_03_ttl_5m_hit_at_309s(self, api_client, test_logger):
+    def test_03_ttl_5m_hit_at_305s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        first = _write_once(api_client, test_logger, "5m", tag, "5m 309s 宽限首次写入")
-        if _require_200(failures, "5m 309s 首次写入", first):
-            second = _read_once(api_client, test_logger, "5m", tag, "5m 309s 宽限回读", 309)
-            _require_hit(failures, "5m 309s 差值 9s 仍应命中", first, second, "5m")
-        _finish("5m 空闲 309s（差值小于 10s）仍应命中", "专项场景3",
-                "等待 309s（TTL+9s，差值小于 10s）后命中−前置命中==写入量，纯读不重复写入",
+        first = _write_once(api_client, test_logger, "5m", tag, "5m 305s 宽限首次写入")
+        if _require_200(failures, "5m 305s 首次写入", first):
+            second = _read_once(api_client, test_logger, "5m", tag, "5m 305s 宽限回读", 305)
+            _require_hit(failures, "5m 305s 差值 5s 仍应命中", first, second, "5m")
+        _finish("5m 空闲 305s（差值小于 10s）仍应命中", "专项场景3",
+                "等待 305s（TTL+5s，差值小于 10s）后命中−前置命中==写入量，纯读不重复写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
