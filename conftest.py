@@ -677,7 +677,9 @@ def _cache_ttl_item_uses_1h(item) -> bool:
         "test_07_ttl_1h_hit_within_and_expired_after_renewal_3611s",
         "test_08_ttl_1h_hit_within_and_expired_after_3630s",
         "test_13_cache_tenant_independent_ttl_lifetimes",
-        "test_20_same_tenant_ttl_pool_independence",
+        "test_20_cross_session_shared_prefix_renewal",
+        "test_23_same_session_ttl_lock_rejects_switch",
+        "test_24_cross_session_renewal_expires_after_1h_grace",
     )
     if any(name in item.nodeid for name in one_hour_scenarios):
         return True
@@ -981,7 +983,7 @@ def pytest_collection_modifyitems(config, items):
 
     # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl/quick_ttl
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL/
-    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 22 个专项及 2 个热读回放、本地
+    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 24 个专项及 2 个热读回放、本地
     # -m cache_ttl/quick_ttl/指定路径均属显式；3 个 AGDC2-108 分类与 87 个
     # 报告检查项不进 SPECIFIC_TEST）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
     cache_ttl_explicit = any(name in markexpr for name in ("cache_ttl", "quick_ttl")) or any(
@@ -1105,7 +1107,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cache_ttl: 缓存 TTL 专项套件（3 个 AGDC2-108 请求体分类 + 87 个 AGDC2-75 报告检查项 + 2 个热读响应头回放 + 22 个计时/隔离场景，共 114 个 pytest 节点；AGDC2-108 每类原请求体 5 轮校验 cache_creation 双分档字段；5m/1h 命中、305s 宽限命中、310s/420s 失效、多用户 311s TTL 隔离、540s 三次续期后 310s 过期、1h 续期后 3611s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中、同 Key 5m/1h 双档独立（切档不复用/不续期，5m 过期不影响 1h）、省略 ttl 默认 5m（命中后 320s 过期）、空 ttl="" 默认 5m（命中后 320s 过期）、热读双 Msh 写入头=0 且正文写入=0；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+        "cache_ttl: 缓存 TTL 专项套件（3 个 AGDC2-108 请求体分类 + 87 个 AGDC2-75 报告检查项 + 2 个热读响应头回放 + 24 个计时/隔离场景，共 116 个 pytest 节点；AGDC2-108 每类原请求体 5 轮校验 cache_creation 双分档字段；5m/1h 命中、305s 宽限命中、310s/420s 失效、多用户 311s TTL 隔离、540s 三次续期后 310s 过期、1h 续期后 3611s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中、跨会话共享续期（1h 直接读不重复写入，311s 仍命中）、同会话切锁禁止、续期后 1h+10s 过期、省略 ttl 默认 5m（命中后 320s 过期）、空 ttl="" 默认 5m（命中后 320s 过期）、热读双 Msh 写入头=0 且正文写入=0；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
     )
     config.addinivalue_line(
         "markers",
