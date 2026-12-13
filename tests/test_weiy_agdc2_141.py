@@ -7,12 +7,12 @@
 重复扩展。assistant 非空前缀续写与动态 Calculator 502 实测未复现，
 按资料建议不纳入；协议兼容与缓存命中率原报告通过，也不纳入。
 
-官方定标（Kimi 官方文档，2026-12-07 调研，用户确认方案）：
+官方定标（Kimi 官方文档，2026-12-07 调研；Chat 对象 none 行为由
+产品经理于 2026-12-13 确认）：
 - Messages tool_choice.type 仅 auto/any/none；none 为 200 不调用工具，
   zqx_bogus_choice 与 bogus_choice 均应 400；
-- Chat 禁止工具调用的合法形式是字符串 "none"，对象形式仅支持指定
-  function，故 {"type":"none"} 是非法选择器，应 400，不能照搬
-  Messages 的 200 语义；
+- Chat 字符串 "none" 为 200 不调用工具；对象 {"type":"none"} 按 Kimi
+  官方行为仍可调用工具，不得按 Messages 语义或非法选择器 400 判定；
 - Messages 使用顶层 cache_control（消息体内同名标记官方忽略），Chat
   使用 prompt_cache_options；TTL 仅 5m/1h，Chat mode 仅 implicit；
 - 两档缓存相互独立，同档命中、无活动超过 TTL 后过期；Messages 必须有
@@ -23,7 +23,7 @@
 
 用例矩阵（25）：
 - W01-W05 工具选择：Messages 非法类型×2、Messages none 不调用、Chat
-  对象 none 非法 400、Chat 字符串 none 不调用；
+  对象 none 按官方行为调用工具、Chat 字符串 none 不调用；
 - W06-W16 参数校验：Messages 合法 5m/1h、readonly/persistent、
   2h/10m/30M；Chat 合法 implicit+5m、implicit+2h、ephemeral+2h、
   ephemeral+5m（非法 mode）；
@@ -337,6 +337,35 @@ def _assert_no_tool(fail: List[str], tag: str, r: Dict[str, Any],
     if r["finish"] == forbidden:
         fail.append(f"[{tag}] tool_choice=none 但 stop/finish={forbidden!r}"
                     f"（应正常文本结束）")
+
+
+def _assert_chat_calculator(fail: List[str], tag: str,
+                            r: Dict[str, Any]) -> None:
+    """Chat 对象 none 按官方行为调用 Calculator，并校验工具参数。"""
+    if not _expect_status(fail, tag, r):
+        return
+    if r["finish"] != "tool_calls":
+        fail.append(f"[{tag}] Chat 对象 none 应 finish=tool_calls，"
+                    f"实际={r['finish']!r}")
+    choices = (r.get("json") or {}).get("choices") or []
+    message = (choices[0].get("message") or {}) if choices else {}
+    calls = message.get("tool_calls") or []
+    calculator = next((call for call in calls
+                       if (call.get("function") or {}).get("name")
+                       == "Calculator"), None)
+    if calculator is None:
+        fail.append(f"[{tag}] Chat 对象 none 应调用 Calculator，"
+                    f"实际 tool_calls={r['tool_calls']!r}")
+        return
+    raw_args = (calculator.get("function") or {}).get("arguments") or "{}"
+    try:
+        args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+    except (TypeError, ValueError) as exc:
+        fail.append(f"[{tag}] Calculator arguments 非合法 JSON: {exc}")
+        return
+    if not isinstance(args, dict) or args.get("expression") != "12*7+5":
+        fail.append(f"[{tag}] Calculator expression 应为 '12*7+5'，"
+                    f"实际 arguments={raw_args!r}")
 
 
 # ---------------------------------------------------------------- 缓存断言
@@ -655,7 +684,7 @@ class TestWeiyAGDC2_141:
     """唯元 AGDC2-141 协议工具与缓存 TTL 问题核验（25 用例）。"""
 
     def _tool_case(self, api_client, test_logger, cid: str, title: str,
-                   protocol: str, choice: Any, expected: int) -> None:
+                   protocol: str, choice: Any, expected: Any) -> None:
         fail: List[str] = []
         payload: Dict[str, Any] = {
             "model": api_client.model_name,
@@ -672,6 +701,10 @@ class TestWeiyAGDC2_141:
         if expected == 400:
             _expect_400(fail, cid, r, "tool_choice")
             expect = "HTTP 400，错误信息定位 tool_choice（非法选择器）"
+        elif expected == "tool":
+            _assert_chat_calculator(fail, cid, r)
+            expect = ("HTTP 200，按 Kimi 官方行为调用 Calculator，"
+                      "finish_reason=tool_calls，expression=12*7+5")
         else:
             _assert_no_tool(fail, cid, r, protocol)
             expect = "HTTP 200，不调用工具且正常文本结束"
@@ -752,12 +785,12 @@ class TestWeiyAGDC2_141:
                         "anthropic", {"type": "none"}, 200)
 
     @pytest.mark.weiy_agdc2_141
-    def test_04_chat_tool_choice_object_none_reject(self, api_client,
-                                                    test_logger):
-        """W04：Chat 对象 {"type":"none"} 非官方选择器，应 400。"""
+    def test_04_chat_tool_choice_object_none_official(self, api_client,
+                                                      test_logger):
+        """W04：Chat 对象 {"type":"none"} 按官方行为调用 Calculator。"""
         self._tool_case(api_client, test_logger, "W04",
-                        "Chat 对象形式 tool_choice.type=none 非法选择器",
-                        "chat", {"type": "none"}, 400)
+                        "Chat 对象形式 tool_choice.type=none 官方工具调用行为",
+                        "chat", {"type": "none"}, "tool")
 
     @pytest.mark.weiy_agdc2_141
     def test_05_chat_tool_choice_string_none(self, api_client, test_logger):

@@ -27,16 +27,16 @@
 17. key1/key2/key3 三用户两两隔离并各自回读命中；
 18. Chat 与 Responses 之间保持租户隔离并各自回读命中；
 19. 同一 API_KEY 经 Chat 冷写后，Responses 与 Messages 在 TTL 内均跨协议命中。
-20. 跨会话 TTL 共享与续期取更晚到期时间：会话 A 以 5m 冷写，会话 B 以 1h
-    直接读取且不重复写入；1h 续期后累计 311s 时 5m/1h 回读均应命中且不重复写入。
+20. 跨会话 TTL 档位隔离：会话 A 以 5m 冷写，会话 B 以 1h 请求同一前缀
+    不得命中且必须独立写入；随后 5m/1h 各自同档回读均应命中且不重复写入。
 21. prompt_cache_options 仅保留 mode=implicit、省略 ttl，默认 5m 写入并命中，
     最后一次命中后空闲 320s（差值 20s，大于 10s）过期并重新写入。
 22. prompt_cache_options.mode=implicit 且 ttl 为空字符串，默认 5m 写入并命中，
     最后一次命中后空闲 320s（差值 20s，大于 10s）过期并重新写入。
-23. 同一会话 TTL 锁有效期内不得中途切档：允许明确拒绝或不得新增 1h 写入，
-    不得借切档续到 1h，311s 后原 5m 缓存应过期并重新写入。
-24. 跨会话续期后超过 1h+10s 应过期：会话 A 以 5m 写入，会话 B 以 1h 回读
-    并续到 1h；续期后超过 1h+10s 时原缓存应过期并重新写入。
+23. 同一会话允许 TTL 切档但两档独立：5m 写入后切到 1h 不得命中且必须
+    独立写入；1h 操作不得给 5m 续期，311s 后 5m 过期重写而 1h 仍命中。
+24. 跨会话反向 TTL 档位隔离：会话 B 以 1h 冷写，会话 A 以 5m 请求同一
+    前缀不得命中且必须独立写入；随后 1h/5m 各自同档回读均应命中。
 
 补充 2 个热读响应头回放（Chat 非流式 5m/1h）：唯一前缀冷写后立即热读，
 断言缓存读取增加量==冷写量、两个 Msh-Usage-Cache-Write-Tokens 响应头均
@@ -658,7 +658,7 @@ def _empty_ttl_once(api_client: ModelAPIClient, test_logger, tag: str,
 
 def _session_once(api_client: ModelAPIClient, test_logger, ttl: str, tag: str,
                   session_id: str, scene: str, wait_seconds: float = 0) -> Dict[str, Any]:
-    """以显式会话 ID 发送请求，验证跨会话共享及同会话 TTL 锁定。"""
+    """以显式会话 ID 发送请求，验证跨会话及同会话 TTL 档位隔离。"""
     global _CURRENT_SCENE
     _CURRENT_SCENE = scene
     payload = _cache_payload(api_client, ttl, tag)
@@ -1431,37 +1431,30 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_20_cross_session_shared_prefix_renewal(self, api_client, test_logger):
+    def test_20_cross_session_ttl_pool_isolated(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
         session_a = f"cache-ttl-a-{tag}"
         session_b = f"cache-ttl-b-{tag}"
         five_first = _session_once(api_client, test_logger, "5m", tag, session_a,
-                                   "会话 A 以 5m 冷写共享前缀")
-        if _require_200(failures, "会话 A 以 5m 冷写共享前缀", five_first):
+                                   "会话 A 以 5m 冷写独立前缀")
+        if _require_200(failures, "会话 A 以 5m 冷写独立前缀", five_first):
             hour_first = _session_once(api_client, test_logger, "1h", tag, session_b,
-                                       "会话 B 以 1h 直接读取 5m 前缀", 0)
-            _require_hit(failures, "会话 B 以 1h 直接读取 5m 前缀且不重复写入",
-                         five_first, hour_first, "5m")
+                                       "会话 B 以 1h 请求同一前缀", 0)
+            _require_ttl_pool_independent_write(
+                failures, "会话 B 不得命中会话 A 的 5m 缓存且应独立写入 1h",
+                five_first, hour_first, "5m", "1h")
             five_hit = _session_once(api_client, test_logger, "5m", tag, session_a,
-                                     "会话 A 以 5m 再次读取共享前缀", 0)
-            _require_hit(failures, "会话 A 以 5m 再次读取共享前缀",
+                                     "会话 A 以 5m 同档回读", 0)
+            _require_hit(failures, "会话 A 以 5m 同档回读",
                          five_first, five_hit, "5m")
             hour_hit = _session_once(api_client, test_logger, "1h", tag, session_b,
-                                     "250s 时会话 B 以 1h 回读并续期", 250)
-            _require_hit(failures, "250s 时会话 B 以 1h 回读并续期",
+                                     "会话 B 以 1h 同档回读", 0)
+            _require_hit(failures, "会话 B 以 1h 同档回读",
                          hour_first, hour_hit, "1h")
-            five_after = _session_once(api_client, test_logger, "5m", tag, session_a,
-                                       "累计 311s 后会话 A 以 5m 回读不得缩短 1h 续期", 61)
-            _require_hit(failures, "累计 311s 后会话 A 以 5m 回读不得缩短 1h 续期",
-                         five_first, five_after, "5m")
-            hour_after = _session_once(api_client, test_logger, "1h", tag, session_b,
-                                       "会话 B 以 1h 回读续期后的前缀仍命中", 0)
-            _require_hit(failures, "会话 B 以 1h 回读续期后的前缀仍命中",
-                         hour_first, hour_after, "1h")
-        _finish("跨会话 TTL 共享与续期取更晚到期时间", "专项场景20",
-                "会话 A 以 5m 冷写，会话 B 以 1h 直接读取且不重复写入；1h 续期后，"
-                "累计 311s 时 5m/1h 回读均应命中且不重复写入，5m 不得缩短 1h 有效期",
+        _finish("跨会话 5m/1h 两档缓存隔离", "专项场景20",
+                "会话 A 以 5m 冷写，会话 B 以 1h 请求同一前缀不得命中且必须独立写入；"
+                "随后 5m/1h 各自同档回读均命中且不重复写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -1508,49 +1501,55 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_23_same_session_ttl_lock_rejects_switch(self, api_client, test_logger):
+    def test_23_same_session_ttl_switch_isolated(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        session_a = f"cache-ttl-lock-a-{tag}"
+        session_a = f"cache-ttl-switch-a-{tag}"
         first = _session_once(api_client, test_logger, "5m", tag, session_a,
-                              "同一会话先以 5m 写入并锁定 TTL")
-        if _require_200(failures, "同一会话先以 5m 写入并锁定 TTL", first):
+                              "同一会话先以 5m 写入")
+        if _require_200(failures, "同一会话先以 5m 写入", first):
             switch = _session_once(api_client, test_logger, "1h", tag, session_a,
-                                   "同一会话在锁有效期内尝试切换 1h", 0)
-            if switch["status"] == 200:
-                write = _write_tokens(switch, "chat", "1h")
-                if write != 0:
-                    failures.append(f"同会话锁有效期内不得新增 1h 写入，实际={write!r}")
-            elif not 400 <= switch["status"] < 500:
-                failures.append(f"同会话切锁应明确拒绝或保持原 TTL，实际 HTTP {switch['status']}")
+                                   "同一会话切换到 1h 请求同一前缀", 0)
+            _require_ttl_pool_independent_write(
+                failures, "同会话切到 1h 不得命中 5m 且应独立写入",
+                first, switch, "5m", "1h")
             third = _session_once(api_client, test_logger, "5m", tag, session_a,
-                                  "同一会话在 311s 后仍应按 5m 过期", 311)
-            _require_miss(failures, "同一会话不得通过切档延长为 1h，311s 后应过期",
+                                  "1h 独立写入后 311s 再请求 5m", 311)
+            _require_miss(failures, "1h 操作不得给 5m 续期，311s 后 5m 应过期",
                           first, third, "5m")
-        _finish("同一会话 TTL 锁有效期内不得中途切档", "专项场景23",
-                "同一会话先以 5m 写入并锁定；随后改传 1h 时允许明确拒绝或不得新增 1h 写入；"
-                "不得借切档续到 1h，311s 后原 5m 缓存应过期并重新写入",
+            hour_hit = _session_once(api_client, test_logger, "1h", tag, session_a,
+                                     "5m 过期后 1h 同档回读", 0)
+            _require_hit(failures, "5m 过期不影响独立 1h 缓存",
+                         switch, hour_hit, "1h")
+        _finish("同一会话 TTL 切档隔离及生命周期独立", "专项场景23",
+                "同一会话先以 5m 写入，切到 1h 不得命中且必须独立写入；"
+                "1h 操作不得给 5m 续期，311s 后 5m 过期重写而 1h 仍命中",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_24_cross_session_renewal_expires_after_1h_grace(self, api_client, test_logger):
+    def test_24_cross_session_reverse_ttl_pool_isolated(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        session_a = f"cache-ttl-expiry-a-{tag}"
-        session_b = f"cache-ttl-expiry-b-{tag}"
-        five_first = _session_once(api_client, test_logger, "5m", tag, session_a,
-                                   "会话 A 以 5m 冷写后由会话 B 续期")
-        if _require_200(failures, "会话 A 以 5m 冷写共享前缀", five_first):
-            hour_first = _session_once(api_client, test_logger, "1h", tag, session_b,
-                                       "会话 B 以 1h 回读并把有效期续到 1h", 0)
-            _require_hit(failures, "会话 B 以 1h 回读并续期",
-                         five_first, hour_first, "1h")
-            expired = _session_once(api_client, test_logger, "1h", tag, session_b,
-                                    "续期后超过 1h+10s 应过期", 3611)
-            _require_miss(failures, "续期后超过 1h+10s 应过期并重新写入",
-                          hour_first, expired, "1h")
-        _finish("跨会话续期后超过 1h+10s 应过期", "专项场景24",
-                "会话 A 以 5m 写入，会话 B 以 1h 回读并续到 1h；"
-                "续期后超过 1h+10s 时原缓存应过期并重新写入，不能无限期命中",
+        session_a = f"cache-ttl-reverse-a-{tag}"
+        session_b = f"cache-ttl-reverse-b-{tag}"
+        hour_first = _session_once(api_client, test_logger, "1h", tag, session_b,
+                                   "会话 B 以 1h 冷写独立前缀")
+        if _require_200(failures, "会话 B 以 1h 冷写独立前缀", hour_first):
+            five_first = _session_once(api_client, test_logger, "5m", tag, session_a,
+                                       "会话 A 以 5m 请求同一前缀", 0)
+            _require_ttl_pool_independent_write(
+                failures, "会话 A 不得命中会话 B 的 1h 缓存且应独立写入 5m",
+                hour_first, five_first, "1h", "5m")
+            hour_hit = _session_once(api_client, test_logger, "1h", tag, session_b,
+                                     "会话 B 以 1h 同档回读", 0)
+            _require_hit(failures, "会话 B 以 1h 同档回读",
+                         hour_first, hour_hit, "1h")
+            five_hit = _session_once(api_client, test_logger, "5m", tag, session_a,
+                                     "会话 A 以 5m 同档回读", 0)
+            _require_hit(failures, "会话 A 以 5m 同档回读",
+                         five_first, five_hit, "5m")
+        _finish("跨会话 1h/5m 反向两档缓存隔离", "专项场景24",
+                "会话 B 以 1h 冷写，会话 A 以 5m 请求同一前缀不得命中且必须独立写入；"
+                "随后 1h/5m 各自同档回读均命中且不重复写入",
                 "FAIL" if failures else "PASS", failures, test_logger)

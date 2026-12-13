@@ -677,9 +677,9 @@ def _cache_ttl_item_uses_1h(item) -> bool:
         "test_07_ttl_1h_hit_within_and_expired_after_renewal_3611s",
         "test_08_ttl_1h_hit_within_and_expired_after_3630s",
         "test_13_cache_tenant_independent_ttl_lifetimes",
-        "test_20_cross_session_shared_prefix_renewal",
-        "test_23_same_session_ttl_lock_rejects_switch",
-        "test_24_cross_session_renewal_expires_after_1h_grace",
+        "test_20_cross_session_ttl_pool_isolated",
+        "test_23_same_session_ttl_switch_isolated",
+        "test_24_cross_session_reverse_ttl_pool_isolated",
     )
     if any(name in item.nodeid for name in one_hour_scenarios):
         return True
