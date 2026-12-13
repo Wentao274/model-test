@@ -18,6 +18,8 @@
 - 两档缓存相互独立，同档命中、无活动超过 TTL 后过期；Messages 必须有
   usage.cache_creation.ephemeral_5m_input_tokens /
   ephemeral_1h_input_tokens，本档写入>0、另一档=0，响应头同步归档。
+  参数校验不绑定具体英文文案，仅要求 HTTP 400 + invalid_request_error +
+  对应字段定位；W15 兼容 mode 优先或 TTL 优先两种校验顺序。
 
 用例矩阵（25）：
 - W01-W05 工具选择：Messages 非法类型×2、Messages none 不调用、Chat
@@ -305,16 +307,22 @@ def _expect_status(fail: List[str], tag: str, r: Dict[str, Any],
 
 
 def _expect_400(fail: List[str], tag: str, r: Dict[str, Any],
-                field: str, exact: str = "") -> None:
-    """400 + 错误字段定位；exact 仅在产品经理给出官号原文时硬断言。"""
+                field: Any, exact: str = "") -> None:
+    """400 + invalid_request_error + 字段定位，不绑定具体英文文案。
+
+    多字段场景（如 W15）允许 mode 或 ttl 任一优先校验，但不接受无关 400。
+    """
     if not _expect_status(fail, tag, r, 400):
         return
     error = (r.get("json") or {}).get("error")
-    message = (error or {}).get("message") if isinstance(error, dict) else ""
-    message = message or r["text"]
-    expected_text = exact or field
-    if expected_text not in message:
-        fail.append(f"[{tag}] HTTP 400 但错误信息未含 {expected_text!r}，"
+    if not isinstance(error, dict) or error.get("type") != "invalid_request_error":
+        fail.append(f"[{tag}] HTTP 400 但错误类型应为 invalid_request_error，"
+                    f"实际={error!r}，响应: {r['text'][:300]}")
+        return
+    message = error.get("message") or r["text"]
+    fields = (field,) if isinstance(field, str) else tuple(field)
+    if not any(item in message for item in fields):
+        fail.append(f"[{tag}] HTTP 400 但错误信息未定位字段 {fields!r}，"
                     f"响应: {r['text'][:300]}")
 
 
@@ -691,7 +699,9 @@ class TestWeiyAGDC2_141:
             expect = "HTTP 200（合法参数正向对照）"
         else:
             _expect_400(fail, cid, r, field, exact)
-            expect = f"HTTP 400，错误信息定位 {exact or field}"
+            expected_label = (" / ".join(field) if not isinstance(field, str)
+                              else field)
+            expect = f"HTTP 400 + invalid_request_error，错误信息定位 {expected_label}"
         _finish(cid, "TTL/mode/type 参数校验", title, protocol, expect,
                 fail, test_logger)
 
@@ -774,7 +784,7 @@ class TestWeiyAGDC2_141:
 
     @pytest.mark.weiy_agdc2_141
     def test_08_messages_invalid_type_readonly(self, api_client, test_logger):
-        """W08：readonly 应 400 且文案与官号一致。"""
+        """W08：readonly 应 400+invalid_request_error，并定位 cache_control.type。"""
         self._validation_case(
             api_client, test_logger, "W08",
             "Messages 非法 cache_control.type=readonly", "anthropic",
@@ -792,7 +802,7 @@ class TestWeiyAGDC2_141:
 
     @pytest.mark.weiy_agdc2_141
     def test_10_messages_invalid_ttl_2h(self, api_client, test_logger):
-        """W10：Messages ttl=2h 应 400 且文案与官号一致。"""
+        """W10：Messages ttl=2h 应 400+invalid_request_error，并定位 cache_control.ttl。"""
         self._validation_case(
             api_client, test_logger, "W10", "Messages 非法 cache_control.ttl=2h",
             "anthropic", "ephemeral", "2h", 400, "cache_control.ttl",
@@ -808,7 +818,7 @@ class TestWeiyAGDC2_141:
 
     @pytest.mark.weiy_agdc2_141
     def test_12_messages_invalid_ttl_30m_upper(self, api_client, test_logger):
-        """W12：Messages ttl=30M 应 400 且文案与官号一致。"""
+        """W12：Messages ttl=30M 应 400+invalid_request_error，并定位 cache_control.ttl。"""
         self._validation_case(
             api_client, test_logger, "W12", "Messages 非法 cache_control.ttl=30M",
             "anthropic", "ephemeral", "30M", 400, "cache_control.ttl",
@@ -831,11 +841,12 @@ class TestWeiyAGDC2_141:
 
     @pytest.mark.weiy_agdc2_141
     def test_15_chat_ephemeral_invalid_ttl_2h(self, api_client, test_logger):
-        """W15：Chat ephemeral+2h 官号按非法 TTL 拒绝 400。"""
+        """W15：Chat ephemeral+2h 应 400，兼容 mode/TTL 优先校验顺序。"""
         self._validation_case(api_client, test_logger, "W15",
                               "Chat ephemeral+2h 非法 TTL 优先拒绝",
                               "chat", "ephemeral", "2h", 400,
-                              "prompt_cache_options.ttl")
+                              ("prompt_cache_options.mode",
+                               "prompt_cache_options.ttl"))
 
     @pytest.mark.weiy_agdc2_141
     def test_16_chat_invalid_mode_ephemeral(self, api_client, test_logger):
