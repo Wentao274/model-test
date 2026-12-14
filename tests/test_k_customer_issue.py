@@ -4,8 +4,8 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K73 为 P1，K33/K34、K67 为 P2。
-K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K74 为 P1，K33/K34、K67 为 P2。
+K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74 沿用该登记方式。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1554,6 +1554,15 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   max_output_tokens=1536、reasoning.effort=low、custom grammar 工具定义；
   断言 HTTP 200、response.completed 且同一工具调用项全部字段匹配，普通正文
   不含 Begin Patch 标记。补丁仅作测试载荷，绝不执行。KimiK31。无新增数据文件。
+- K74: Responses input_audio 应按官 key 返回 400（AGDC2-168）[P1——仅登记，
+  不添加 pytest 优先级 marker]
+  客户直连复现：/v1/responses 携带 input_audio（完整 WAV base64）当前返回
+  HTTP 200 且静默丢弃音频块，官 key 与产品经理要求返回 400，错误信息为
+  unknown content part type: "input_audio"。用例在内存生成 0.6 秒、16kHz、
+  单声道、16-bit PCM 合法 WAV（19,244 字节，Base64 25,660 字符，与报告
+  规格一致），按原请求提示词与 max_output_tokens=2048 直发 Responses；
+  断言 HTTP 400、error.type=invalid_request_error、错误信息包含官方内容块
+  类型文案，禁止以 200 静默忽略。KimiK31。无音频临时文件。
 """
 
 import base64
@@ -20632,3 +20641,115 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: apply_patch 以 custom_tool_call 返回，"
             "call_id 与完整 PATCH input 匹配，普通正文无补丁泄漏")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_responses_input_audio_rejected_agdc2_168(
+            self, api_client: ModelAPIClient, test_logger):
+        """K74 [P1]: Responses input_audio 应按官 key 返回 400（AGDC2-168）。
+
+        内存生成 0.6 秒 16kHz 单声道 16-bit PCM WAV，断言 HTTP 400、
+        invalid_request_error 和 unknown content part type: "input_audio"；
+        仅登记 P1，不添加 pytest 优先级 marker。
+        """
+        import io
+        import wave
+
+        test_logger.info(
+            "=== 测试开始: K74 Responses input_audio 拒绝校验（AGDC2-168）===")
+        failures: List[str] = []
+        sample_rate = 16000
+        frame_count = int(sample_rate * 0.6)
+        pcm = b"".join(
+            struct.pack("<h", int(8000 * math.sin(
+                2 * math.pi * 440 * index / sample_rate)))
+            for index in range(frame_count)
+        )
+        audio_buffer = io.BytesIO()
+        with wave.open(audio_buffer, "wb") as audio_file:
+            audio_file.setnchannels(1)
+            audio_file.setsampwidth(2)
+            audio_file.setframerate(sample_rate)
+            audio_file.writeframes(pcm)
+        wav_bytes = audio_buffer.getvalue()
+        audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+        if len(wav_bytes) != 19244 or len(audio_b64) != 25660:
+            failures.append(
+                f"[K74] WAV 构造规格异常: bytes={len(wav_bytes)}，"
+                f"base64={len(audio_b64)}（应 19244/25660）")
+        with wave.open(io.BytesIO(wav_bytes), "rb") as audio_file:
+            if (audio_file.getnchannels() != 1
+                    or audio_file.getsampwidth() != 2
+                    or audio_file.getframerate() != sample_rate
+                    or audio_file.getnframes() != frame_count):
+                failures.append("[K74] 生成的 WAV 头或音频参数不是合法 16kHz 单声道 PCM")
+
+        payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "max_output_tokens": 2048,
+            "input": [{
+                "role": "user",
+                "content": [
+                    {"type": "input_text",
+                     "text": "这条消息里我附了什么媒体文件？只说一句：收到什么类型；没收到就只回答 NO_MEDIA"},
+                    {"type": "input_audio",
+                     "input_audio": {"data": audio_b64, "format": "wav"}},
+                ],
+            }],
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(
+            test_logger, payload["input"],
+            {"endpoint": "/v1/responses", "stream": False,
+             "scene": "K74 Responses input_audio 完整 WAV base64"})
+        test_logger.info(
+            "[K74] 原始追溯 request id: "
+            "202612110813587296275528268d9d66g7sheur；"
+            f"WAV bytes={len(wav_bytes)}，Base64 chars={len(audio_b64)}")
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/responses", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=False)
+        except requests.RequestException as exc:
+            failures.append(f"[K74] 请求异常: {exc}（应 HTTP 400）")
+        if response is not None:
+            test_logger.info(f"[K74] HTTP {response.status_code}")
+            if response.status_code != 400:
+                failures.append(
+                    f"[K74] HTTP {response.status_code}（应 400，禁止 200 静默忽略），"
+                    f"响应截500={response.text[:500]!r}")
+            try:
+                data = response.json()
+            except (ValueError, TypeError) as exc:
+                failures.append(f"[K74] 错误响应不是合法 JSON: {exc}；"
+                                f"响应截500={response.text[:500]!r}")
+            else:
+                error = data.get("error") or {}
+                error_type = error.get("type")
+                message = str(error.get("message") or "")
+                test_logger.info(
+                    f"[K74] error.type={error_type!r}，message={message!r}")
+                if error_type != "invalid_request_error":
+                    failures.append(
+                        f"[K74] error.type={error_type!r}（应 invalid_request_error）")
+                if 'unknown content part type: "input_audio"' not in message:
+                    failures.append(
+                        "[K74] 错误信息未含 unknown content part type: "
+                        f'"input_audio"，实际={message!r}')
+        if failures:
+            test_logger.info(
+                "客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，"
+                "逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K74 汇总断言失败: 共 {len(failures)} 项断言未过"
+            f"（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures)
+        )
+        test_logger.info(
+            "客户问题整改验证通过: Responses input_audio 返回 400 及官方 "
+            "unknown content part type: \"input_audio\" 文案")

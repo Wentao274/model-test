@@ -2424,6 +2424,27 @@ TEST_CATEGORIES = {
                 "P1",
                 "Responses apply_patch 必须在同一 custom_tool_call 中返回指定 call_id 和完整补丁 input，普通 output_text 不得包含补丁",
             ),
+            (
+                "K74",
+                "Responses input_audio 内容块应按官 key 返回 400（AGDC2-168）",
+                "客户直连复现（AGDC2-168）：/v1/responses 携带 input_audio 完整 WAV "
+                "base64，当前 HTTP 200 且静默剥离音频块，官 key 返回 400 "
+                "unknown content part type: \"input_audio\"，产品经理要求修改对齐。"
+                "按原报告请求：input 单条 user，content 先 input_text（这条消息里"
+                "我附了什么媒体文件？只说一句：收到什么类型；没收到就只回答 "
+                "NO_MEDIA）再 input_audio(data=<WAV>, format=wav)，"
+                "max_output_tokens=2048，非流式，model 环境注入，其余参数不注入。"
+                "音频在内存生成合法 0.6 秒 16kHz 单声道 16-bit PCM WAV"
+                "（19,244 字节、Base64 25,660 字符，与报告规格一致），不落临时文件；"
+                "原始追溯 request id=202612110813587296275528268d9d66g7sheur。"
+                "断言 HTTP 400、error.type=invalid_request_error、错误信息包含 "
+                "unknown content part type: \"input_audio\"；200+NO_MEDIA 静默剥离"
+                "即缺陷复现。KimiK31；仅登记 P1，不添加 pytest 优先级 marker"
+                "（沿用 K71-K73 现行登记方式）。无新增数据文件",
+                "responses_input_audio_rejected_agdc2_168",
+                "P1",
+                "Responses input_audio 内容块应返回 400，错误类型为 invalid_request_error，且错误信息包含 unknown content part type: \"input_audio\"，不得按 200 静默忽略音频块",
+            ),
         ],
     },
 }

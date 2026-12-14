@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K73
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K74
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K73 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10）。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K74 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74 沿用该登记方式。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -120,6 +120,7 @@
 | K71 | Messages 非流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | Schema 要求 nested.n 为整数 42 且禁止额外字段，实际却返回字符串 wrong 和 extra；按随附脚本验证非流式严格结构化输出 | /v1/messages 原始请求：max_tokens=1024、stream=false、output_config.effort=low、format=json_schema，nested.n integer+enum[42]，根/nested 均 required+additionalProperties=false；断言 HTTP 200、正文严格等于 {"nested":{"n":42}}、n 类型严格为 int、无任何额外字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K72 | Messages 流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | 同一结构化输出问题在流式同样复现，聚合内容应与非流式一致 | 与 K71 同请求，仅 stream=true、Accept=text/event-stream；按 text_delta 聚合正文，断言 HTTP 200、SSE Content-Type、message_stop，以及严格 {"nested":{"n":42}}、n 为 int、无额外字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K73 | Responses apply_patch 应返回 custom_tool_call 而非普通正文（AGDC2-150） | 官 key 返回 custom_tool_call，渠道却把补丁放入普通正文且没有工具调用事件；需对齐协议形态 | /v1/responses 流式原始请求：store=false、max_output_tokens=1536、reasoning.effort=low、apply_patch custom grammar；断言 HTTP 200、response.completed，同一调用项 type=custom_tool_call、name=apply_patch、call_id=apply_patch_0_c1aa7ce1、input 为完整 PATCH，普通 output_text 不含补丁；补丁不执行；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K74 | Responses input_audio 内容块应按官 key 返回 400（AGDC2-168） | 直连复现：Responses 携带完整 WAV input_audio 当前 200 静默剥离音频，官 key 为 400 unknown content part type: "input_audio"；按产品经理要求对齐拒绝行为 | 非流式 /v1/responses：input_text 原提示词 + input_audio(data=<0.6 秒 16kHz 单声道 16-bit PCM WAV>, format=wav)、max_output_tokens=2048；音频内存生成 19,244 字节、Base64 25,660 字符，不落文件；断言 HTTP 400、invalid_request_error 和官方内容块类型文案，200+NO_MEDIA 为缺陷；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 
 
 ## 运行方式
@@ -5411,4 +5412,40 @@ model 环境注入；seed/temperature 未指定不注入。
 **注意事项**：
 - 本用例仅登记 P1，不带优先级 decorator；补丁文本不会写入文件或执行。
 - 当前“只有普通正文、没有工具调用事件”的缺陷形态应 FAIL，协议修复后转 PASS；无新增数据文件。
+
+### test_responses_input_audio_rejected_agdc2_168 (K74)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_input_audio_rejected_agdc2_168`
+- **优先级**：P1（仅登记，沿用 K71-K73 不添加 pytest 优先级 marker 的现行方式）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Responses（`/v1/responses`，非流式）
+- **工单号**：AGDC2-168（拼接于方法名）
+
+**背景**：客户直连报告显示，Responses 请求携带完整 WAV `input_audio` 时，渠道返回 HTTP 200 和 `NO_MEDIA`，音频块被静默剥离；官方与产品经理要求按官 key 返回 HTTP 400，错误文案为 `unknown content part type: "input_audio"`。开发分析进一步确认问题归属在 Nexus 协议转换层，而不是模型自然理解失败。
+
+**请求构造**：
+- `model` 环境注入，`max_output_tokens=2048`，非流式 `/v1/responses`；
+- `input` 仅一条 user 消息：`input_text` 使用报告原提示词“这条消息里我附了什么媒体文件？只说一句：收到什么类型；没收到就只回答 NO_MEDIA”，随后为 `input_audio`；
+- 音频使用 Python 标准库 `wave` 在内存生成：0.6 秒、16kHz、单声道、16-bit PCM、440Hz 正弦波，WAV 共 19,244 字节，Base64 共 25,660 字符，与报告规格一致；不写临时音频文件；
+- `input_audio.format="wav"`，其余参数不注入；原始追溯 Request ID 为 `202612110813587296275528268d9d66g7sheur`。
+
+**断言**：
+1. HTTP 400；返回 200（尤其 `NO_MEDIA` 静默剥离）即为缺陷复现；
+2. `error.type` 必须为 `invalid_request_error`；
+3. `error.message` 必须包含 `unknown content part type: "input_audio"`；同时校验 WAV 字节数、Base64 长度和音频头参数，避免测试数据本身失效。
+
+**判定矩阵**：
+- HTTP 200、请求异常或非 400 → FAIL；
+- HTTP 400 但错误体非 JSON、错误类型不符或错误文案未定位 `input_audio` → FAIL；
+- HTTP 400、`invalid_request_error` 且包含官方内容块类型文案 → PASS。
+
+**设计决策记录**：
+- **只覆盖完整有效音频场景**：报告另有空 `data` 场景，但本用例按用户“一个有效测试用例”的要求，只验证完整 WAV 的类型拒绝，不扩展为空串、缺字段或其他媒体形态；
+- **不依赖真实外部音频文件**：使用标准库生成合法 WAV，避免临时文件清理和路径差异，规格与报告一致；
+- **状态码与文案同时校验**：仅 400 不能证明错误归因正确，必须同时定位 `input_audio` 和 `invalid_request_error`；
+- **K 类独立性**：不迁移 K34 的媒体判据或 GLM 模型预期，只使用 AGDC2-168 当前请求与产品经理口径。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
+- 无需用户提供真实音频文件，内存生成即满足测试需要；若后续要求验证真实语音识别内容，应另行提供原音频并新增独立用例。
 

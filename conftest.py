@@ -88,13 +88,14 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 与已知字段校验必须保留原始请求，不允许全局采样参数改变触发条件。
 # 厦门嘉恒 AGDC2-174 同样整模块豁免：参数校验及缓存内容块请求原样发送。
 # 武汉阿尔法 AGDC2-175 同样整模块豁免：协议校验、动态工具与媒体请求原样发送。
+# 唯元 AGDC2-169 同样整模块豁免：top_p、非法 thinking 与媒体 URL 原样发送。
 # 杭州耘擎智联 yqzl 套件（test_yqzl_agdc2_75.py）同样整模块豁免（用户
 # 口径 2026-11-23）：九章 kimi-k3 测试报告「实际请求参数」原样重放，
 # 不注入采样参数；报告用例变更自动适用。
 # API易 aiyi 套件（test_aiyi_agdc2_74.py）同样整模块豁免（用户口径
 # 2026-11-25）：minimax-h3 视频生成接口（multipart 异步任务）无采样
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -756,6 +757,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.jywl_agdc2_123)
         elif "test_whaf_" in item.nodeid:
             item.add_marker(pytest.mark.whaf_agdc2_175)
+        elif "test_weiy_agdc2_169" in item.nodeid:
+            item.add_marker(pytest.mark.weiy_agdc2_169)
         elif "test_weiy_" in item.nodeid:
             item.add_marker(pytest.mark.weiy_agdc2_141)
         elif "test_panh_" in item.nodeid:
@@ -952,6 +955,14 @@ def pytest_collection_modifyitems(config, items):
     if not whaf_explicit:
         items[:] = [i for i in items if "test_whaf_agdc2_175" not in i.nodeid]
 
+    # 唯元 AGDC2-169 独立套件默认排除：仅显式 marker/文件/节点执行；
+    # 与 test_weiy_agdc2_141 分开识别，避免共用 marker。
+    weiy169_explicit = "weiy_agdc2_169" in markexpr or any(
+        "test_weiy_agdc2_169" in str(a) for a in (config.args or [])
+    )
+    if not weiy169_explicit:
+        items[:] = [i for i in items if "test_weiy_agdc2_169" not in i.nodeid]
+
     # weiy 套件（test_weiy_agdc2_141.py）默认排除口径（用户指定
     # 2026-12-07，同 KT/jywl 套件双保险）：无显式点名时不收集——仅当
     # -m 表达式含 weiy_agdc2_141 或命令行显式指定该文件/节点时收集
@@ -1123,6 +1134,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "whaf_agdc2_175: WHAF类测试 - 武汉阿尔法 AGDC2-175 接口整改与复验 19 用例（不含缓存 TTL；Responses 动态工具三轮闭环、输出预算/Schema、Messages 停止序列、Chat 动态声明互斥、媒体输入及两项非门禁观测；专属 HTML+MD，不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "weiy_agdc2_169: W169类测试 - 唯元工单 AGDC2-169 参数与媒体 URL 整改核验 5 用例（Messages top_p=2 返回 200、非法 thinking.type 返回 400、Chat 三项视频 URL 返回 400；其余官 key 一致和告知项不添加；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2173,6 +2188,43 @@ def _generate_whaf175_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_weiy169_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """唯元 AGDC2-169 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_weiy_agdc2_169")
+        for r in ran
+    ):
+        return None
+    from tests.test_weiy_agdc2_169 import _WEIY169_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "weiy_agdc2_169_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_WEIY169_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.weiy_agdc2_169_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_weiy_reports(terminalreporter, config, cfg, chip_name,
                            model_name):
     """唯元 weiy 套件报告：导出全轮次请求录制 JSON 并生成 HTML + 汇总 MD。
@@ -2650,6 +2702,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"武汉阿尔法 AGDC2-175 套件报告生成失败: {e}")
 
+    weiy169_report = None
+    try:
+        weiy169_report = _generate_weiy169_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"唯元 AGDC2-169 套件报告生成失败: {e}")
+
     weiy_report = None
     try:
         weiy_report = _generate_weiy_reports(
@@ -2778,6 +2838,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "武汉阿尔法 AGDC2-175 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if weiy169_report:
+            html_path, md_path = weiy169_report
+            terminalreporter.write_sep(
+                "=", "唯元 AGDC2-169 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if weiy_report:
             html_path, md_path = weiy_report
             terminalreporter.write_sep("=", "唯元 weiy 套件测试报告已生成")
@@ -2819,7 +2885,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 or gjkj_151_report or xmjh174_report or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
-                or whaf175_report or weiy_report or panh_report or pioy_report):
+                or whaf175_report or weiy169_report or weiy_report
+                or panh_report or pioy_report):
             return
         # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/cyts_154/gjkj_151/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底

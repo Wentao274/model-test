@@ -4,7 +4,7 @@
 
 ---
 
-## 一、测试点总览（9 大类 × 156 个测试点）
+## 一、测试点总览（9 大类 × 160 个测试点）
 
 ### 分类概览
 
@@ -18,7 +18,7 @@
 | F. API 兼容性   | 7    | OpenAI 兼容（含 /v1/responses 新一代接口）、参数一致性     |
 | G. Chat Completions API 质量评估与回答相关性 | 13   | ChatCompletions API 生成质量、一致性、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | 11   | 多轮对话下历史思考的清除/保留、与 enable_thinking 的正交组合、reasoning_content 字段、多 assistant 边界、默认行为、行为级验证、last_user 边界、deployment 能力探测 |
-| K. 反馈问题验证 | 70   | 线上测试反馈的相关模型使用问题 |
+| K. 反馈问题验证 | 74   | 线上测试反馈的相关模型使用问题 |
 
 ---
 
@@ -261,6 +261,7 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K71 | Messages 非流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | 非流式输出应严格为 {"nested":{"n":42}}，n 为整数 42，根对象与 nested 均无额外字段 | 按随附脚本请求 /v1/messages：max_tokens=1024、stream=false、output_config.effort=low、format=json_schema，n integer+enum[42]，两层 required+additionalProperties=false；model 环境注入，其余参数不注入；断言 HTTP 200、json.loads 后精确对象相等、type(n) 严格为 int；KimiK31；仅登记 P1，不加优先级 marker | P1  |
 | K72 | Messages 流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | 流式聚合输出应与非流式一致，严格为 {"nested":{"n":42}}，n 为整数且无额外字段 | 与 K71 同原始请求，仅 stream=true、Accept=text/event-stream；按 text_delta 聚合，断言 HTTP 200、SSE Content-Type、message_stop、精确对象与整数类型；KimiK31；仅登记 P1，不加优先级 marker | P1  |
 | K73 | Responses apply_patch 应返回 custom_tool_call 而非普通正文（AGDC2-150） | apply_patch 应以 custom_tool_call 返回指定 call_id 和完整补丁 input，补丁不得出现在普通 output_text | 按随附脚本流式请求 /v1/responses：store=false、max_output_tokens=1536、reasoning.effort=low、apply_patch custom grammar；断言 HTTP 200、response.completed，同一项 type=custom_tool_call、name=apply_patch、call_id=apply_patch_0_c1aa7ce1、input.strip()==完整 PATCH，普通正文无补丁；补丁不执行；KimiK31；仅登记 P1，不加优先级 marker | P1  |
+| K74 | Responses input_audio 内容块应按官 key 返回 400（AGDC2-168） | Responses 携带完整 WAV input_audio 应返回 400，错误类型为 invalid_request_error，错误信息包含 unknown content part type: "input_audio"，不得按 200 静默剥离音频块 | 非流式原报告请求：input_text 原提示词 + input_audio(data=<WAV>, format=wav)、max_output_tokens=2048；内存生成 0.6 秒 16kHz 单声道 16-bit PCM WAV（19,244 字节、Base64 25,660 字符），不落文件；断言 HTTP 400、invalid_request_error 和官方内容块类型文案，200+NO_MEDIA 为缺陷复现；原始 request id=202612110813587296275528268d9d66g7sheur；KimiK31；仅登记 P1，不加优先级 marker | P1  |
 
 
 ---
@@ -298,7 +299,7 @@ K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 S2/S3/S4 历史被吞无从复述=多轮变体缺陷复现）；严格相等与
 reasoning_content 留观察。
 
-### P1（选测，67 项）
+### P1（选测，68 项）
 
 ```
 A6, A7, A9-A12              基础推理 6 项
@@ -309,7 +310,7 @@ E2, E5-E8                   稳定性 5 项
 F2, F5                      API 兼容 2 项
 G2, G3, G10, G11            Chat Completions API 质量评估 4 项
 H1, H2, H4, H5, H6, H7      clear_thinking 参数行为 6 项
-K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60, K64, K65, K66, K68, K69, K71, K72, K73   反馈问题验证 25 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察）/response_consistency 输入 Token 官基比对（渠道计数漂移，100 次串行）/短请求输入 Token 逐条官基比对（渠道计数漂移，12 条）/700K/1M 级超长上下文输入支持与实测标定/Responses developer 角色不支持返回 400 参数错误/非法 tool_choice.type 与指定函数思考开关矩阵/Messages JSON Schema 嵌套整数（非流式+流式）/Responses apply_patch custom_tool_call，按客户工单/经重要性重划 P1；K64/K65 于 2026-12-04 追加，K66 于 2026-12-07 追加，K68 于 2026-12-08 追加，K69 于 2026-12-08 追加，K71-K73 于 2026-12-10 追加（仅登记 P1，不添加 pytest 优先级 marker））
+K4, K8, K9, K15, K17, K19, K21, K26, K30, K31, K32, K35, K41, K43, K44, K56, K60, K64, K65, K66, K68, K69, K71, K72, K73, K74   反馈问题验证 26 项（frequency_penalty=-2 防御性钳制/required 工具调用/required 强制调用工具对齐官方/短输入缓存阈值/推理换行停止符生效/图片数超限拒绝/system 消息内嵌 tools 非标结构接受/工具 schema 负向前瞻正则兼容放行/responses 端点校验码输出与 token 计数核验/json_object 嵌套结构完整输出与预算回退核验/temperature 区间校验/关闭思考双路径拒绝/stop 空数组应正常响应（400 拒绝缺陷，chat 单协议）/responses 端点空 input 400 拒绝（对齐官方）/reasoning_effort="none" 应 400 拒绝（code 1210，message 对齐情况警告观察）/response_consistency 输入 Token 官基比对（渠道计数漂移，100 次串行）/短请求输入 Token 逐条官基比对（渠道计数漂移，12 条）/700K/1M 级超长上下文输入支持与实测标定/Responses developer 角色不支持返回 400 参数错误/非法 tool_choice.type 与指定函数思考开关矩阵/Messages JSON Schema 嵌套整数（非流式+流式）/Responses apply_patch custom_tool_call，按客户工单/经重要性重划 P1；K64/K65 于 2026-12-04 追加，K66 于 2026-12-07 追加，K68 于 2026-12-08 追加，K69 于 2026-12-08 追加，K71-K73 于 2026-12-10 追加（仅登记 P1，不添加 pytest 优先级 marker）；K74 于 2026-12-14 追加并沿用该登记方式）
 ```
 
 ### P2（低优，18 项）
