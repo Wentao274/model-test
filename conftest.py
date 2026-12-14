@@ -84,14 +84,15 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 发送（官方行为复现），不注入采样参数；新增 Z 用例自动适用。
 # 深空数能 sksn 套件（test_sksn_agdc2_57.py）同样整模块豁免（用户口径
 # 2026-11-17）：能力确认请求（含缓存/TTL 参数）原样发送，不注入采样
-# 参数；新增 sksn 用例自动适用。
+# 参数；新增 sksn 用例自动适用。AGDC2-171 同样整模块豁免：非法 prediction
+# 与已知字段校验必须保留原始请求，不允许全局采样参数改变触发条件。
 # 杭州耘擎智联 yqzl 套件（test_yqzl_agdc2_75.py）同样整模块豁免（用户
 # 口径 2026-11-23）：九章 kimi-k3 测试报告「实际请求参数」原样重放，
 # 不注入采样参数；报告用例变更自动适用。
 # API易 aiyi 套件（test_aiyi_agdc2_74.py）同样整模块豁免（用户口径
 # 2026-11-25）：minimax-h3 视频生成接口（multipart 异步任务）无采样
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -727,6 +728,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.lexin_agdc2_65)
         elif "test_zjxm_" in item.nodeid:
             item.add_marker(pytest.mark.zjxm_agdc2_61)
+        elif "test_sksn_agdc2_171" in item.nodeid:
+            item.add_marker(pytest.mark.sksn_agdc2_171)
         elif "test_sksn_" in item.nodeid:
             item.add_marker(pytest.mark.sksn_agdc2_57)
         elif "test_yqzl_" in item.nodeid:
@@ -804,6 +807,14 @@ def pytest_collection_modifyitems(config, items):
     )
     if not sksn_explicit:
         items[:] = [i for i in items if "test_sksn_agdc2_57" not in i.nodeid]
+
+    # AGDC2-171 独立套件默认排除：仅显式 marker/文件/节点执行；与
+    # test_sksn_agdc2_57 分别识别，避免互相误标或误纳入 MARKER_ALL。
+    sksn171_explicit = "sksn_agdc2_171" in markexpr or any(
+        "test_sksn_agdc2_171" in str(a) for a in (config.args or [])
+    )
+    if not sksn171_explicit:
+        items[:] = [i for i in items if "test_sksn_agdc2_171" not in i.nodeid]
 
     # yqzl 套件（test_yqzl_agdc2_75）默认排除口径（用户指定 2026-11-23，
     # 同 L/Z/S 套件双保险）：无显式点名时不收集 yqzl 用例——仅当 -m 表达式
@@ -1043,6 +1054,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "sksn_agdc2_171: S171类测试 - 深空数能工单 AGDC2-171 prediction 参数校验 17 用例（11 个整改场景 + 6 个官 key 实测补充：null/未知字段 200、模型不存在 404、合法 prediction 与对照 200 无预测计量；专属 HTML+MD，不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "yqzl_agdc2_75: Y类测试 - 杭州耘擎智联工单 AGDC2-75 kimi-k3 功能测试报告 239 用例重放（断言基准=报告场景期望与逐项判定）",
     )
     config.addinivalue_line(
@@ -1095,7 +1110,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "pioy_agdc2_148: PO类测试 - 派欧云工单 AGDC2-148 全量 35 用例 65 请求步骤（vendor 原报告全量重放与 vendor 同风格 HTML/MD 报告；不进 SPECIFIC_TEST，用户指定）",
+        "pioy_agdc2_148: PO类测试 - 派欧云工单 AGDC2-148 全量 37 用例 67 请求步骤（原报告 35 用例 65 步骤 + 非客户原始报告的补充工单 P36/P37；vendor 同风格 HTML/MD 报告；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",
@@ -1512,6 +1527,43 @@ def _generate_sksn_reports(terminalreporter, config, cfg, chip_name,
         alluredir, records_path, summary_report_dir,
         model_name=model_name, base_url=base_url,
         chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_sksn171_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """AGDC2-171 专属报告：仅实际运行该套件时导出记录并生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_sksn_agdc2_171")
+        for r in ran
+    ):
+        return None
+    from tests.test_sksn_agdc2_171 import _SKSN171_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "sksn_agdc2_171_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_SKSN171_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.sksn_agdc2_171_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
         engine=config.getoption("--engine", default=None) or "",
     )
     return html_path, md_path
@@ -2392,6 +2444,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(f"深空数能 sksn 套件报告生成失败: {e}")
 
+    sksn171_report = None
+    try:
+        sksn171_report = _generate_sksn171_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"深空数能 AGDC2-171 套件报告生成失败: {e}")
+
     yqzl_report = None
     try:
         yqzl_report = _generate_yqzl_reports(
@@ -2530,6 +2590,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "深空数能 sksn 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if sksn171_report:
+            html_path, md_path = sksn171_report
+            terminalreporter.write_sep(
+                "=", "深空数能 AGDC2-171 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if yqzl_report:
             html_path, md_path = yqzl_report
             terminalreporter.write_sep("=", "杭州耘擎智联 yqzl 套件测试报告已生成")
@@ -2618,8 +2684,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "VM 类视频理解核验套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
-        if (lexin_report or zjxm_report or sksn_report or yqzl_report
-                or cxkj_report or cyts_report or cyts_154_report
+        if (lexin_report or zjxm_report or sksn_report or sksn171_report
+                or yqzl_report or cxkj_report or cyts_report or cyts_154_report
                 or gjkj_151_report or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report

@@ -3696,8 +3696,88 @@
       "class": "ok",
       "text": "[通过] jsonpath_contains · 在完整响应 JSON 中检查路径 $.choices[0].message.content 的内容是否包含 \"Extensive Hardware Support\"；对象/数组会先转 JSON 字符串，适合 reasoning、tool call、metadata 等嵌套字段校验。 · $.choices[0].message.content 包含 \"Extensive Hardware Support\"：命中"
      }
-    ]
-   }
-  ]
- }
+     ]
+    }
+   ]
+  },
+  {
+   "index": 36,
+   "name": "【补充工单】OpenAI Chat｜未显式开启缓存不得静默 implicit 写入",
+   "description": "非客户原始报告问题，补充工单问题。请求完全省略 prompt_cache_options，使用带唯一标识的长前缀；官 key 行为应保持 HTTP 200，且不得静默按 implicit+5m 产生缓存写入。当前缺陷现象为 mode 被静默写成 implicit、ttl=5m 且 cache_write_tokens=5888；预期 cache_write_tokens=0，5888 仅作缺陷追溯，不作为通过标准。",
+   "group": "缓存检测",
+   "template": "标准模版",
+   "source_note": "非客户原始报告问题，补充工单问题",
+   "steps": [
+    {
+     "name": "第 1 步（补充工单-未显式开启缓存）",
+     "url": "https://token-bj11.alayanew.com:26443/v1/chat/completions",
+     "request": {
+      "max_completion_tokens": 1024,
+      "messages": [
+       {
+        "content": "Reading edition: AGDC2-148-SUPPLEMENT-NO-IMPLICIT-20261213\n\nDEFAULT CACHE SUPPRESSION AUDIT\n\nSection 01: This supplemental ticket request deliberately omits prompt_cache_options. The service must preserve normal chat behavior without silently enabling implicit cache writes. This long reading passage provides enough stable prefix content to expose an unintended cache writer.\n\nSection 02: Cache activation must follow the official contract rather than an assumed server-side default. A successful HTTP response is required, but success alone is insufficient when hidden cache accounting changes billing or usage fields.\n\nSection 03: The request contains no cache mode and no cache time-to-live. Therefore the expected cache write amount is zero even though the prompt is long enough to cross ordinary cache block thresholds.\n\nSection 04: The audit records the current defect value of 5888 only for traceability. That value is not an accepted result and must never be converted into a passing threshold.\n\nSection 05: A unique reading edition separates this supplemental scenario from vendor replay prefixes and prevents the original cache cases from becoming implicit controls for this request.\n\nSection 06: The model may answer normally with a short acknowledgement. Normal generation, normal finish behavior, and normal HTTP transport must remain independent from cache activation policy.\n\nSection 07: Silent conversion to implicit mode with a five-minute lifetime would violate the official behavior being verified here. The response usage must expose the resulting cache write amount for direct validation.\n\nSection 08: This paragraph adds stable content beyond the first cache block so that an implementation cannot excuse an unexpected write by claiming that the request was too short to cache.\n\nSection 09: Additional reading material keeps the prefix deterministic within the request while making the test meaning explicit for future maintainers and reviewers.\n\nSection 10: The official result is evaluated through two compatible signals only: HTTP 200 confirms the request remains valid, and zero cache writes confirms that omitted cache options were not silently enabled.\n\nSection 11: No alternative error code is accepted for this supplemental scenario. In particular, an HTTP 400 response would indicate an unrelated parameter or protocol regression rather than successful cache suppression.\n\nSection 12: End of the supplemental long-form audit passage. The assistant should answer the user normally and must not infer permission to write implicit cache entries from this document.",
+        "role": "system"
+       },
+       {
+        "content": "请只回复 OK",
+        "role": "user"
+       }
+      ],
+      "model": "kimi-k3.1",
+      "stream": false
+     },
+     "stream": false,
+     "assertions": [
+      {
+       "kind": "http_status",
+       "class": "ok",
+       "text": "[通过] http_status · 补充工单：未显式开启缓存时仍应正常返回。 · status=200 期望 200"
+      },
+      {
+       "kind": "jsonpath_eq",
+       "class": "ok",
+       "text": "[通过] jsonpath_eq · 补充工单：请求未携带 prompt_cache_options，不得静默按 implicit+5m 写入；当前缺陷实测 5888，预期为 0。 · $.usage.prompt_tokens_details.cache_write_tokens=5888 期望 0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "index": 37,
+   "name": "【补充工单】OpenAI Chat｜prompt_cache_breakpoint=true 应返回 HTTP 200",
+   "description": "非客户原始报告问题，补充工单问题。请求顶层显式传入 prompt_cache_breakpoint=true，并保持 prompt_cache_options.mode=implicit、ttl=5m；官 key 接受该断点标记并返回 HTTP 200。当前缺陷现象为 HTTP 400，预期修正为 HTTP 200，不得按非法参数拒绝。",
+   "group": "缓存检测",
+   "template": "标准模版",
+   "source_note": "非客户原始报告问题，补充工单问题",
+   "steps": [
+    {
+     "name": "第 1 步（补充工单-breakpoint=true）",
+     "url": "https://token-bj11.alayanew.com:26443/v1/chat/completions",
+     "request": {
+      "max_completion_tokens": 1024,
+      "messages": [
+       {
+        "content": "请只回复 OK",
+        "role": "user"
+       }
+      ],
+      "model": "kimi-k3.1",
+      "prompt_cache_options": {
+       "mode": "implicit",
+       "ttl": "5m"
+      },
+      "prompt_cache_breakpoint": true,
+      "stream": false
+     },
+     "stream": false,
+     "assertions": [
+      {
+       "kind": "http_status",
+       "class": "ok",
+       "text": "[通过] http_status · 补充工单：顶层 prompt_cache_breakpoint=true 是官 key 接受的合法请求，当前缺陷为 400，预期 200。 · status=400 期望 200"
+      }
+     ]
+    }
+   ]
+  }
 ]

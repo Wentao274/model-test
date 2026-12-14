@@ -239,6 +239,9 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 duration = _duration_ms(case)
                 input_t, output_t = _tokens(case)
                 rounds = case.get("rounds") or []
+                source_note = case.get("source_note") or ""
+                source_html = (f"　·　来源：{_esc(source_note)}"
+                               if source_note else "")
                 case_html.append(
                     "<details class='case'><summary>"
                     f"<span class='idx'>{case.get('index')}.</span>"
@@ -250,8 +253,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                     f"{'通过 · 通过率 100%' if ok else '未通过 · 通过率 0%'}</span>"
                     "<span class='action'>执行日志</span></summary>"
                     f"<p class='meta'>分组：{_esc(case.get('rule'))}　·　说明："
-                    f"{_esc(case.get('expect'))}　·　耗时：{duration}ms　·　"
-                    f"Token：输入 {input_t} · 输出 {output_t}</p>"
+                     f"{_esc(case.get('expect'))}　·　耗时：{duration}ms　·　"
+                     f"Token：输入 {input_t} · 输出 {output_t}{source_html}</p>"
                     + ("".join(_round_html(r, len(rounds) > 1) for r in rounds)
                        if rounds else _round_html(case, False))
                     + "</details>")
@@ -353,8 +356,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
             f"- 判定：{'通过 · 通过率 100%' if ok else '未通过 · 通过率 0%'}",
             f"- 耗时：{_duration_ms(case)}ms",
             f"- 说明：{case.get('expect')}",
-            "",
         ])
+        if case.get("source_note"):
+            lines.append(f"- 来源：{case['source_note']}")
+        lines.append("")
         rounds = case.get("rounds") or []
         fallback = not rounds and (case.get("status") is not None
                                    or case.get("resp_body") is not None)

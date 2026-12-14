@@ -1,10 +1,11 @@
-"""派欧云 AGDC2-148 全量 35 用例重放与官号一致性核验。
+"""派欧云 AGDC2-148 全量 37 用例重放与官号一致性核验。
 
-数据源 tests/data/pioy_agdc2_148_cases.json 由 vendor-report-kimi-k3.1-
-2026-12-07.html 结构化提取：35 用例、65 个请求步骤，保留原始请求体、
-流式标记、分组与断言（含 class=空的跳过断言）。本套件不是只回放失败
-4 例，而是全部执行；报告 CSS 与 template-group/case-group/details.case
-结构直接复刻 vendor HTML。
+数据源 tests/data/pioy_agdc2_148_cases.json 包含 vendor-report-kimi-k3.1-
+2026-12-07.html 结构化提取的 35 用例、65 个请求步骤，保留原始请求体、
+流式标记、分组与断言（含 class=空的跳过断言）；另含 P36/P37 两个
+非客户原始报告问题的补充工单场景，共 37 用例、67 个请求步骤。本套件
+不是只回放失败 4 例，而是全部执行；报告 CSS 与
+template-group/case-group/details.case 结构直接复刻 vendor HTML。
 
 执行器支持 http_status、jsonpath_eq/gt/gte/contains/exists/not_exists/
 not_empty/len_gt、finish_reason、usage_range、json_object、json_schema、
@@ -440,6 +441,7 @@ def _finish_case(case: Dict[str, Any], failures: List[str], test_logger,
         "template": case["template"],
         "group": case["group"],
         "index": case["index"],
+        "source_note": case.get("source_note", ""),
     })
     if failures:
         test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
