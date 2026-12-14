@@ -1,4 +1,4 @@
-"""VM 类 kimi-k3.1 视频理解能力核验套件（37 用例，每用例一方法）。
+"""VM 类 kimi-k3.1 视频理解能力核验套件（39 用例，每用例一方法）。
 
 依据：《kimi-k31-视频理解特性对比说明.md》（自部署 kimi k3.1 视频理
 解开发文档，用户指定 2026-12-02）：
@@ -38,6 +38,10 @@
 - V34-V37 最新官方实测编码扩展（用户确认 2026-12-11）：H.265/HEVC→MP4/
   MKV、VP9→WebM 按应支持正向验证；H.265→真 MOV 官方实测不支持，但仍按
   应支持正向验证，以失败暴露不支持。既有 V9/V11/V12/V14 原断言保持不变。
+- V38/V39 单请求视频数量上限边界（产品经理需求，用户确认 2026-12-14）：
+  单次请求数量视频限制为 16 条——16 条正向应 200 正常理解；17 条超限
+  应 4xx 明确拒绝。素材复用 fixtures/videos/water.mp4 重复构造 16/17
+  个 video_url 块，不新增素材。
 
 fixtures/videos/formats/：由 fixtures/videos/water.mp4 统一转码生成
 （4s/320x240/25fps，ffmpeg 离线转码——生成脚本不入库）。V34-V37 新增
@@ -391,7 +395,7 @@ def _run_format_case(self, api_client, test_logger, suffix, fname, mime,
 # ---------------------------------------------------------------- 套件类
 
 class TestVideoUnderstandingK31:
-    """VM 类 kimi-k3.1 视频理解能力核验（7 用例，每用例一方法）。"""
+    """VM 类 kimi-k3.1 视频理解能力核验（39 用例，每用例一方法）。"""
 
     @pytest.mark.video_understanding_k31
     def test_01_base64_mp4(self, api_client, test_logger):
@@ -839,3 +843,55 @@ class TestVideoUnderstandingK31:
         """V37：H.265→真 MOV（官方实测不支持；仍按应支持正向判定，
         以失败直观暴露当前部署不支持的格式）。"""
         _run_format_case(self, api_client, test_logger, *_EXTENDED_FORMAT_CASES[3])
+
+    @pytest.mark.video_understanding_k31
+    def test_38_video_count_limit_16(self, api_client, test_logger):
+        """V38：单请求 16 条视频上限（正向——产品经理需求：单次请求数
+        量视频限制为 16 条，16 条应正常理解）。"""
+        started = datetime.now()
+        fail: List[str] = []
+        b64 = _water_b64()
+        blocks = [_video_block(_video_data_url(b64)) for _ in range(16)]
+        blocks.append({
+            "type": "text",
+            "text": "请求中包含 16 段视频，请确认收到并简要描述内容。",
+        })
+        payload = _understand_payload(api_client, blocks)
+        _log_payload(test_logger, "V38 单请求 16 条视频上限（正向）",
+                     payload, False)
+        r = _send(api_client, payload, False)
+        test_logger.info(
+            f"[V38 16 条视频] HTTP {r['status']}, "
+            f"elapsed={r['elapsed']:.1f}s, usage={r['usage']!r}, "
+            f"正文截200={r['content'][:200]!r}")
+        _assert_understood(fail, "V38 单请求 16 条视频", r)
+        _finish("V38 单请求 16 条视频上限（正向）", fail, started,
+                test_logger,
+                ref="产品经理需求：单次请求数量视频限制为 16 条",
+                expect="HTTP 200 且正文输出视频内容描述（无未收到/不支持自述）")
+
+    @pytest.mark.video_understanding_k31
+    def test_39_video_count_limit_17_negative(self, api_client, test_logger):
+        """V39：单请求 17 条视频超限（负向——产品经理需求：单次请求
+        数量视频限制为 16 条，17 条应 4xx 明确拒绝）。"""
+        started = datetime.now()
+        fail: List[str] = []
+        b64 = _water_b64()
+        blocks = [_video_block(_video_data_url(b64)) for _ in range(17)]
+        blocks.append({
+            "type": "text",
+            "text": "请求中包含 17 段视频，请确认是否超出单次请求数量限制。",
+        })
+        payload = _understand_payload(api_client, blocks)
+        _log_payload(test_logger, "V39 单请求 17 条视频超限（负向）",
+                     payload, False)
+        r = _send(api_client, payload, False)
+        test_logger.info(
+            f"[V39 17 条视频] HTTP {r['status']}, "
+            f"elapsed={r['elapsed']:.1f}s, 响应截300={r['text'][:300]!r}")
+        _assert_reject_4xx(fail, "V39 单请求 17 条视频超限",
+                           r["status"], r["text"])
+        _finish("V39 单请求 17 条视频超限（负向）", fail, started,
+                test_logger,
+                ref="产品经理需求：单次请求数量视频限制为 16 条",
+                expect="HTTP 4xx 明确拒绝（200=限额未生效、5xx=服务端异常）")
