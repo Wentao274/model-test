@@ -86,13 +86,14 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 2026-11-17）：能力确认请求（含缓存/TTL 参数）原样发送，不注入采样
 # 参数；新增 sksn 用例自动适用。AGDC2-171 同样整模块豁免：非法 prediction
 # 与已知字段校验必须保留原始请求，不允许全局采样参数改变触发条件。
+# 厦门嘉恒 AGDC2-174 同样整模块豁免：参数校验及缓存内容块请求原样发送。
 # 杭州耘擎智联 yqzl 套件（test_yqzl_agdc2_75.py）同样整模块豁免（用户
 # 口径 2026-11-23）：九章 kimi-k3 测试报告「实际请求参数」原样重放，
 # 不注入采样参数；报告用例变更自动适用。
 # API易 aiyi 套件（test_aiyi_agdc2_74.py）同样整模块豁免（用户口径
 # 2026-11-25）：minimax-h3 视频生成接口（multipart 异步任务）无采样
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -758,6 +759,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.panh_agdc2_143)
         elif "test_pioy_" in item.nodeid:
             item.add_marker(pytest.mark.pioy_agdc2_148)
+        elif "test_xmjh_" in item.nodeid:
+            item.add_marker(pytest.mark.xmjh_agdc2_174)
         elif "test_xgyj_" in item.nodeid:
             item.add_marker(pytest.mark.xgyj_agdc2_140)
         elif "test_shsh_" in item.nodeid:
@@ -972,6 +975,13 @@ def pytest_collection_modifyitems(config, items):
     if not pioy_explicit:
         items[:] = [i for i in items if "test_pioy_agdc2_148" not in i.nodeid]
 
+    # 厦门嘉恒 AGDC2-174 独立套件默认排除：仅显式 marker/文件/节点执行。
+    xmjh_explicit = "xmjh_agdc2_174" in markexpr or any(
+        "test_xmjh_agdc2_174" in str(a) for a in (config.args or [])
+    )
+    if not xmjh_explicit:
+        items[:] = [i for i in items if "test_xmjh_agdc2_174" not in i.nodeid]
+
     # xgyj 套件（test_xgyj_agdc2_140.py）默认排除：仅当 -m 表达式含
     # xgyj_agdc2_140 或命令行显式指定该文件/节点时收集（Jenkins 勾选
     # MARKER_XGYJ_AGDC2_140、本地 -m xgyj_agdc2_140/指定路径均属显式；
@@ -1111,6 +1121,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "pioy_agdc2_148: PO类测试 - 派欧云工单 AGDC2-148 全量 37 用例 67 请求步骤（原报告 35 用例 65 步骤 + 非客户原始报告的补充工单 P36/P37；vendor 同风格 HTML/MD 报告；不进 SPECIFIC_TEST，用户指定）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "xmjh_agdc2_174: XMJH类测试 - 厦门嘉恒 AGDC2-174 参数校验与缓存 TTL 兼容性核验 5 用例（thinking.keep/prediction.type/text.format/background 均 400+官方错误类型与文案；Messages ttl=1h 按官方计入 5m 并立即命中；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1858,6 +1872,43 @@ def _generate_gjkj_agdc2_151_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_xmjh174_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """厦门嘉恒 AGDC2-174 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_xmjh_agdc2_174")
+        for r in ran
+    ):
+        return None
+    from tests.test_xmjh_agdc2_174 import _XMJH174_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "xmjh_agdc2_174_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_XMJH174_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.xmjh_agdc2_174_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_xgyj_reports(terminalreporter, config, cfg, chip_name,
                            model_name):
     """香港云杰 xgyj 套件报告：导出录制 JSON 并生成 HTML + 汇总 MD。
@@ -2497,6 +2548,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"共济科技 AGDC2-151 套件报告生成失败: {e}")
 
+    xmjh174_report = None
+    try:
+        xmjh174_report = _generate_xmjh174_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"厦门嘉恒 AGDC2-174 套件报告生成失败: {e}")
+
     xgyj_report = None
     try:
         xgyj_report = _generate_xgyj_reports(
@@ -2623,6 +2682,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "共济科技 AGDC2-151 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if xmjh174_report:
+            html_path, md_path = xmjh174_report
+            terminalreporter.write_sep(
+                "=", "厦门嘉恒 AGDC2-174 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if xgyj_report:
             html_path, md_path = xgyj_report
             terminalreporter.write_sep("=", "香港云杰 xgyj 套件测试报告已生成")
@@ -2686,7 +2751,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
                 or yqzl_report or cxkj_report or cyts_report or cyts_154_report
-                or gjkj_151_report or xgyj_report or shsh_report
+                or gjkj_151_report or xmjh174_report or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
                 or weiy_report or panh_report or pioy_report):
