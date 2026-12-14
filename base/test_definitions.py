@@ -2153,7 +2153,7 @@ TEST_CATEGORIES = {
             ),
             (
                 "K57",
-                "Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项 1）",
+                "Messages 协议 usage 思考 Token 计数上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，四场景，AGDC2-88 失败项 1）",
                 "客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages 协议"
                 "（/anthropic/v1/messages）非流式请求思考实际发生（响应含 thinking 块），"
                 "但 usage 中没有任何思考 Token 统计字段（缺 output_tokens_details."
@@ -2167,13 +2167,14 @@ TEST_CATEGORIES = {
                 "reasoning ≤ completion，不重复计费）；④ 已确认没有思考 token 时返回整"
                 "数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也不能按思考文本长"
                 "度估算。Messages 腿按 Anthropic 字段 output_tokens_details.thinking_"
-                "tokens 落地验证。5 场景软收集（用户确认 2026-11-30；S1 工单原样非流式"
-                "——max_tokens=2048+「只回复：协议兼容测试通过」；S2 关闭思考 thinking="
-                "{\"type\":\"disabled\"}——约定 4 应返回整数 0 且 content 无 thinking 块；"
-                "S3 输出长度截断 max_tokens=256——约定 3 子集 0≤thinking_tokens≤output_"
-                "tokens；S4 单工具强制调用——工具轮次思考计数 > 0；S5 流式正常思考——最"
-                "终 usage 帧 thinking_tokens > 0，约定 2 同构「不能仅中间帧有值、最终帧"
-                "丢失」）；断言 HTTP 200+thinking_tokens 存在为整数+语义分场景；软收集末"
+                "tokens 落地验证。4 场景软收集（用户确认 2026-11-30；2026-12-14 按当前"
+                "设计移除指定工具+思考同开场景——客户原始文档无此要求；S1 工单原样非流"
+                "式——max_tokens=2048+「只回复：协议兼容测试通过」；S2 关闭思考 "
+                "thinking={\"type\":\"disabled\"}——约定 4 应返回整数 0 且 content 无 "
+                "thinking 块；S3 输出长度截断 max_tokens=256——约定 3 子集 0≤thinking_"
+                "tokens≤output_tokens；S4 流式正常思考——最终 usage 帧 thinking_tokens "
+                "> 0，约定 2 同构「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+"
+                "thinking_tokens 存在为整数+语义分场景；软收集末"
                 "尾汇总断言任一失败即 FAIL。model 环境注入；seed/temperature 未指定不注"
                 "入。anthropic 单协议；KimiK31（模型 kimi-k3.1）。无新增数据文件",
                 "messages_thinking_token_reported_agdc2_88",
@@ -2246,8 +2247,8 @@ TEST_CATEGORIES = {
             ),
             (
                 "K61",
-                "/v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，AGDC2-88 失败项 1 chat 腿）",
-                "开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未通；K57 为同约定 Messages 腿，本用例按约定原文落地 chat 腿——字段名差异：约定点名 usage.completion_tokens_details.reasoning_tokens，断言仅认该字段，其他拼写仅观察留证）：①非流式在最终 JSON 的 usage.completion_tokens_details.reasoning_tokens 返回本次请求的累计思考 token 数；②流式 stream_options.include_usage=true 时，在 [DONE] 前最终 usage 帧返回同样的累计计数——不能仅中间帧有值、最终帧丢失；③reasoning_tokens 是 completion_tokens 的子集，不额外累加到输出总数或重复计费（0≤reasoning_tokens≤completion_tokens）；④已确认没有思考 token 时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也不能按思考文本长度估算。判定标准：思考实际发生时明细字段缺失也判不通过。5 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射，流式+非流式）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数，官方默认思考；约定 1，断言字段存在为整数>0 且 ≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计数>0——tool_calls 缺失仅观察留证）；S5 流式正常思考（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段为整数>0 且 ≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入（S2 temperature=0.6 为思考开关契约值非采样参数）；预期当前 FAIL（明细缺失——缺陷复现），nexus/router 打通后转 PASS。chat 单协议；KimiK3+KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标先例）。无新增数据文件",
+                "/v1/chat/completions 思考 Token 计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens 明细缺失缺陷，四场景，AGDC2-88 失败项 1 chat 腿）",
+                "开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未通；K57 为同约定 Messages 腿，本用例按约定原文落地 chat 腿——字段名差异：约定点名 usage.completion_tokens_details.reasoning_tokens，断言仅认该字段，其他拼写仅观察留证）：①非流式在最终 JSON 的 usage.completion_tokens_details.reasoning_tokens 返回本次请求的累计思考 token 数；②流式 stream_options.include_usage=true 时，在 [DONE] 前最终 usage 帧返回同样的累计计数——不能仅中间帧有值、最终帧丢失；③reasoning_tokens 是 completion_tokens 的子集，不额外累加到输出总数或重复计费（0≤reasoning_tokens≤completion_tokens）；④已确认没有思考 token 时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也不能按思考文本长度估算。判定标准：思考实际发生时明细字段缺失也判不通过。4 场景软收集（用户确认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射，流式+非流式；2026-12-14 按当前设计移除指定工具+思考同开场景——客户原始文档无此要求）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼容测试通过」——不传思考参数，官方默认思考；约定 1，断言字段存在为整数>0 且 ≤completion_tokens）；S2 关闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_tokens，任意 finish 形态）；S4 流式正常思考（stream=true+stream_options.include_usage=true——约定 2 断言 [DONE] 前最终 usage 帧含字段为整数>0 且 ≤completion_tokens，仅中间帧有值最终帧丢失即 FAIL）；软收集末尾汇总断言任一失败即 FAIL；model 环境注入；seed 未指定不注入（S2 temperature=0.6 为思考开关契约值非采样参数）；2026-12-14 复测：S1-S3 与流式场景均通过（原指定工具+思考同开场景已移除——当前设计应 400，不计思考计数缺陷）；计数缺失仍按缺陷判 FAIL。chat 单协议；KimiK3+KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标先例）。无新增数据文件",
                 "chat_thinking_token_reported_agdc2_88",
                 "P0",
                 "验证 /v1/chat/completions 流式与非流式响应的思考 token 计数上报：非流式 usage 明细字段与流式 [DONE] 前最终 usage 帧均应返回累计思考 token 数（子集关系成立、关闭思考返回整数 0）",

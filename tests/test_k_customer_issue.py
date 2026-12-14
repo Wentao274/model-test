@@ -1296,7 +1296,7 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   环境注入；其余未含不注入。KimiK3。无新增数据文件。（不进
   smoke 集：新用例首跑观察期；3 请求）
 - K57: Messages 协议 usage 思考 Token 计数上报核验（thinking
-  块存在但 thinking_tokens 缺失缺陷，五场景，AGDC2-88 失败项
+  块存在但 thinking_tokens 缺失缺陷，四场景，AGDC2-88 失败项
   1） [P0]
   客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：
   Messages 非流式请求思考实际发生（响应含 thinking 块），但
@@ -1306,18 +1306,18 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   router 未通）：非流式最终 JSON 须返回累计思考 token；流式
   最终 usage 帧同；reasoning 为 completion 子集；无思考返回
   整数 0 不得假 0/不得按文本估算。Messages 腿按 Anthropic 字
-  段 output_tokens_details.thinking_tokens 落地验证。5 场景软
-  收集（用户确认 2026-11-30）：S1 工单原样非流式（只回复：
-  协议兼容测试通过，max_tokens=2048——缺陷复现点）；S2 关闭
-  思考（thinking disabled——约定 4 应返回整数 0）；S3 输出长
-  度截断（max_tokens=256——约定 3 子集 0≤tt≤output_tokens）；
-  S4 工具调用（单工具强制——工具轮次思考计数 > 0）；S5 流式
-  正常思考（最终 usage 帧 thinking_tokens > 0——约定 2 同构
-  「不能仅中间帧有值、最终帧丢失」）；断言 HTTP 200+thinking_
-  tokens 存在为整数+语义分场景（正常/工具/流式 >0、关闭=0、
-  截断子集）；软收集末尾汇总断言任一失败即 FAIL。KimiK31
-  （kimi-k3.1）。无新增数据文件。（不进 smoke 集：新用例首
-  跑观察期；5 请求）
+  段 output_tokens_details.thinking_tokens 落地验证。4 场景软
+  收集（用户确认 2026-11-30；2026-12-14 按当前设计移除指定
+  工具+思考同开场景——客户原始文档无此要求）：S1 工单原样
+  非流式（只回复：协议兼容测试通过，max_tokens=2048——缺
+  陷复现点）；S2 关闭思考（thinking disabled——约定 4 应返
+  回整数 0）；S3 输出长度截断（max_tokens=256——约定 3 子
+  集 0≤tt≤output_tokens）；S4 流式正常思考（最终 usage 帧
+  thinking_tokens > 0——约定 2 同构「不能仅中间帧有值、最
+  终帧丢失」）；断言 HTTP 200+thinking_tokens 存在为整数+语
+  义分场景（正常/流式 >0、关闭=0、截断子集）；软收集末尾汇
+  总断言任一失败即 FAIL。KimiK31（kimi-k3.1）。无新增数据
+  文件。（不进 smoke 集：新用例首跑观察期；4 请求）
 - K58: /v1/responses 流式 TTL 缓存写入响应头核验（响应头缺
   失 Msh-Usage-Cache-Write-Tokens-5m/1h 缺陷，AGDC2-88 失败项
   2） [P0]
@@ -1377,7 +1377,7 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   避免 kimi-k3.1 子串误判）。KimiK31（kimi-k3.1）。无新增数
   据文件。（不进 smoke 集：新用例首跑观察期；1 请求）
 - K61: /v1/chat/completions 思考 Token 计数上报核验（流式最终
-  usage 帧与非流式 reasoning_tokens 明细缺失缺陷，五场景，
+  usage 帧与非流式 reasoning_tokens 明细缺失缺陷，四场景，
   AGDC2-88 失败项 1 chat 腿） [P0]
   开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未通；
   K57 为同约定 Messages 腿，本用例按约定原文落地 chat 腿）：①非
@@ -1390,24 +1390,26 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   时返回整数 0；无法计量时省略字段，不能用默认 0 冒充已测量，也
   不能按思考文本长度估算。判定标准：思考实际发生时明细字段缺失
   也判不通过；断言仅认约定点名字段 completion_tokens_details.
-  reasoning_tokens（其他拼写仅观察留证）。5 场景软收集（用户确
+  reasoning_tokens（其他拼写仅观察留证）。4 场景软收集（用户确
   认 2026-12-02；与 K57 场景框架同构、按 chat 参数面映射，流式+
-  非流式）：S1 非流式正常思考（max_tokens=2048+「只回复：协议兼
-  容测试通过」——不传思考参数，官方默认思考；约定 1，断言字段存
-  在为整数>0 且 ≤ completion_tokens）；S2 关闭思考（thinking
-  disabled+temperature=0.6 关思考档唯一合法温度——K5/K47 契约；
-  约定 4 断言字段存在且==0 且无思考文本）；S3 输出长度截断
-  （max_tokens=256——约定 3 断言 0≤reasoning_tokens≤completion_
-  tokens，任意 finish 形态）；S4 单工具强制调用（工具轮次思考计
-  数>0——tool_calls 缺失仅观察留证）；S5 流式正常思考（stream=
-  true+stream_options.include_usage=true——约定 2 断言 [DONE] 前
-  最终 usage 帧含字段为整数>0 且 ≤ completion_tokens，仅中间帧有
-  值最终帧丢失即 FAIL）；软收集末尾汇总断言任一失败即 FAIL。
-  model 环境注入；seed 未指定不注入；S2 temperature=0.6 为思考开
-  关契约值非采样参数（K5 先例）。预期当前 FAIL（明细缺失——缺陷
-  复现），nexus/router 打通后转 PASS。chat 单协议；KimiK3+
-  KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标先例）。
-  无新增数据文件。（不进 smoke 集：新用例首跑观察期；5 请求）
+  非流式；2026-12-14 按当前设计移除指定工具+思考同开场景——客
+  户原始文档无此要求）：S1 非流式正常思考（max_tokens=2048+
+  「只回复：协议兼容测试通过」——不传思考参数，官方默认思考；
+  约定 1，断言字段存在为整数>0 且 ≤ completion_tokens）；S2 关
+  闭思考（thinking disabled+temperature=0.6 关思考档唯一合法温
+  度——K5/K47 契约；约定 4 断言字段存在且==0 且无思考文本）；
+  S3 输出长度截断（max_tokens=256——约定 3 断言 0≤reasoning_
+  tokens≤completion_tokens，任意 finish 形态）；S4 流式正常思考
+  （stream=true+stream_options.include_usage=true——约定 2 断言
+  [DONE] 前最终 usage 帧含字段为整数>0 且 ≤ completion_tokens，
+  仅中间帧有值最终帧丢失即 FAIL）；软收集末尾汇总断言任一失败即
+  FAIL。model 环境注入；seed 未指定不注入；S2 temperature=0.6
+  为思考开关契约值非采样参数（K5 先例）。2026-12-14 复测：S1-S3
+  与流式场景均通过（原指定工具+思考同开场景已移除——当前设计应
+  400，不计思考计数缺陷）；计数缺失仍按缺陷判 FAIL。chat 单协议；
+  KimiK3+KimiK31 双标记（用户口径「K3/K3.1」均核查——K49 双标
+  先例）。无新增数据文件。（不进 smoke 集：新用例首跑观察期；
+  4 请求）
 - K62: stop 空数组应被接受核验（三协议 chat/messages/responses，
   400 拒绝缺陷，AGDC2-121） [P0]
   客户问题（工单 AGDC2-121 · 九天智算）：请求带 stop 空数组时报
@@ -17576,7 +17578,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
     ):
         """K57 [P0]: 客户问题 - Messages 协议 usage 思考 Token 计数
         上报核验（thinking 块存在但 thinking_tokens 缺失缺陷，
-        正常/关闭/截断/工具/流式五场景，AGDC2-88 失败项 1）
+        正常/关闭/截断/流式四场景，AGDC2-88 失败项 1）
 
         客户问题（工单 AGDC2-88 · 共济科技，2026-11-24 复测）：Messages
         协议（/anthropic/v1/messages）非流式请求思考实际发生（响应含
@@ -17600,8 +17602,9 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         段 output_tokens_details.thinking_tokens 落地验证（字段名
         差异：chat 腿 reasoning_tokens 约定原文）。
 
-        请求构造（用户确认 2026-11-30，五场景软收集；S1 工单原样，
-        S2-S5 按约定 4 形态+流式最终帧扩展）：
+        请求构造（用户确认 2026-11-30，四场景软收集；S1 工单原样，
+        S2-S4 按约定 4 形态+流式最终帧扩展；2026-12-14 按当前设计
+        移除指定工具+思考同开场景——客户原始文档无此要求）：
         - S1 工单原样非流式：{"model": 环境, "max_tokens": 2048,
           "messages": [{"role": "user", "content": "只回复：协议兼容
           测试通过"}]}——缺陷复现点
@@ -17609,8 +17612,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
           已确认没有思考 token 时返回整数 0
         - S3 输出长度截断：S1 但 max_tokens=256——约定 3：截断形
           态下子集关系仍须成立
-        - S4 工具调用：单工具强制调用——工具轮次思考计数 > 0
-        - S5 流式正常思考：S1+stream=true——约定 2 同构：最终
+        - S4 流式正常思考：S1+stream=true——约定 2 同构：最终
           usage 帧须含 thinking_tokens > 0（不能仅中间帧有值）
         请求体除 S1 工单原样外均为在 S1 基础上的约定形态参数变
         体；model 环境注入；seed/temperature 未指定不注入。
@@ -17621,20 +17623,20 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         2. 断言2（核心）：usage.output_tokens_details.thinking_
            tokens 存在且为整数（缺失=缺陷复现——判定标准「缺失
            也判不通过」）
-        3. 断言3（语义）：S1/S4/S5（正常/工具/流式）thinking_
+        3. 断言3（语义）：S1/S4（正常/流式）thinking_
            tokens > 0；S2（关闭思考）thinking_tokens == 0 且
            content 无 thinking 块；S3（截断）0 ≤ thinking_tokens ≤
            output_tokens（子集关系——约定 3，任意 finish 形态）
         观察（不计判据）：output_tokens、usage 全量键、finish 值、
-        S5 中间帧/最终帧 usage 差异。anthropic 单协议；KimiK31
+        S4 中间帧/最终帧 usage 差异。anthropic 单协议；KimiK31
         （模型 kimi-k3.1——用户指定）。无新增数据文件。（不进
-        smoke 集：新用例首跑观察期；5 请求）
+        smoke 集：新用例首跑观察期；4 请求）
         """
         test_logger.info(
             "=== 测试开始: 客户问题 - Messages 协议 usage 思考 "
             "Token 计数上报核验（工单 AGDC2-88 失败项 1：thinking "
-            "块存在但 thinking_tokens 缺失；正常/关闭/截断/工具/流"
-            "式五场景软收集末尾汇总断言）==="
+            "块存在但 thinking_tokens 缺失；正常/关闭/截断/流式四"
+            "场景软收集末尾汇总断言）==="
         )
 
         K57_ANTHROPIC_VERSION = "2023-06-01"
@@ -17830,43 +17832,8 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                         f" 不满足 0 ≤ tt ≤ output_tokens={ot3}（违反"
                         f"子集关系——约定 3）")
 
-        # ---- S4 工具调用（工具轮次思考计数 > 0）----
-        k57_tool = {
-            "name": "get_weather",
-            "description": "查询指定城市天气",
-            "input_schema": {
-                "type": "object",
-                "properties": {"city": {"type": "string"}},
-                "required": ["city"],
-            },
-        }
+        # ---- S4 流式正常思考（约定 2 同构：最终 usage 帧）----
         payload4: Dict[str, Any] = {
-            "model": api_client.model_name,
-            "max_tokens": 2048,
-            "messages": [
-                {"role": "user", "content": "调用工具查询北京天气，只调用一次"}
-            ],
-            "tools": [k57_tool],
-            "tool_choice": {"type": "tool", "name": "get_weather"},
-        }
-        TestLogger.log_request(test_logger, payload4["messages"], {
-            "endpoint": "/anthropic/v1/messages", "stream": False,
-            "tools": "单工具强制调用", "scene": "S4 工具调用"})
-        r4 = _k57_send(payload4, False)
-        test_logger.info(
-            f"[S4 工具调用] HTTP {r4['status']}, usage={r4['usage']!r}, "
-            f"块序列={r4['block_types']!r}")
-        if _k57_check_common("S4 工具调用", r4):
-            _k57_check_tt_positive("S4 工具调用", r4, r4["usage"])
-            if not r4.get("tool_use") and "tool_use" not in r4["block_types"]:
-                # tool_use 缺失仅观察不判——本用例判据为思考计数上
-                # 报；强制调用未生效属工具支持域（K50 域）留证复核
-                test_logger.info(
-                    "[S4 工具调用] 观察: 强制工具调用未返回 tool_use"
-                    " 块（不计判据——留证复核）")
-
-        # ---- S5 流式正常思考（约定 2 同构：最终 usage 帧）----
-        payload5: Dict[str, Any] = {
             "model": api_client.model_name,
             "max_tokens": 2048,
             "messages": K57_BASE_MESSAGES,
@@ -17874,21 +17841,21 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         }
         TestLogger.log_request(test_logger, K57_BASE_MESSAGES, {
             "endpoint": "/anthropic/v1/messages", "stream": True,
-            "scene": "S5 流式正常思考（最终帧——约定 2 同构）"})
-        r5 = _k57_send(payload5, True)
+            "scene": "S4 流式正常思考（最终帧——约定 2 同构）"})
+        r4 = _k57_send(payload4, True)
         test_logger.info(
-            f"[S5 流式] HTTP {r5['status']}, 合并usage={r5['usage']!r}, "
-            f"最终帧usage={r5['final_usage_frame']!r}")
-        if _k57_check_common("S5 流式", r5):
-            final_frame = r5["final_usage_frame"] or {}
-            tt5 = _k57_tt(final_frame)
-            if not (isinstance(tt5, int) and tt5 > 0):
+            f"[S4 流式] HTTP {r4['status']}, 合并usage={r4['usage']!r}, "
+            f"最终帧usage={r4['final_usage_frame']!r}")
+        if _k57_check_common("S4 流式", r4):
+            final_frame = r4["final_usage_frame"] or {}
+            tt4 = _k57_tt(final_frame)
+            if not (isinstance(tt4, int) and tt4 > 0):
                 k57_failures.append(
-                    "[S5 流式] 断言2失败（核心）: 最终 usage 帧 "
-                    f"thinking_tokens={tt5!r}（应 > 0——缺陷复现："
+                    "[S4 流式] 断言2失败（核心）: 最终 usage 帧 "
+                    f"thinking_tokens={tt4!r}（应 > 0——缺陷复现："
                     f"最终帧思考计数缺失，约定 2「不能仅中间帧有值、"
                     f"最终帧丢失」），最终帧={final_frame!r}，合并"
-                    f"usage={r5['usage']!r}")
+                    f"usage={r4['usage']!r}")
 
         # 末尾汇总断言（用户确认 2026-11-30）：任一场景断言失败即
         # 用例 FAIL
@@ -17904,9 +17871,9 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             + "\n".join(f"  - {item}" for item in k57_failures)
         )
         test_logger.info(
-            "客户问题整改验证通过: Messages 协议五场景 usage 思考 "
-            "Token 计数均正确上报（正常/工具/流式 >0、关闭=0、截断"
-            "子集成立、流式最终帧不缺）——思考计数缺失缺陷未复现"
+            "客户问题整改验证通过: Messages 协议四场景 usage 思考 "
+            "Token 计数均正确上报（正常/流式 >0、关闭=0、截断子集成"
+            "立、流式最终帧不缺）——思考计数缺失缺陷未复现"
         )
 
     @pytest.mark.k_customer_issue
@@ -18478,7 +18445,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
     ):
         """K61 [P0]: 客户问题 - /v1/chat/completions 思考 Token
         计数上报核验（流式最终 usage 帧与非流式 reasoning_tokens
-        明细缺失缺陷，正常/关闭/截断/工具/流式五场景，AGDC2-88
+        明细缺失缺陷，正常/关闭/截断/流式四场景，AGDC2-88
         失败项 1 chat 腿）
 
         开发约定（工单 AGDC2-88 · 共济科技；nexus 已通/router 未
@@ -18499,8 +18466,9 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         判定标准：思考实际发生时明细字段缺失也判不通过（K57 同
         口径）。
 
-        请求构造（用户确认 2026-12-02，五场景软收集；S1-S5 与
-        K57 场景框架同构、按 chat 参数面映射）：
+        请求构造（用户确认 2026-12-02，四场景软收集；S1-S4 与
+        K57 场景框架同构、按 chat 参数面映射；2026-12-14 按当前
+        设计移除指定工具+思考同开场景——客户原始文档无此要求）：
         - S1 非流式正常思考：{"model": 环境, "max_tokens": 2048,
           "messages": [{"role": "user", "content": "只回复：协议
           兼容测试通过"}]}——不传思考参数（K3/K3.1 官方默认思
@@ -18510,9 +18478,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
           约）——约定 4：返回整数 0
         - S3 输出长度截断：S1 但 max_tokens=256——约定 3：截断
           形态下子集关系仍须成立
-        - S4 工具调用：单工具强制调用（chat tools+tool_choice）
-          ——工具轮次思考计数 > 0
-        - S5 流式正常思考：S1+stream=true+stream_options=
+        - S4 流式正常思考：S1+stream=true+stream_options=
           {"include_usage": true}——约定 2：[DONE] 前最终 usage
           帧返回累计计数（仅中间帧有值、最终帧丢失即 FAIL）
         model 环境注入；seed 未指定不注入；S2 temperature=0.6 为
@@ -18521,27 +18487,27 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         每场景断言（软收集末尾汇总断言——任一断言失败即用例
         FAIL）：
         1. 断言1：HTTP 200
-        2. 断言2（核心）：usage（S5 为 [DONE] 前最终 usage 帧）
+        2. 断言2（核心）：usage（S4 为 [DONE] 前最终 usage 帧）
            的 completion_tokens_details.reasoning_tokens 存在
            且为整数（缺失=缺陷复现——判定标准「缺失也判不通
            过」）
-        3. 断言3（语义）：S1/S4/S5（正常/工具/流式）> 0 且
+        3. 断言3（语义）：S1/S4（正常/流式）> 0 且
            ≤ completion_tokens（子集——约定 3）；S2（关闭思考）
            == 0 且无思考文本（reasoning_content/reasoning 均
            空）；S3（截断）0 ≤ reasoning_tokens ≤
            completion_tokens（任意 finish 形态）
         观察（不计判据）：usage 全量键（顶层 reasoning_tokens
         等其他拼写留证）、completion_tokens、finish_reason、思考
-        文本长度、S4 tool_calls 形态、S5 中间帧/最终帧 usage 差
-        异。chat 单协议；KimiK3+KimiK31 双标记（用户口径「K3/
-        K3.1」均核查——K49 双标先例）。无新增数据文件。（不进
-        smoke 集：新用例首跑观察期；5 请求）
+        文本长度、S4 中间帧/最终帧 usage 差异。chat 单协议；
+        KimiK3+KimiK31 双标记（用户口径「K3/K3.1」均核查——K49
+        双标先例）。无新增数据文件。（不进 smoke 集：新用例首跑
+        观察期；4 请求）
         """
         test_logger.info(
             "=== 测试开始: 客户问题 - /v1/chat/completions 思考 "
             "Token 计数上报核验（工单 AGDC2-88 失败项 1 chat 腿："
             "流式最终 usage 帧与非流式 reasoning_tokens 明细缺失"
-            "缺陷；正常/关闭/截断/工具/流式五场景软收集末尾汇总断"
+            "缺陷；正常/关闭/截断/流式四场景软收集末尾汇总断"
             "言）==="
         )
 
@@ -18741,54 +18707,8 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                         f"不满足 0 ≤ rt ≤ completion_tokens={ct3}"
                         f"（违反子集关系——约定 3）")
 
-        # ---- S4 工具调用（工具轮次思考计数 > 0）----
-        k61_tool = {
-            "type": "function",
-            "function": {
-                "name": "get_weather",
-                "description": "查询指定城市天气",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"city": {"type": "string"}},
-                    "required": ["city"],
-                },
-            },
-        }
+        # ---- S4 流式正常思考（约定 2：[DONE] 前最终 usage 帧）----
         payload4: Dict[str, Any] = {
-            "model": api_client.model_name,
-            "max_tokens": 2048,
-            "messages": [
-                {"role": "user", "content": "调用工具查询北京天气，"
-                                            "只调用一次"}
-            ],
-            "tools": [k61_tool],
-            "tool_choice": {"type": "function",
-                            "function": {"name": "get_weather"}},
-        }
-        TestLogger.log_request(test_logger, payload4["messages"], {
-            "endpoint": "/v1/chat/completions", "stream": False,
-            "tools": "单工具强制调用", "scene": "S4 工具调用"})
-        r4 = _k61_send(payload4, False)
-        test_logger.info(
-            f"[S4 工具调用] HTTP {r4['status']}, usage={r4['usage']!r},"
-            f" finish={r4['finish']!r}, tool_calls={r4['tool_calls']!r}")
-        if _k61_check_common("S4 工具调用", r4):
-            rt4 = _k61_rt(r4["usage"])
-            if not (isinstance(rt4, int) and rt4 > 0):
-                k61_failures.append(
-                    f"[S4 工具调用] 断言2/3失败（核心）: reasoning_"
-                    f"tokens={rt4!r}（工具轮次思考计数应 > 0——缺陷"
-                    f"复现：思考 Token 明细缺失），usage="
-                    f"{r4['usage']!r}")
-            if not r4["tool_calls"]:
-                # tool_calls 缺失仅观察不判——本用例判据为思考计数
-                # 上报；强制调用未生效属工具支持域（K50 域）留证复核
-                test_logger.info(
-                    "[S4 工具调用] 观察: 未返回 tool_calls（不计判"
-                    "据——留证复核）")
-
-        # ---- S5 流式正常思考（约定 2：[DONE] 前最终 usage 帧）----
-        payload5: Dict[str, Any] = {
             "model": api_client.model_name,
             "max_tokens": 2048,
             "messages": K61_BASE_MESSAGES,
@@ -18798,33 +18718,33 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         TestLogger.log_request(test_logger, K61_BASE_MESSAGES, {
             "endpoint": "/v1/chat/completions", "stream": True,
             "stream_options": "include_usage=true（约定 2）",
-            "scene": "S5 流式正常思考（最终 usage 帧——约定 2）"})
-        r5 = _k61_send(payload5, True)
+            "scene": "S4 流式正常思考（最终 usage 帧——约定 2）"})
+        r4 = _k61_send(payload4, True)
         test_logger.info(
-            f"[S5 流式] HTTP {r5['status']}, usage 帧数="
-            f"{r5['usage_frame_count']}, 合并usage={r5['usage']!r}, "
-            f"最终帧usage={r5['final_usage_frame']!r}, finish="
-            f"{r5['finish']!r}, 思考文本长度={len(r5['reasoning'])}")
-        if _k61_check_common("S5 流式", r5):
-            final_frame = r5["final_usage_frame"] or {}
-            rt5 = _k61_rt(final_frame)
-            if not isinstance(rt5, int):
+            f"[S4 流式] HTTP {r4['status']}, usage 帧数="
+            f"{r4['usage_frame_count']}, 合并usage={r4['usage']!r}, "
+            f"最终帧usage={r4['final_usage_frame']!r}, finish="
+            f"{r4['finish']!r}, 思考文本长度={len(r4['reasoning'])}")
+        if _k61_check_common("S4 流式", r4):
+            final_frame = r4["final_usage_frame"] or {}
+            rt4 = _k61_rt(final_frame)
+            if not isinstance(rt4, int):
                 k61_failures.append(
-                    "[S5 流式] 断言2失败（核心）: [DONE] 前最终 usage "
-                    f"帧 reasoning_tokens={rt5!r}（应存在且为整数——"
+                    "[S4 流式] 断言2失败（核心）: [DONE] 前最终 usage "
+                    f"帧 reasoning_tokens={rt4!r}（应存在且为整数——"
                     f"缺陷复现：最终帧思考计数缺失，约定 2「不能仅中"
                     f"间帧有值、最终帧丢失」），最终帧={final_frame!r}，"
-                    f"合并usage={r5['usage']!r}")
+                    f"合并usage={r4['usage']!r}")
             else:
-                if rt5 <= 0:
+                if rt4 <= 0:
                     k61_failures.append(
-                        f"[S5 流式] 断言3失败: 最终 usage 帧 "
-                        f"reasoning_tokens={rt5}（思考实际发生应 > 0）")
-                ct5 = final_frame.get("completion_tokens")
-                if isinstance(ct5, int) and rt5 > ct5:
+                        f"[S4 流式] 断言3失败: 最终 usage 帧 "
+                        f"reasoning_tokens={rt4}（思考实际发生应 > 0）")
+                ct4 = final_frame.get("completion_tokens")
+                if isinstance(ct4, int) and rt4 > ct4:
                     k61_failures.append(
-                        f"[S5 流式] 断言3失败: 最终帧 reasoning_tokens="
-                        f"{rt5} > completion_tokens={ct5}（违反子集关"
+                        f"[S4 流式] 断言3失败: 最终帧 reasoning_tokens="
+                        f"{rt4} > completion_tokens={ct4}（违反子集关"
                         f"系——约定 3）")
 
         # 末尾汇总断言（用户确认 2026-12-02）：任一场景断言失败即
@@ -18841,10 +18761,10 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             + "\n".join(f"  - {item}" for item in k61_failures)
         )
         test_logger.info(
-            "客户问题整改验证通过: /v1/chat/completions 五场景思考 "
-            "Token 计数均正确上报（非流式/工具/流式最终帧 >0 且子集"
-            "成立、关闭=0、截断子集成立）——流式思考 token 明细缺失"
-            "缺陷未复现"
+            "客户问题整改验证通过: /v1/chat/completions 四场景思考 "
+            "Token 计数均正确上报（非流式/流式最终帧 >0 且子集成立、"
+            "关闭=0、截断子集成立）——流式思考 token 明细缺失缺陷"
+            "未复现"
         )
 
     @pytest.mark.k_customer_issue
