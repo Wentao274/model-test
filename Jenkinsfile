@@ -17,6 +17,7 @@ def selectedMarkerList() {
         ['MARKER_AIYI_AGDC2_74', 'aiyi_agdc2_74'],
         ['MARKER_SHJB_K31_AGDC2_87', 'shjb_k31_agdc2_87'],
         ['MARKER_SHJB_K3_AGDC2_87', 'shjb_k3_agdc2_87'],
+        ['MARKER_CYB_AGDC2_165', 'cyb_agdc2_165'],
         ['MARKER_CYTS_AGDC2_98', 'cyts_agdc2_98'],
         ['MARKER_CYTS_AGDC2_154', 'cyts_agdc2_154'],
         ['MARKER_GJKJ_AGDC2_151', 'gjkj_agdc2_151'],
@@ -58,7 +59,7 @@ def selectedMarkerList() {
 def markerDisplayText() {
     def selected = selectedMarkerList()
     if (params.MARKER_ALL || selected.isEmpty()) {
-        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、S171 类 sksn_agdc2_171、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CY 类 cyts_agdc2_98/cyts_agdc2_154、GJ 类 gjkj_agdc2_151、CX 类 cxkj_agdc2_101、SJ 类 sjtw_agdc2_97、VM 类 video_understanding_k31、JW 类 jywl_agdc2_123、WHAF 类 whaf_agdc2_175、W169 类 weiy_agdc2_169、WY 类 weiy_agdc2_141、PH 类 panh_agdc2_143、PO 类 pioy_agdc2_148、XMJH 类 xmjh_agdc2_174、XG 类 xgyj_agdc2_140、SH 类 shsh_agdc2_139 与 CT 类 cache_ttl)'
+        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、S171 类 sksn_agdc2_171、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CYB 类 cyb_agdc2_165、CY 类 cyts_agdc2_98/cyts_agdc2_154、GJ 类 gjkj_agdc2_151、CX 类 cxkj_agdc2_101、SJ 类 sjtw_agdc2_97、VM 类 video_understanding_k31、JW 类 jywl_agdc2_123、WHAF 类 whaf_agdc2_175、W169 类 weiy_agdc2_169、WY 类 weiy_agdc2_141、PH 类 panh_agdc2_143、PO 类 pioy_agdc2_148、XMJH 类 xmjh_agdc2_174、XG 类 xgyj_agdc2_140、SH 类 shsh_agdc2_139 与 CT 类 cache_ttl)'
     }
     return selected.join(', ')
 }
@@ -83,7 +84,7 @@ pipeline {
         string(name: 'REF_MODEL_NAME', defaultValue: 'minimax-h3-ref2va', description: '参考图工作流（ref2va）模型名称（AGDC2-74 T9 用例透传；留空回退 minimax-h3-ref2va；设为 none/skip/- 跳过 T9 用例）')
         booleanParam(name: 'AGDC2_74_LINK_EXPIRY', defaultValue: false, description: '开启 AGDC2-74 T11 直链 15 分钟过期慢用例（等待约 15 分钟；默认关闭按需触发）')
         string(name: 'SAMPLING_PARAMS', defaultValue: '{"temperature": "", "top_p": "", "seed": ""}', description: '全局采样参数(JSON)。三字段默认均为空——不覆盖（用例未显式指定则请求不带采样参数）；字段设为数值即全局覆盖；null/空串表示不覆盖该字段；整体留空表示全部不覆盖。参数行为用例(A6/A7/A10/E3/G2)与 test_k 全部用例（K1-K56，整套件保持原始测试参数——工单/原始请求含采样参数的原样保留，未含参数的不注入）、test_lexin_agdc2_65 全部 72 用例（run-432「测试结果报文详情」全量导出的请求体原样发送，不注入采样参数）、test_zjxm_agdc2_61 全部 45 用例（九章功能对比报告 20261110「实际传参」原始报文 + 20261116 复测报告补入 3 条，原样发送，不注入采样参数）、test_sksn_agdc2_57 全部 38 用例（kimi-k3 能力确认请求含缓存/TTL 参数原样发送，不注入采样参数）、test_yqzl_agdc2_75 全部 239 用例（九章 kimi-k3 测试报告「实际请求参数」原样重放，不注入采样参数）、test_aiyi_agdc2_74 全部 11 用例（minimax-h3 视频生成接口，无采样参数概念，不注入）始终按自身参数执行；其余 a-h 用例设值时走全局参数值')
-        booleanParam(name: 'MARKER_ALL', defaultValue: false, description: '执行全部测试（勾选后忽略下方具体标记；不勾选任何标记时同样执行全部测试；当SPECIFIC_TEST不为none时所有标记均被忽略；全部测试不含 L 类 test_lexin_agdc2_65、Z 类 test_zjxm_agdc2_61、S 类 test_sksn_agdc2_57、S171 类 test_sksn_agdc2_171、Y 类 test_yqzl_agdc2_75、AY 类 test_aiyi_agdc2_74、CY 类 test_cyts_agdc2_98/test_cyts_agdc2_154、GJ 类 test_gjkj_agdc2_151、SJ 类 test_sjtw_agdc2_97、JW 类 test_jywl_agdc2_123、WHAF 类 test_whaf_agdc2_175、W169 类 test_weiy_agdc2_169、WY 类 test_weiy_agdc2_141、PH 类 test_panh_agdc2_143、PO 类 test_pioy_agdc2_148、XMJH 类 test_xmjh_agdc2_174、XG 类 test_xgyj_agdc2_140、SH 类 test_shsh_agdc2_139 与 CT 类 test_cache_ttl——L/Z/S/S171/Y/AY/CY/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH/CT 类仅勾选对应 MARKER 或 SPECIFIC_TEST 点名（Z/S/S171/Y/CY/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH 类暂不进 SPECIFIC_TEST；CT 类 24 个专项及 2 个热读回放节点支持 SPECIFIC_TEST，3 个 AGDC2-108 分类与 87 个报告检查项仅 MARKER_CACHE_TTL）时执行）')
+        booleanParam(name: 'MARKER_ALL', defaultValue: false, description: '执行全部测试（勾选后忽略下方具体标记；不勾选任何标记时同样执行全部测试；当SPECIFIC_TEST不为none时所有标记均被忽略；全部测试不含 L 类 test_lexin_agdc2_65、Z 类 test_zjxm_agdc2_61、S 类 test_sksn_agdc2_57、S171 类 test_sksn_agdc2_171、Y 类 test_yqzl_agdc2_75、AY 类 test_aiyi_agdc2_74、CYB 类 test_cyb_agdc2_165、CY 类 test_cyts_agdc2_98/test_cyts_agdc2_154、GJ 类 test_gjkj_agdc2_151、SJ 类 test_sjtw_agdc2_97、JW 类 test_jywl_agdc2_123、WHAF 类 test_whaf_agdc2_175、W169 类 test_weiy_agdc2_169、WY 类 test_weiy_agdc2_141、PH 类 test_panh_agdc2_143、PO 类 test_pioy_agdc2_148、XMJH 类 test_xmjh_agdc2_174、XG 类 test_xgyj_agdc2_140、SH 类 test_shsh_agdc2_139 与 CT 类 test_cache_ttl——L/Z/S/S171/Y/AY/CYB/CY/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH/CT 类仅勾选对应 MARKER 或 SPECIFIC_TEST 点名（Z/S/S171/Y/CYB/CY/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH 类暂不进 SPECIFIC_TEST；CT 类 24 个专项及 2 个热读回放节点支持 SPECIFIC_TEST，3 个 AGDC2-108 分类与 87 个报告检查项仅 MARKER_CACHE_TTL）时执行）')
         booleanParam(name: 'MARKER_A_BASIC', defaultValue: false, description: 'A类测试 - 基础推理能力')
         booleanParam(name: 'MARKER_B_ADVANCED', defaultValue: false, description: 'B类测试 - 高级生成功能')
         booleanParam(name: 'MARKER_C_MULTIMODAL', defaultValue: false, description: 'C类测试 - 多模态能力')
@@ -100,6 +101,7 @@ pipeline {
         booleanParam(name: 'MARKER_YQZL_AGDC2_75', defaultValue: false, description: 'Y类测试 - 杭州耘擎智联工单 AGDC2-75 kimi-k3 功能测试报告 239 用例重放（按报告实际请求参数原样重放，断言基准=报告场景期望与逐项判定；记录式判定项只记录不判，无期望/不适用项 skip；不进 SPECIFIC_TEST，同 Z/S 套件口径）')
         booleanParam(name: 'MARKER_SHJB_K31_AGDC2_87', defaultValue: false, description: 'JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3.1-pro 报告 47 用例回放（报告请求体原文重放；通过项按实测响应断言、失败项按原因正向断言=缺陷复现；缓存 TTL 回读命中减前置命中==写入；403 无可用渠道即失败；6 评估条目 skip；会话结束生成源格式 MD 回放报告；不进 SPECIFIC_TEST，同 Y 套件口径）')
         booleanParam(name: 'MARKER_SHJB_K3_AGDC2_87', defaultValue: false, description: 'JB类测试 - 数据宝工单 AGDC2-87 北京九章 kimi-k3 报告 46 用例回放（同 shjb_k31 规格：报告请求体原文重放；通过项按实测响应断言、失败项按原因正向断言=缺陷复现；缓存 TTL 回读命中减前置命中==写入；403/400 参数被拒即失败；3 评估条目 skip；会话结束生成源格式 MD 回放报告；不进 SPECIFIC_TEST，同 Y 套件口径）')
+        booleanParam(name: 'MARKER_CYB_AGDC2_165', defaultValue: false, description: 'CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 34 用例（previous_response_id 与官 key 一致不纳入；1M 合法上限、Responses input_audio 400、Chat 独立 choices=[] usage 帧、结构化工具参数 JSON、Messages 用量一致、三协议缓存热读；F9/F10 仅非门禁观测；专属全轮次 HTML+MD 邮件附件；不进 SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_CYTS_AGDC2_98', defaultValue: false, description: 'CY类测试 - 词元探索工单 AGDC2-98 kimi-k3.1-pro 问题总结回放 13 失败用例（A 长文 504 超时/B 关闭思考契约/thinking 参数对齐/C 工具选择官号对齐/D 缓存 TTL 计量减前置命中+流式响应头/E 视频理解；预期行为按失败原因推断；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_CYTS_AGDC2_154', defaultValue: false, description: 'CY类测试 - 词元探索工单 AGDC2-154 kimi-k3.1 对接问题回放 6 用例（assistant/system 非法 content list 与 developer 角色应 400/422、tool_calls 缺工具结果应 400/422、Messages output_config.format json_schema 非流式/流式严格生效；CYTS 同风格专属 HTML+MD 邮件附件；不进 SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_GJKJ_AGDC2_151', defaultValue: false, description: 'GJ类测试 - 共济科技工单 AGDC2-151 产品经理修复口径验证 5 用例（Responses created/completed 文档属性且保留扩展字段、Messages 首尾 cache_creation、Chat 流式 usage 拆帧且不新增 system_fingerprint、video_url 400、allowed_tools 200+tool_calls；CYTS 同风格专属 HTML+MD 邮件附件；不进 SPECIFIC_TEST）')
@@ -291,6 +293,9 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nested_integer_stream_agdc2_150',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_apply_patch_custom_tool_call_agdc2_150',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_input_audio_rejected_agdc2_168',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_json_schema_stream_agdc2_164',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nonstream_agdc2_164',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_stream_agdc2_164',
             'tests/test_cache_ttl.py::TestCacheTTL::test_01_ttl_5m_hit_within_lifetime',
             'tests/test_cache_ttl.py::TestCacheTTL::test_02_ttl_5m_hit_at_exact_300s',
             'tests/test_cache_ttl.py::TestCacheTTL::test_03_ttl_5m_hit_at_305s',

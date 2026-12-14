@@ -4,8 +4,8 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K74 为 P1，K33/K34、K67 为 P2。
-K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74 沿用该登记方式。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1563,6 +1563,23 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   规格一致），按原请求提示词与 max_output_tokens=2048 直发 Responses；
   断言 HTTP 400、error.type=invalid_request_error、错误信息包含官方内容块
   类型文案，禁止以 200 静默忽略。KimiK31。无音频临时文件。
+- K75: Chat 流式 JSON Schema 与 chunk id 一致性（AGDC2-164 / HS1E-FMT-005）
+  [P1——仅登记，不添加 pytest 优先级 marker]
+  客户原始不通过项：流式 response_format.json_schema 输出除 Schema 不合规外，
+  还存在同一条流 chunk id 不一致。按官方最近行为：HTTP 200，裸 JSON 恰好
+  name/age/level/address/tags 五键，name 含张三、age=28、level∈gold/silver、
+  address.city 含北京、address.zip 存在、tags 为字符串数组；同一 SSE 流所有
+  非空 id 必须唯一一致，error_events 与 state_errors 均为空。
+- K76: Messages 非流式 output_config.format JSON Schema（HS1E-FMT-008）
+  [P1——仅登记，不添加 pytest 优先级 marker]
+  客户实测 output_config.format 被静默剥离，字段名漂移且带 markdown 围栏。
+  按开发与整改建议应映射为 Chat response_format.json_schema，按官方最近行为
+  断言 HTTP 200、无 markdown 包裹、五键严格一致且嵌套 address 完整，禁止
+  membership_level/member_level/postal_code 等额外或平铺字段。
+- K77: Messages 流式 output_config.format JSON Schema（HS1E-FMT-009）
+  [P1——仅登记，不添加 pytest 优先级 marker]
+  与 K76 同一严格 Schema，改为 stream=true；按 text_delta 聚合正文，要求收到
+  message_stop、error_events 为空，五键与嵌套结构完全合规，禁止字段漂移。
 """
 
 import base64
@@ -20753,3 +20770,353 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: Responses input_audio 返回 400 及官方 "
             "unknown content part type: \"input_audio\" 文案")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_chat_json_schema_stream_agdc2_164(
+            self, api_client: ModelAPIClient, test_logger):
+        """K75 [P1]: Chat 流式 JSON Schema 与 chunk id 一致性（FMT-005）。"""
+        test_logger.info("=== 测试开始: K75 Chat 流式 JSON Schema（AGDC2-164）===")
+        failures: List[str] = []
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "address": {
+                    "type": "object", "additionalProperties": False,
+                    "properties": {"city": {"type": "string"}, "zip": {"type": "string"}},
+                    "required": ["city", "zip"],
+                },
+                "age": {"type": "integer"},
+                "level": {"type": "string", "enum": ["gold", "silver"]},
+                "name": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["name", "age", "level", "address", "tags"],
+        }
+        payload = {
+            "model": api_client.model_name,
+            "max_completion_tokens": 4096,
+            "messages": [{"role": "user", "content": "张三，28 岁，会员级别 gold，住北京，邮编 100000，标签 a 和 b。按要求输出这个人的 JSON。"}],
+            "reasoning_effort": "low",
+            "response_format": {"json_schema": {"name": "person", "schema": schema, "strict": True}, "type": "json_schema"},
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        TestLogger.log_request(test_logger, payload["messages"],
+                               {"endpoint": "/v1/chat/completions", "stream": True,
+                                "scene": "K75 Chat 流式 JSON Schema"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/chat/completions", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K75] 请求异常: {exc}（应 HTTP 200）")
+        text_parts: List[str] = []
+        ids = set()
+        error_events: List[Any] = []
+        done = False
+        if response is not None:
+            test_logger.info(f"[K75] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(f"[K75] HTTP {response.status_code}（应 200），"
+                                f"响应截500={response.text[:500]!r}")
+            current_event = ""
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="replace")
+                if line.startswith("event:"):
+                    current_event = line[6:].strip()
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if data_text == "[DONE]":
+                    done = True
+                    continue
+                try:
+                    frame = json.loads(data_text)
+                except (ValueError, TypeError) as exc:
+                    failures.append(f"[K75] SSE data 非合法 JSON: {exc}")
+                    continue
+                if not isinstance(frame, dict):
+                    failures.append(f"[K75] SSE data 不是对象: {frame!r}")
+                    continue
+                kind = frame.get("type") or current_event
+                current_event = ""
+                if frame.get("id"):
+                    ids.add(frame["id"])
+                if kind == "error":
+                    error_events.append(frame)
+                for choice in frame.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    text_parts.append(str(delta.get("content") or ""))
+            test_logger.info(f"[K75] chunk ids={ids!r}，done={done}，error_events={error_events!r}")
+            if not done:
+                failures.append("[K75] 未收到 [DONE]")
+            if len(ids) != 1:
+                failures.append(f"[K75] 同一条流的 chunk id 不唯一: {ids!r}")
+            if error_events:
+                failures.append(f"[K75] 流式存在 error_events: {error_events!r}")
+        text = "".join(text_parts).strip()
+        test_logger.info(f"[K75] 聚合正文={text!r}")
+        if not text.startswith("{") or not text.endswith("}"):
+            failures.append("[K75] 正文不是无 markdown 包裹的裸 JSON 对象")
+        else:
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError) as exc:
+                failures.append(f"[K75] 正文不是合法 JSON: {exc}")
+            else:
+                if set(data) != {"name", "age", "level", "address", "tags"}:
+                    failures.append(f"[K75] 键集合不符（应恰好五项）: {sorted(data)!r}")
+                if "张三" not in str(data.get("name") or ""):
+                    failures.append(f"[K75] name 不含张三: {data.get('name')!r}")
+                if type(data.get("age")) is not int or data.get("age") != 28:
+                    failures.append(f"[K75] age 应为整数 28: {data.get('age')!r}")
+                if data.get("level") not in ("gold", "silver"):
+                    failures.append(f"[K75] level 不在 gold/silver: {data.get('level')!r}")
+                address = data.get("address")
+                if not isinstance(address, dict) or set(address) != {"city", "zip"}:
+                    failures.append(f"[K75] address 应仅含 city/zip 嵌套字段: {address!r}")
+                elif "北京" not in str(address.get("city") or ""):
+                    failures.append(f"[K75] address.city 不含北京: {address!r}")
+                elif not isinstance(address.get("zip"), str):
+                    failures.append(f"[K75] address.zip 缺失或不是字符串: {address!r}")
+                tags = data.get("tags")
+                if not isinstance(tags, list) or not all(isinstance(item, str) for item in tags):
+                    failures.append(f"[K75] tags 不是字符串数组: {tags!r}")
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K75 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: Chat 流式 Schema 合规且 chunk id 唯一")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_messages_json_schema_nonstream_agdc2_164(
+            self, api_client: ModelAPIClient, test_logger):
+        """K76 [P1]: Messages 非流式 output_config.format 严格 Schema（FMT-008）。"""
+        test_logger.info("=== 测试开始: K76 Messages 非流式 JSON Schema（AGDC2-164）===")
+        failures: List[str] = []
+        schema = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "address": {"type": "object", "additionalProperties": False,
+                            "properties": {"city": {"type": "string"}, "zip": {"type": "string"}},
+                            "required": ["city", "zip"]},
+                "age": {"type": "integer"},
+                "level": {"type": "string", "enum": ["gold", "silver"]},
+                "name": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["name", "age", "level", "address", "tags"],
+        }
+        payload = {
+            "model": api_client.model_name, "max_tokens": 4096,
+            "messages": [{"role": "user", "content": "张三，28 岁，会员级别 gold，住北京，邮编 100000，标签 a 和 b。按要求输出这个人的 JSON。"}],
+            "output_config": {"effort": "low", "format": {"schema": schema, "type": "json_schema"}},
+        }
+        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+        TestLogger.log_request(test_logger, payload["messages"],
+                               {"endpoint": "/v1/messages", "stream": False,
+                                "scene": "K76 Messages 非流式 JSON Schema"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/messages", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=False)
+        except requests.RequestException as exc:
+            failures.append(f"[K76] 请求异常: {exc}（应 HTTP 200）")
+        if response is not None:
+            test_logger.info(f"[K76] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(f"[K76] HTTP {response.status_code}（应 200），"
+                                f"响应截500={response.text[:500]!r}")
+            try:
+                data = response.json()
+            except (ValueError, TypeError) as exc:
+                failures.append(f"[K76] 响应不是合法 JSON: {exc}；响应截500={response.text[:500]!r}")
+            else:
+                text = "".join(str(block.get("text") or "")
+                               for block in data.get("content", [])
+                               if isinstance(block, dict) and block.get("type") == "text").strip()
+                test_logger.info(f"[K76] 正文={text!r}")
+                if not text.startswith("{") or not text.endswith("}"):
+                    failures.append("[K76] 正文不是无 markdown 包裹的裸 JSON 对象")
+                else:
+                    try:
+                        parsed = json.loads(text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K76] 正文不是合法 JSON: {exc}")
+                    else:
+                        if set(parsed) != {"name", "age", "level", "address", "tags"}:
+                            failures.append(f"[K76] 键集合不符（应恰好五项）: {sorted(parsed)!r}")
+                        if "张三" not in str(parsed.get("name") or ""):
+                            failures.append(f"[K76] name 不含张三: {parsed.get('name')!r}")
+                        if type(parsed.get("age")) is not int or parsed.get("age") != 28:
+                            failures.append(f"[K76] age 应为整数 28: {parsed.get('age')!r}")
+                        if parsed.get("level") not in ("gold", "silver"):
+                            failures.append(f"[K76] level 不在 gold/silver: {parsed.get('level')!r}")
+                        address = parsed.get("address")
+                        if not isinstance(address, dict) or set(address) != {"city", "zip"}:
+                            failures.append(f"[K76] address 应仅含 city/zip 嵌套字段: {address!r}")
+                        elif "北京" not in str(address.get("city") or ""):
+                            failures.append(f"[K76] address.city 不含北京: {address!r}")
+                        elif not isinstance(address.get("zip"), str):
+                            failures.append(f"[K76] address.zip 缺失或不是字符串: {address!r}")
+                        tags = parsed.get("tags")
+                        if not isinstance(tags, list) or not all(isinstance(item, str) for item in tags):
+                            failures.append(f"[K76] tags 不是字符串数组: {tags!r}")
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K76 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: Messages 非流式严格 Schema 输出合规")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    def test_messages_json_schema_stream_agdc2_164(
+            self, api_client: ModelAPIClient, test_logger):
+        """K77 [P1]: Messages 流式 output_config.format 严格 Schema（FMT-009）。"""
+        test_logger.info("=== 测试开始: K77 Messages 流式 JSON Schema（AGDC2-164）===")
+        failures: List[str] = []
+        schema = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "address": {"type": "object", "additionalProperties": False,
+                            "properties": {"city": {"type": "string"}, "zip": {"type": "string"}},
+                            "required": ["city", "zip"]},
+                "age": {"type": "integer"},
+                "level": {"type": "string", "enum": ["gold", "silver"]},
+                "name": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["name", "age", "level", "address", "tags"],
+        }
+        payload = {
+            "model": api_client.model_name, "max_tokens": 4096,
+            "messages": [{"role": "user", "content": "张三，28 岁，会员级别 gold，住北京，邮编 100000，标签 a 和 b。按要求输出这个人的 JSON。"}],
+            "output_config": {"effort": "low", "format": {"schema": schema, "type": "json_schema"}},
+            "stream": True,
+        }
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream",
+                   "anthropic-version": "2023-06-01"}
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+        TestLogger.log_request(test_logger, payload["messages"],
+                               {"endpoint": "/v1/messages", "stream": True,
+                                "scene": "K77 Messages 流式 JSON Schema"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/messages", json=payload,
+                headers=headers, timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K77] 请求异常: {exc}（应 HTTP 200）")
+        blocks: Dict[int, List[str]] = {}
+        error_events: List[Any] = []
+        state_errors: List[str] = []
+        stopped = False
+        if response is not None:
+            test_logger.info(f"[K77] HTTP {response.status_code}")
+            if response.status_code != 200:
+                failures.append(f"[K77] HTTP {response.status_code}（应 200），"
+                                f"响应截500={response.text[:500]!r}")
+            current_event = ""
+            last_index = -1
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="replace")
+                if line.startswith("event:"):
+                    current_event = line[6:].strip()
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if not data_text or data_text == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_text)
+                except (ValueError, TypeError) as exc:
+                    failures.append(f"[K77] SSE data 非合法 JSON: {exc}")
+                    continue
+                if not isinstance(event, dict):
+                    failures.append(f"[K77] SSE data 不是对象: {event!r}")
+                    continue
+                kind = event.get("type") or current_event
+                current_event = ""
+                index = event.get("index", -1)
+                if isinstance(index, int) and index >= 0:
+                    if index < last_index:
+                        state_errors.append(f"块索引回退 {last_index}->{index}")
+                    last_index = max(last_index, index)
+                if kind == "error":
+                    error_events.append(event)
+                elif kind == "content_block_start":
+                    block = event.get("content_block") or {}
+                    if block.get("type") == "text":
+                        blocks[index] = [str(block.get("text") or "")]
+                elif kind == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        blocks.setdefault(index, []).append(str(delta.get("text") or ""))
+                elif kind == "message_stop":
+                    stopped = True
+            test_logger.info(f"[K77] stopped={stopped}，state_errors={state_errors!r}，error_events={error_events!r}")
+            if not stopped:
+                failures.append("[K77] 未收到 message_stop")
+            if state_errors:
+                failures.append(f"[K77] 流式状态机异常: {state_errors!r}")
+            if error_events:
+                failures.append(f"[K77] 流式存在 error_events: {error_events!r}")
+        text = "".join(part for index in sorted(blocks) for part in blocks[index]).strip()
+        test_logger.info(f"[K77] 聚合正文={text!r}")
+        if not text.startswith("{") or not text.endswith("}"):
+            failures.append("[K77] 正文不是无 markdown 包裹的裸 JSON 对象")
+        else:
+            try:
+                parsed = json.loads(text)
+            except (ValueError, TypeError) as exc:
+                failures.append(f"[K77] 聚合正文不是合法 JSON: {exc}")
+            else:
+                if set(parsed) != {"name", "age", "level", "address", "tags"}:
+                    failures.append(f"[K77] 键集合不符（应恰好五项）: {sorted(parsed)!r}")
+                if "张三" not in str(parsed.get("name") or ""):
+                    failures.append(f"[K77] name 不含张三: {parsed.get('name')!r}")
+                if type(parsed.get("age")) is not int or parsed.get("age") != 28:
+                    failures.append(f"[K77] age 应为整数 28: {parsed.get('age')!r}")
+                if parsed.get("level") not in ("gold", "silver"):
+                    failures.append(f"[K77] level 不在 gold/silver: {parsed.get('level')!r}")
+                address = parsed.get("address")
+                if not isinstance(address, dict) or set(address) != {"city", "zip"}:
+                    failures.append(f"[K77] address 应仅含 city/zip 嵌套字段: {address!r}")
+                elif "北京" not in str(address.get("city") or ""):
+                    failures.append(f"[K77] address.city 不含北京: {address!r}")
+                elif not isinstance(address.get("zip"), str):
+                    failures.append(f"[K77] address.zip 缺失或不是字符串: {address!r}")
+                tags = parsed.get("tags")
+                if not isinstance(tags, list) or not all(isinstance(item, str) for item in tags):
+                    failures.append(f"[K77] tags 不是字符串数组: {tags!r}")
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K77 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: Messages 流式严格 Schema 与状态机均合规")

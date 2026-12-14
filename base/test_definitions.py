@@ -2445,6 +2445,56 @@ TEST_CATEGORIES = {
                 "P1",
                 "Responses input_audio 内容块应返回 400，错误类型为 invalid_request_error，且错误信息包含 unknown content part type: \"input_audio\"，不得按 200 静默忽略音频块",
             ),
+            (
+                "K75",
+                "Chat 流式 JSON Schema 与 chunk id 一致性（AGDC2-164 / HS1E-FMT-005）",
+                "客户原始不通过项：Chat 流式 response_format.json_schema 输出字段不符合"
+                " Schema，且同一条流 chunk id 不一致。按官方最近行为与开发整改"
+                "（Schema 应真正生效）断言 HTTP 200、无 markdown 包裹，name 含张三、"
+                "age=28、level∈gold/silver、address.city 含北京、address.zip 为字符串、"
+                "tags 为字符串数组，键恰好 name/age/level/address/tags 五项且 address"
+                " 仅含 city/zip；同一 SSE 流所有非空 id 必须唯一一致，[DONE] 与"
+                " error_events/state_errors 均为空。请求保留 person schema、strict=true、"
+                "reasoning_effort=low、stream_options.include_usage=true；model 环境注入，"
+                "其余参数不注入。KimiK31；仅登记 P1，不添加 pytest 优先级 marker"
+                "（沿用 K71-K74 现行方式）。无新增数据文件",
+                "chat_json_schema_stream_agdc2_164",
+                "P1",
+                "Chat 流式 JSON Schema 输出应严格符合字段与嵌套约束，且同一 SSE 流的 chunk id 唯一一致",
+            ),
+            (
+                "K76",
+                "Messages 非流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-008）",
+                "客户实测 output_config.format 被静默剥离，level/zip 字段漂移且输出被"
+                " markdown 代码块包裹。按开发分析应将 output_config.format 映射为 "
+                "Chat response_format.json_schema，按官方最近行为断言 HTTP 200、"
+                "无 markdown 包裹、name 含张三、age=28、level∈gold/silver、"
+                "address.city 含北京、address.zip 为字符串、tags 为字符串数组；"
+                "键恰好五项且 address 仅含 city/zip，禁止 membership_level/member_level/"
+                "postal_code 等额外或平铺字段。请求保留原 person schema、"
+                "output_config.effort=low、max_tokens=4096、非流式；model 环境注入，"
+                "其余参数不注入。KimiK31；仅登记 P1，不添加 pytest 优先级 marker"
+                "（沿用 K71-K74 现行方式）。无新增数据文件",
+                "messages_json_schema_nonstream_agdc2_164",
+                "P1",
+                "Messages 非流式 output_config.format 应真正执行 JSON Schema，输出裸 JSON 且五键及 address 嵌套完全符合约束",
+            ),
+            (
+                "K77",
+                "Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009）",
+                "客户实测流式 Schema 被无视，level 三种写法漂移，address 丢失并平铺为"
+                " city/postal_code。按开发与整改建议应将 output_config.format 映射为 "
+                "Chat response_format.json_schema，按官方最近行为断言 HTTP 200、"
+                "message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 "
+                "city/zip；name 含张三、age=28、level∈gold/silver、address.city 含北京、"
+                "address.zip 为字符串、tags 为字符串数组；error_events 与块索引回退"
+                "均为空。请求与 K76 同 Schema，仅 stream=true 与 Accept 改流式；"
+                "model 环境注入，其余参数不注入。KimiK31；仅登记 P1，不添加 pytest "
+                "优先级 marker（沿用 K71-K74 现行方式）。无新增数据文件",
+                "messages_json_schema_stream_agdc2_164",
+                "P1",
+                "Messages 流式聚合输出应与非流式严格 Schema 一致，收到 message_stop 且无 error_events 或状态机回退",
+            ),
         ],
     },
 }

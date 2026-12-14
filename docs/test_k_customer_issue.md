@@ -8,10 +8,10 @@
 - **原样复现**：system/user 提示词、tools 定义、tool_choice、thinking、stream、
   stream_options、temperature、max_tokens 等全部字段与客户原始请求逐字段一致，
   不做任何"规范化"改写——保证复现的是客户遇到的确切请求形态。
-- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K74
+- **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K74 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74 沿用该登记方式。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -121,6 +121,9 @@
 | K72 | Messages 流式 JSON Schema 嵌套整数与额外字段约束（AGDC2-150） | 同一结构化输出问题在流式同样复现，聚合内容应与非流式一致 | 与 K71 同请求，仅 stream=true、Accept=text/event-stream；按 text_delta 聚合正文，断言 HTTP 200、SSE Content-Type、message_stop，以及严格 {"nested":{"n":42}}、n 为 int、无额外字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K73 | Responses apply_patch 应返回 custom_tool_call 而非普通正文（AGDC2-150） | 官 key 返回 custom_tool_call，渠道却把补丁放入普通正文且没有工具调用事件；需对齐协议形态 | /v1/responses 流式原始请求：store=false、max_output_tokens=1536、reasoning.effort=low、apply_patch custom grammar；断言 HTTP 200、response.completed，同一调用项 type=custom_tool_call、name=apply_patch、call_id=apply_patch_0_c1aa7ce1、input 为完整 PATCH，普通 output_text 不含补丁；补丁不执行；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K74 | Responses input_audio 内容块应按官 key 返回 400（AGDC2-168） | 直连复现：Responses 携带完整 WAV input_audio 当前 200 静默剥离音频，官 key 为 400 unknown content part type: "input_audio"；按产品经理要求对齐拒绝行为 | 非流式 /v1/responses：input_text 原提示词 + input_audio(data=<0.6 秒 16kHz 单声道 16-bit PCM WAV>, format=wav)、max_output_tokens=2048；音频内存生成 19,244 字节、Base64 25,660 字符，不落文件；断言 HTTP 400、invalid_request_error 和官方内容块类型文案，200+NO_MEDIA 为缺陷；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K75 | Chat 流式 JSON Schema 与 chunk id 一致性（AGDC2-164 / HS1E-FMT-005） | 原始不通过：流式 JSON Schema 输出不合规且 chunk id 不一致；按官方最近行为验证结构化约束与流式 id 一致 | Chat 流式 response_format.json_schema person+strict=true、reasoning_effort=low、include_usage=true；断言 HTTP 200、裸 JSON 五键、name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，全部非空 chunk id 唯一，[DONE] 与 error_events/state_errors 为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K76 | Messages 非流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-008） | 非流式 output_config.format 被静默剥离，level/zip 漂移且带 markdown 围栏；按开发映射整改为 Chat response_format.json_schema | /v1/messages 非流式原 person schema、output_config.effort=low、max_tokens=4096；断言 HTTP 200、裸 JSON 五键及嵌套 address 完整，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，禁止额外或平铺字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K77 | Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009） | 流式 level 三种写法漂移、address 丢失并平铺为 city/postal_code；按开发与整改建议验证 Schema 约束真正生效 | 与 K76 同 person schema，stream=true、Accept=text/event-stream；断言 HTTP 200、message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 city/zip，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，error_events 与块索引回退为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 
 
 ## 运行方式
@@ -5448,4 +5451,104 @@ model 环境注入；seed/temperature 未指定不注入。
 **注意事项**：
 - 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
 - 无需用户提供真实音频文件，内存生成即满足测试需要；若后续要求验证真实语音识别内容，应另行提供原音频并新增独立用例。
+
+### test_chat_json_schema_stream_agdc2_164 (K75)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_json_schema_stream_agdc2_164`
+- **优先级**：P1（仅登记，沿用 K71-K74 不添加 pytest 优先级 marker 的现行方式）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Chat Completions（`/v1/chat/completions`，流式 SSE）
+- **工单号**：AGDC2-164 / HS1E-FMT-005
+
+**背景**：客户原始“不通过”项同时包含 JSON Schema 不合规和同一条流 chunk id 不一致。复测报告显示 Chat 路径结构化能力正常，因此本用例是官方行为回归守护，不把未复现的缺陷写成错误预期。
+
+**请求构造**：
+- `response_format.type=json_schema`，`json_schema.name=person`、`strict=true`、`reasoning_effort=low`、`max_completion_tokens=4096`；
+- person schema 恰好要求 name/age/level/address/tags 五键，根对象和 address 均 `additionalProperties=false`，`level` 仅 gold/silver，address 仅 city/zip；`stream=true`、`stream_options.include_usage=true`；model 环境注入，其余参数不注入。
+
+**断言**：
+1. HTTP 200 且收到 `[DONE]`；
+2. 所有非空 chunk id 集合大小必须为 1，禁止同一条流 id 漂移；
+3. 聚合正文必须为无 markdown 包裹的裸 JSON：name 含张三、age=28、level∈gold/silver、address.city 含北京、address.zip 为字符串、tags 为字符串数组；
+4. 键集合恰好五项，address 仅含 city/zip，`error_events` 与状态错误均为空。
+
+**判定矩阵**：
+- HTTP 非 200、缺 `[DONE]`、chunk id 多于一个或存在错误事件 → FAIL；
+- JSON 非裸对象、五键不符、字段名漂移、address 缺失/平铺或嵌套字段类型错误 → FAIL；
+- Schema 全部合规且 id 唯一 → PASS。
+
+**设计决策记录**：
+- **仅纳入原始不通过项**：不新增其他 JSON 场景，严格复用 FMT-005 请求与判据；
+- **按官方行为而非缺陷文案断言**：目标是结构化输出真正生效，不能只验证 HTTP 200；
+- **嵌套字段单独校验**：禁止把 city/zip 平铺为其他键，兼容官方值但拒绝额外字段。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
+- 不要求具体完成 token 数或固定 tags 内容值，避免超出客户 judge 的类型约束。
+
+### test_messages_json_schema_nonstream_agdc2_164 (K76)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nonstream_agdc2_164`
+- **优先级**：P1（仅登记，沿用 K71-K74 不添加 pytest 优先级 marker 的现行方式）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Anthropic Messages（`/v1/messages`，非流式）
+- **工单号**：AGDC2-164 / HS1E-FMT-008
+
+**背景**：客户实测 `output_config.format` 被静默剥离，`level` 被 `membership_level`、`zip` 被 `postal_code` 替换，且出现 markdown 代码围栏。开发分析要求将 Messages 的 `output_config.format` 映射为 Chat 的 `response_format.json_schema`，所以断言必须证明 Schema 已执行，而非仅验证可返回文本。
+
+**请求构造**：
+- `output_config.effort=low`、`format.type=json_schema`、原 person schema、`max_tokens=4096`，非流式 `/v1/messages`；
+- 提示词与 schema 与客户脚本一致；model 环境注入，其余参数不注入。
+
+**断言**：
+1. HTTP 200，正文为无 markdown 包裹的合法 JSON 对象；
+2. name 含张三、age=28、level∈gold/silver、address.city 含北京、address.zip 为字符串、tags 为字符串数组；
+3. 键集合恰好五项，address 仅含 city/zip；禁止 membership_level/member_level/postal_code 等额外或平铺字段。
+
+**判定矩阵**：
+- HTTP 非 200、非 JSON、带代码围栏、键名漂移、嵌套结构错误或额外字段 → FAIL；
+- 五键、类型、枚举、嵌套及字段值符合客户 judge → PASS。
+
+**设计决策记录**：
+- **按开发整改映射验证执行结果**：不能用 4xx 过渡方案替代当前的严格 Schema 目标；
+- **裸 JSON 强制**：不允许用正则从 markdown 中提取 JSON 后误判通过；
+- **独立用例**：只使用 FMT-008 当前请求与判据，不迁移其他 K 用例的 Schema 或模型预期。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
+- 不验证与 Schema 无关的文本质量或生成风格。
+
+### test_messages_json_schema_stream_agdc2_164 (K77)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_stream_agdc2_164`
+- **优先级**：P1（仅登记，沿用 K71-K74 不添加 pytest 优先级 marker 的现行方式）
+- **marker**：`k_customer_issue` / `KimiK31`
+- **协议**：Anthropic Messages（`/v1/messages`，流式 SSE）
+- **工单号**：AGDC2-164 / HS1E-FMT-009
+
+**背景**：流式 `output_config.format` 被无视时，`level` 出现三种不同写法，`address` 直接丢失并平铺为 `city/postal_code`。整改要求与非流式一致：将 `output_config.format` 映射到 Chat `response_format.json_schema`，并确保流式聚合结果与状态机均正常。
+
+**请求构造**：
+- 与 K76 相同的 person schema、`output_config.effort=low`、`max_tokens=4096`；
+- `stream=true`、`Accept=text/event-stream`，按 content block start/text_delta 聚合正文；model 环境注入，其余参数不注入。
+
+**断言**：
+1. HTTP 200 且收到 `message_stop`；
+2. 聚合正文为无 markdown 包裹的合法 JSON，五键及嵌套 address 完全合规；
+3. name 含张三、age=28、level∈gold/silver、address.city 含北京、address.zip 为字符串、tags 为字符串数组；
+4. `error_events` 与块索引回退均为空。
+
+**判定矩阵**：
+- 非 200、缺 `message_stop`、存在错误事件或块索引回退 → FAIL；
+- JSON 非法、字段漂移、address 缺失/平铺、键集合或类型错误 → FAIL；
+- 流式正文与非流式严格 Schema 一致且状态机完整 → PASS。
+
+**设计决策记录**：
+- **同时校验内容与协议状态机**：仅 JSON 合规不足以证明流式成功，必须检查 `message_stop` 和错误事件；
+- **按块索引聚合**：保留初始 text 与各 text_delta 的顺序，避免只取末帧而误判；
+- **独立判据**：不依赖 K76 的运行结果，以同一期望对象直接判定流式场景。
+
+**注意事项**：
+- 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
+- 不要求固定 chunk 数或具体 reasoning_tokens 数值，避免超出原始判据。
 

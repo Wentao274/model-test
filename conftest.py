@@ -89,13 +89,14 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 厦门嘉恒 AGDC2-174 同样整模块豁免：参数校验及缓存内容块请求原样发送。
 # 武汉阿尔法 AGDC2-175 同样整模块豁免：协议校验、动态工具与媒体请求原样发送。
 # 唯元 AGDC2-169 同样整模块豁免：top_p、非法 thinking 与媒体 URL 原样发送。
+# 词元宝 AGDC2-165 同样整模块豁免：非法参数、媒体、缓存及流式请求原样发送。
 # 杭州耘擎智联 yqzl 套件（test_yqzl_agdc2_75.py）同样整模块豁免（用户
 # 口径 2026-11-23）：九章 kimi-k3 测试报告「实际请求参数」原样重放，
 # 不注入采样参数；报告用例变更自动适用。
 # API易 aiyi 套件（test_aiyi_agdc2_74.py）同样整模块豁免（用户口径
 # 2026-11-25）：minimax-h3 视频生成接口（multipart 异步任务）无采样
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_cyb_agdc2_165.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -741,6 +742,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.shjb_k3_agdc2_87)
         elif "test_shjb_" in item.nodeid:
             item.add_marker(pytest.mark.shjb_k31_agdc2_87)
+        elif "test_cyb_" in item.nodeid:
+            item.add_marker(pytest.mark.cyb_agdc2_165)
         elif "test_cyts_agdc2_154" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_154)
         elif "test_gjkj_agdc2_151" in item.nodeid:
@@ -881,6 +884,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not cyts_explicit:
         items[:] = [i for i in items if "test_cyts_agdc2_98" not in i.nodeid]
+
+    # 词元宝 AGDC2-165 独立套件默认排除：仅显式 marker/文件/节点执行。
+    cyb_explicit = "cyb_agdc2_165" in markexpr or any(
+        "test_cyb_agdc2_165" in str(a) for a in (config.args or [])
+    )
+    if not cyb_explicit:
+        items[:] = [i for i in items if "test_cyb_agdc2_165" not in i.nodeid]
 
     # cyts AGDC2-154 套件默认排除：仅当 -m 表达式含 cyts_agdc2_154
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选
@@ -1102,6 +1112,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "cyts_agdc2_98: CY类测试 - 词元探索工单 AGDC2-98 kimi-k3.1-pro 问题总结回放 13 失败用例（预期行为按失败原因推断：504 超时/关闭思考契约/工具契约/缓存计量减前置命中/流式头/视频输入）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "cyb_agdc2_165: CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 34 用例（previous_response_id 排除；合法 1M 上限、input_audio、独立 usage 帧、结构化工具参数、Messages 用量一致、缓存热读及非门禁观测；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1746,6 +1760,43 @@ def _generate_kimi_thinking_reports(terminalreporter, config, cfg, chip_name,
         alluredir, records_path, summary_report_dir,
         model_name=model_name, base_url=base_url,
         chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_cyb165_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """词元宝 AGDC2-165 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_cyb_agdc2_165")
+        for r in ran
+    ):
+        return None
+    from tests.test_cyb_agdc2_165 import _CYB165_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "cyb_agdc2_165_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_CYB165_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.cyb_agdc2_165_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
         engine=config.getoption("--engine", default=None) or "",
     )
     return html_path, md_path
@@ -2628,6 +2679,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"Kimi K3.1 思考模式规则核验套件报告生成失败: {e}")
 
+    cyb165_report = None
+    try:
+        cyb165_report = _generate_cyb165_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"词元宝 AGDC2-165 套件报告生成失败: {e}")
+
     cyts_report = None
     try:
         cyts_report = _generate_cyts_reports(
@@ -2784,6 +2843,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "辰希科技 cxkj 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if cyb165_report:
+            html_path, md_path = cyb165_report
+            terminalreporter.write_sep(
+                "=", "词元宝 AGDC2-165 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if cyts_report:
             html_path, md_path = cyts_report
             terminalreporter.write_sep("=", "词元探索 cyts 套件测试报告已生成")
@@ -2881,7 +2946,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
-                or yqzl_report or cxkj_report or cyts_report or cyts_154_report
+                or yqzl_report or cxkj_report or cyb165_report or cyts_report
+                or cyts_154_report
                 or gjkj_151_report or xmjh174_report or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
