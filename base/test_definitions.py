@@ -2530,6 +2530,26 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证缓存命中时流式 finish 与独立 usage 帧及非流式响应顶层 cached_tokens 存在且与嵌套值一致，并保留现有扩展字段",
             ),
+            (
+                "K80",
+                "流式工具闭环 F1、Schema 与最终 receipt 全等（AGDC2-110）",
+                "P0 工具调用闭环/流式：第一步 record_probe 动态调用及第二步历史回传"
+                "最终回答与确定性样例不符。原始 request id：第一步 "
+                "2026113010131251384101967946088、第二步 2026113010131416577926582356692。"
+                "按 PDF 原始请求 max_completion_tokens=16384、reasoning_effort=low、"
+                "stream=true、include_usage=true、tool_choice=required，动态执行 "
+                "record_probe(location.city=Beijing,count=0,enabled=false)；要求恰好一次调用，"
+                "F1=1.0，arguments 解析后严格等于 {count:0,enabled:false,location:{city:Beijing}}，"
+                "且 count 为 JSON integer、enabled 为 JSON boolean、city 为 JSON string，"
+                "无额外字段，Schema 准确率 100%。第二步按原失败结构回传实际 assistant 正文、"
+                "思考和工具调用，tool_choice=none，静态工具结果为 "
+                "{\"receipt\":\"09e437328538a15baa685b88\"}。要求 [DONE]、stop、无新工具调用，"
+                "最终拼接正文不 Trim、不解析包装，严格全等 09e437328538a15baa685b88。"
+                "KimiK31；P0",
+                "streaming_tool_loop_f1_schema_exact_receipt_agdc2_110",
+                "P0",
+                "动态执行 record_probe 并回传历史，验证恰好一次调用、参数 Schema 完全一致及最终 receipt 与静态样例原文全等",
+            ),
         ],
     },
 }

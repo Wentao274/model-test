@@ -1,4 +1,4 @@
-"""缓存 TTL 专项测试套件（3 个 AGDC2-108 请求体分类 + 87 个报告检查项 + 2 个热读响应头回放 + 26 个计时/隔离场景，共 118 个 pytest 节点）。
+"""缓存 TTL 专项测试套件（3 个 AGDC2-108 请求体分类 + 87 个报告检查项 + 2 个热读响应头回放 + 27 个计时/隔离场景，共 119 个 pytest 节点）。
 
 报告来源：ones工单/杭州耘擎智联/AGDC2-75/九章kimi-k3测试报告_
 20261119-192419.html。原始 94 个缓存检查项中，7 个与专项完全重复的
@@ -6,10 +6,10 @@
 87 个不重复回放项；其余 REVIEW 36 项严格判为 PASS/FAIL，原始 badge 仅作
 追溯，遥测或协议结束标记等必要证据缺失即 FAIL。保留的 TTL 报告项按报告
 时长真实静默等待后二次探测，等待<TTL+10s 应命中、等待>=TTL+10s 应过期；其余真实
-计时与隔离验证由本套件 26 个专项场景负责：
+计时与隔离验证由本套件 27 个专项场景负责：
 
 1. 5m 存活期内再次请求应命中；
-2. 5m 恰好 300s 时再次请求应命中；
+2. 5m 恰好 300s 时原缓存应过期，不再命中；
 3. 5m 空闲 301s（TTL+1s）后原缓存应过期，不再命中；
 4. 5m 冷写后空闲 420s（7 分钟）原缓存应失效；
 5. 180s/360s/540s 三次回读均命中并续期；随后无活动 310s，原缓存应过期并重新写入；
@@ -43,6 +43,8 @@
 26. Messages 同前缀 5m 冷写后空闲 360s，原缓存应过期并重新写入
     （AGDC2-161 F2 未附真实报文，按工单 Messages 原生 system 内容块、
     max_tokens=1024、OK1 用户指令重建，并保留 cache_control ephemeral 5m）。
+27. Responses 原生非法 ttl/mode 校验：先执行 ttl=30M 返回 400 且错误指向 ttl，
+    再执行 mode=ephemeral 返回 400 且错误指向 mode（AGDC2-156 R-VAL-04/R-VAL-02）。
 
 补充 2 个热读响应头回放（Chat 非流式 5m/1h）：唯一前缀冷写后立即热读，
 断言缓存读取增加量==冷写量、两个 Msh-Usage-Cache-Write-Tokens 响应头均
@@ -50,7 +52,7 @@
 
 AGDC2-108 原始 30 例按请求体分组：递归保留 text 字段名及结构但忽略其
 内容，其余字段和内容必须一致，形成 3 类（1h 12 例、显式 5m 5 例、默认
-5m 13 例），位于 26 个专项之前。每类取首个源用例的原始请求体，在报告原
+5m 13 例），位于 27 个专项之前。每类取首个源用例的原始请求体，在报告原
 /v1/messages 路径回放 5 轮，逐轮断言 HTTP 200、基础 usage 计量及
 cache_creation 双分档字段；任意一轮字段缺失或类型非法即失败，0 不视为缺失。
 
@@ -59,13 +61,13 @@ cache_creation 双分档字段；任意一轮字段缺失或类型非法即失�
 均使用运行时唯一 220 条库存记录前缀。专项真实计时采用 time.monotonic()，
 等待完整响应后开始计算无活动时间。TTL 过期统一采用 10s 边界：差值小于
 10s 仍命中，等于或大于 10s 过期；命中续期后从最后一次命中重新计算无活动。
-26 个专项及 TTL- 报告回放项均标记 slow_ttl。收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；
+27 个专项及 TTL- 报告回放项均标记 slow_ttl。收集时为所有不含 ttl=1h 的 cache_ttl 节点追加 quick_ttl；
 -m quick_ttl 仅执行这些节点，纯 1h 与混合 1h 用例均排除，cache_ttl
 全量口径不变。
 
 报告：全轮次 recorder，conftest 会话末导出 cache_ttl_records.json，并由
 base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 支持
-MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 26 个专项及 2 个热读回放；
+MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 27 个专项及 2 个热读回放；
 3 个 AGDC2-108 分类与 87 个报告检查项不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
 17 场景使用。调用方须保证各 Key 属于不同租户，字符串不同不等于租户不同。
 报告只用 key1/key2/key3 和 $API_KEY/$TTL_API_KEY/
@@ -1097,14 +1099,15 @@ class TestCacheTTL:
 
     @pytest.mark.cache_ttl
     @pytest.mark.slow_ttl
-    def test_02_ttl_5m_hit_at_exact_300s(self, api_client, test_logger):
+    def test_02_ttl_5m_expires_at_300s(self, api_client, test_logger):
         failures: List[str] = []
         tag = uuid.uuid4().hex
-        first = _write_once(api_client, test_logger, "5m", tag, "5m 恰好 300s 首次写入")
+        first = _write_once(api_client, test_logger, "5m", tag, "5m 恰好 300s 过期首次写入")
         if _require_200(failures, "5m 300s 首次写入", first):
-            second = _read_once(api_client, test_logger, "5m", tag, "5m 恰好 300s 回读", 300)
-            _require_hit(failures, "5m 恰好 300s 回读", first, second, "5m")
-        _finish("5m 恰好 300s 再次请求应命中", "专项场景2", "等待 300s 后命中−前置命中==写入量",
+            second = _read_once(api_client, test_logger, "5m", tag, "5m 恰好 300s 过期回读", 300)
+            _require_miss(failures, "5m 恰好 300s 原缓存过期不命中", first, second, "5m")
+        _finish("5m 恰好 300s 原缓存应过期不命中", "专项场景2",
+                "冷写完成后等待 300s（恰好达到 5m）再请求，Cache 应过期、不得完整命中，且应重新写入",
                 "FAIL" if failures else "PASS", failures, test_logger)
 
     @pytest.mark.cache_ttl
@@ -1663,4 +1666,36 @@ class TestCacheTTL:
         _finish("Messages 5m 空闲 360s 原缓存应过期不命中", "专项场景26",
                 "AGDC2-160/161 补充：Messages 同前缀冷写后静默等待 360s，"
                 "cache_read_input_tokens 不得完整命中，且应重新写入",
+                "FAIL" if failures else "PASS", failures, test_logger)
+
+    @pytest.mark.cache_ttl
+    @pytest.mark.slow_ttl
+    def test_27_responses_invalid_mode_and_ttl(self, api_client, test_logger):
+        global _CURRENT_SCENE
+        failures: List[str] = []
+        scenarios = (
+            ("implicit", "30M", "ttl"),
+            ("ephemeral", "5m", "mode"),
+        )
+        for mode, ttl, field in scenarios:
+            _CURRENT_SCENE = f"Responses 非法 {field}（{mode}/{ttl}）"
+            payload = {
+                "model": api_client.model_name,
+                "max_output_tokens": 256,
+                "stream": False,
+                "store": False,
+                "input": [{"role": "user", "content":
+                           f"{_ticket_session_text(uuid.uuid4().hex)}\n请只回复 OK"}],
+                "prompt_cache_options": {"mode": mode, "ttl": ttl},
+            }
+            out = _send(api_client, "responses", payload, False)
+            _append_round("responses", payload, out)
+            if out["status"] != 400:
+                failures.append(f"Responses {field}={mode if field == 'mode' else ttl} "
+                                f"应 400，实际 HTTP {out['status']}：{out['text'][:400]!r}")
+            if field.lower() not in out["text"].lower():
+                failures.append(f"Responses 非法 {field} 的错误未定位字段 {field}，"
+                                f"实际={out['text'][:400]!r}")
+        _finish("Responses 非法 ttl=30M 与 mode=ephemeral 均应 400 并定位字段", "专项场景27",
+                "先执行 ttl=30M 返回 400 且错误指向 ttl；再执行 mode=ephemeral 返回 400 且错误指向 mode",
                 "FAIL" if failures else "PASS", failures, test_logger)

@@ -99,7 +99,10 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
 # 杭州灵通云 AGDC2-158 三场景同样整模块豁免：原始请求的 temperature/top_p/seed
 # 等采样参数保持原样，不覆盖、不注入。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py"}
+# 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
+# 原始请求不覆盖、不注入采样参数。
+# 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -751,6 +754,10 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.fszs_agdc2_160_xmjy_agdc2_161)
         elif "test_lxy_agdc2_158" in item.nodeid:
             item.add_marker(pytest.mark.lxy_agdc2_158)
+        elif "test_ymkj_agdc2_156" in item.nodeid:
+            item.add_marker(pytest.mark.ymkj_agdc2_156)
+        elif "test_ylkj_agdc2_155" in item.nodeid:
+            item.add_marker(pytest.mark.ylkj_agdc2_155)
         elif "test_cyts_agdc2_154" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_154)
         elif "test_gjkj_agdc2_151" in item.nodeid:
@@ -921,6 +928,26 @@ def pytest_collection_modifyitems(config, items):
             i for i in items if "test_lxy_agdc2_158" not in i.nodeid
         ]
 
+    # 永沐科技 AGDC2-156 非 TTL 独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    ymkj156_explicit = "ymkj_agdc2_156" in markexpr or any(
+        "test_ymkj_agdc2_156" in str(a) for a in (config.args or [])
+    )
+    if not ymkj156_explicit:
+        items[:] = [
+            i for i in items if "test_ymkj_agdc2_156" not in i.nodeid
+        ]
+
+    # 云岭科技 AGDC2-155 独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    ylkj155_explicit = "ylkj_agdc2_155" in markexpr or any(
+        "test_ylkj_agdc2_155" in str(a) for a in (config.args or [])
+    )
+    if not ylkj155_explicit:
+        items[:] = [
+            i for i in items if "test_ylkj_agdc2_155" not in i.nodeid
+        ]
+
     # cyts AGDC2-154 套件默认排除：仅当 -m 表达式含 cyts_agdc2_154
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选
     # MARKER_CYTS_AGDC2_154、本地 -m cyts_agdc2_154/指定路径均属显式；
@@ -1064,7 +1091,7 @@ def pytest_collection_modifyitems(config, items):
 
     # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl/quick_ttl
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL/
-    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 26 个专项及 2 个热读回放、本地
+    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 27 个专项及 2 个热读回放、本地
     # -m cache_ttl/quick_ttl/指定路径均属显式；3 个 AGDC2-108 分类与 87 个
     # 报告检查项不进 SPECIFIC_TEST）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
     cache_ttl_explicit = any(name in markexpr for name in ("cache_ttl", "quick_ttl")) or any(
@@ -1148,11 +1175,19 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 24 用例（仅 Messages 默认 5m 360s 过期，其他 TTL 过期排除；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 25 用例（新增 max_tokens=1048577 返回 400；仅 Messages 默认 5m 360s 过期，其他 TTL 过期排除；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
         "lxy_agdc2_158: 杭州灵通云 AGDC2-158 三场景独立套件 3 用例（RESP-014/HS1E-031/HS1E-048；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "ymkj_agdc2_156: 永沐科技 AGDC2-156 26 场景独立套件（10 个非 TTL + 16 个 TTL：Messages tools 8 项 + Messages cache 命中率 2 项 + 双协议 TTL 16 项；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "ylkj_agdc2_155: 云岭科技 AGDC2-155 独立套件 19 用例（非法 thinking.type 与官方一致不再复测；专属全轮次 HTML+MD 邮件附件；默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1216,7 +1251,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cache_ttl: 缓存 TTL 专项套件（3 个 AGDC2-108 请求体分类 + 87 个 AGDC2-75 报告检查项 + 2 个热读响应头回放 + 26 个计时/隔离场景，共 118 个 pytest 节点；AGDC2-108 每类原请求体 5 轮校验 cache_creation 双分档字段；5m/1h 命中、301s 过期不命中、310s/420s 失效、Responses/Messages 360s 过期、多用户 311s TTL 隔离、540s 三次续期后 310s 过期、1h 续期后 3611s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中、跨会话共享续期（1h 直接读不重复写入，311s 仍命中）、同会话切锁禁止、续期后 1h+10s 过期、省略 ttl 默认 5m（命中后 320s 过期）、空 ttl="" 默认 5m（命中后 320s 过期）、热读双 Msh 写入头=0 且正文写入=0；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
+        "cache_ttl: 缓存 TTL 专项套件（3 个 AGDC2-108 请求体分类 + 87 个 AGDC2-75 报告检查项 + 2 个热读响应头回放 + 27 个计时/隔离场景，共 119 个 pytest 节点；AGDC2-108 每类原请求体 5 轮校验 cache_creation 双分档字段；5m/1h 命中、301s 过期不命中、310s/420s 失效、Responses/Messages 360s 过期、Responses 非法 mode/ttl 400、多用户 311s TTL 隔离、540s 三次续期后 310s 过期、1h 续期后 3611s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）、同 Key Chat/Responses/Messages 跨协议命中、跨会话共享续期（1h 直接读不重复写入，311s 仍命中）、同会话切锁禁止、续期后 1h+10s 过期、省略 ttl 默认 5m（命中后 320s 过期）、空 ttl="" 默认 5m（命中后 320s 过期）、热读双 Msh 写入头=0 且正文写入=0；CYTS 同款专属 HTML+MD，默认收集排除，仅显式点名执行）",
     )
     config.addinivalue_line(
         "markers",
@@ -1906,6 +1941,80 @@ def _generate_lxy158_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_LXY158_RECORDER, file, ensure_ascii=False, indent=1)
     from base.lxy_agdc2_158_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_ymkj156_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """永沐科技 AGDC2-156 非 TTL 独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_ymkj_agdc2_156")
+        for r in ran
+    ):
+        return None
+    from tests.test_ymkj_agdc2_156 import _YMKJ156_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "ymkj_agdc2_156_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_YMKJ156_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.ymkj_agdc2_156_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_ylkj155_reports(terminalreporter, config, cfg, chip_name,
+                               model_name):
+    """云岭科技 AGDC2-155 独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_ylkj_agdc2_155")
+        for r in ran
+    ):
+        return None
+    from tests.test_ylkj_agdc2_155 import _YLKJ155_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "ylkj_agdc2_155_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_YLKJ155_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.ylkj_agdc2_155_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -2816,6 +2925,22 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"杭州灵通云 AGDC2-158 套件报告生成失败: {e}")
 
+    ymkj156_report = None
+    try:
+        ymkj156_report = _generate_ymkj156_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"永沐科技 AGDC2-156 套件报告生成失败: {e}")
+
+    ylkj155_report = None
+    try:
+        ylkj155_report = _generate_ylkj155_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"云岭科技 AGDC2-155 套件报告生成失败: {e}")
+
     cyts_report = None
     try:
         cyts_report = _generate_cyts_reports(
@@ -2990,6 +3115,18 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "杭州灵通云 AGDC2-158 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if ymkj156_report:
+            html_path, md_path = ymkj156_report
+            terminalreporter.write_sep(
+                "=", "永沐科技 AGDC2-156 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if ylkj155_report:
+            html_path, md_path = ylkj155_report
+            terminalreporter.write_sep(
+                "=", "云岭科技 AGDC2-155 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if cyts_report:
             html_path, md_path = cyts_report
             terminalreporter.write_sep("=", "词元探索 cyts 套件测试报告已生成")
@@ -3088,8 +3225,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or lxy158_report or cyts_report
-                or cyts_154_report or gjkj_151_report or xmjh174_report
+                or fszs160_xmjy161_report or lxy158_report or ymkj156_report
+                or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
+                or xmjh174_report
                 or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report

@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1595,6 +1595,14 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   隐式 5m、include_usage 和约 3200 字长前缀，按运行与协议使用唯一前缀，
   各冷写（写入量>0）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层
   cached_tokens 必须存在且等于 prompt_tokens_details.cached_tokens，嵌套与扩展字段保留。
+- K80: 流式工具闭环 F1/Schema/最终 receipt 全等（AGDC2-110） [P0]
+  PDF 唯一 P0 场景：工具调用闭环/流式，最终回答与确定性样例不符。按原始
+  max_completion_tokens=16384、reasoning_effort=low、stream+include_usage、
+  tool_choice=required 动态执行 record_probe，要求恰好一次且 F1=1.0；
+  arguments 解析后严格为 count=0（JSON integer）、enabled=false（JSON boolean）、
+  location.city=Beijing（JSON string），无额外字段，Schema=100%。第二步按原失败结构回传实际 assistant 历史，
+  tool_choice=none，静态 receipt=09e437328538a15baa685b88，要求 stop、
+  无新调用、最终正文不 Trim 原文全等。
 """
 
 import base64
@@ -21412,3 +21420,210 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K79 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: 流式与非流式缓存命中 usage 顶层 cached_tokens 均与嵌套值一致")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_streaming_tool_loop_f1_schema_exact_receipt_agdc2_110(
+            self, api_client: ModelAPIClient, test_logger):
+        """K80 [P0]: 工具闭环 F1=1.0、Schema 100%、最终 receipt 原文全等。"""
+        test_logger.info("=== 测试开始: K80 工具调用闭环 F1/Schema/最终全等（AGDC2-110）===")
+        failures: List[str] = []
+        headers = {"Content-Type": "application/json; charset=utf-8",
+                   "Accept": "text/event-stream"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        tool_definition = {
+            "type": "function",
+            "function": {
+                "name": "record_probe",
+                "description": "Record the exact supplied probe; never infer missing data.",
+                "parameters": {
+                    "additionalProperties": False,
+                    "properties": {
+                        "count": {"enum": [0], "type": "integer"},
+                        "enabled": {"enum": [False], "type": "boolean"},
+                        "location": {
+                            "additionalProperties": False,
+                            "properties": {"city": {"enum": ["Beijing"], "type": "string"}},
+                            "required": ["city"], "type": "object",
+                        },
+                    },
+                    "required": ["location", "count", "enabled"],
+                    "type": "object",
+                },
+                "strict": True,
+            },
+        }
+        first_payload = {
+            "max_completion_tokens": 16384,
+            "messages": [{
+                "content": "Use record_probe with location.city=Beijing, count=0, enabled=false. Then return only the receipt in its result.",
+                "role": "user",
+            }],
+            "model": api_client.model_name,
+            "reasoning_effort": "low",
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "tool_choice": "required",
+            "tools": [tool_definition],
+        }
+
+        def _post(payload: Dict[str, Any], scene: str) -> Optional[Dict[str, Any]]:
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": True, "scene": scene})
+            try:
+                response = api_client.session.post(
+                    f"{api_client.api_prefix}/chat/completions",
+                    json=payload, headers=headers,
+                    timeout=api_client.timeout, stream=True)
+            except requests.RequestException as exc:
+                failures.append(f"[K80] {scene} 请求异常: {exc}")
+                return None
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info("[K80] %s HTTP %s, request_id=%r", scene,
+                             response.status_code, request_id)
+            if response.status_code != 200:
+                failures.append(f"[K80] {scene} HTTP {response.status_code}（应 200），"
+                                f"响应截500={response.text[:500]!r}")
+                return None
+            out = {
+                "content": "", "reasoning": "", "finish": None,
+                "done": False, "parts": {}, "frames": [],
+            }
+            for line in response.text.splitlines():
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if data_text == "[DONE]":
+                    out["done"] = True
+                    continue
+                try:
+                    frame = json.loads(data_text)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(frame, dict):
+                    continue
+                out["frames"].append(frame)
+                for choice in frame.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    out["content"] += str(delta.get("content") or "")
+                    out["reasoning"] += str(delta.get("reasoning_content") or "")
+                    if choice.get("finish_reason") is not None:
+                        out["finish"] = choice["finish_reason"]
+                    for call in delta.get("tool_calls") or []:
+                        index = call.get("index", 0)
+                        part = out["parts"].setdefault(index, {
+                            "id": "", "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        })
+                        if call.get("id"):
+                            part["id"] = call["id"]
+                        function = call.get("function") or {}
+                        if function.get("name"):
+                            part["function"]["name"] = function["name"]
+                        if function.get("arguments"):
+                            part["function"]["arguments"] += function["arguments"]
+            out["tool_calls"] = [out["parts"][index] for index in sorted(out["parts"])]
+            return out
+
+        first = _post(first_payload, "K80 第一步动态工具触发")
+        if first is None:
+            assert not failures, "K80 第一步请求失败"
+            return
+        if not first["done"]:
+            failures.append("[K80] 第一步未收到 [DONE]")
+        if first["finish"] != "tool_calls":
+            failures.append(f"[K80] 第一步 finish_reason={first['finish']!r}（应 'tool_calls'）")
+        calls = first["tool_calls"]
+        if len(calls) != 1:
+            failures.append(f"[K80] 第一步工具调用数={len(calls)}（应恰好 1，F1 目标 1.0）")
+            call = None
+        else:
+            call = calls[0]
+        if call is not None:
+            function = call.get("function") or {}
+            if function.get("name") != "record_probe":
+                failures.append(f"[K80] 工具名={function.get('name')!r}（应 record_probe）")
+            try:
+                arguments = json.loads(function.get("arguments") or "")
+            except (ValueError, TypeError) as exc:
+                arguments = None
+                failures.append(f"[K80] 工具 arguments 不是合法 JSON：{exc}")
+            expected_arguments = {
+                "count": 0,
+                "enabled": False,
+                "location": {"city": "Beijing"},
+            }
+            if isinstance(arguments, dict):
+                if type(arguments.get("count")) is not int:
+                    failures.append(f"[K80] count 必须是 JSON integer 0，实际={arguments.get('count')!r}")
+                if type(arguments.get("enabled")) is not bool:
+                    failures.append(f"[K80] enabled 必须是 JSON boolean false，实际={arguments.get('enabled')!r}")
+                location = arguments.get("location")
+                if not isinstance(location, dict) or type(location.get("city")) is not str:
+                    failures.append(f"[K80] location.city 必须是 JSON string，实际={location!r}")
+            if arguments != expected_arguments:
+                failures.append(f"[K80] 工具参数 Schema 准确率不足 100%："
+                                f"期望={expected_arguments!r}，实际={arguments!r}")
+            if not call.get("id"):
+                failures.append("[K80] 第一步工具调用缺少 id，无法构造动态回传")
+            test_logger.info("[K80] 工具调用 F1=1.0，JSON Schema 准确率=100%（目标）")
+        if failures:
+            assert not failures, (
+                "K80 第一步工具触发/Schema 验证失败：\n" + "\n".join(failures))
+            return
+
+        second_payload = {
+            "max_completion_tokens": 16384,
+            "messages": [
+                {
+                    "content": "Use record_probe with location.city=Beijing, count=0, enabled=false. Then return only the receipt in its result.",
+                    "role": "user",
+                },
+                {
+                    "content": first["content"],
+                    "reasoning_content": first["reasoning"],
+                    "role": "assistant",
+                    "tool_calls": calls,
+                },
+                {
+                    "content": '{"receipt":"09e437328538a15baa685b88"}',
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                },
+            ],
+            "model": api_client.model_name,
+            "reasoning_effort": "low",
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "tool_choice": "none",
+            "tools": [tool_definition],
+        }
+        second = _post(second_payload, "K80 第二步动态历史回传")
+        if second is None:
+            assert not failures, "K80 第二步请求失败"
+            return
+        if not second["done"]:
+            failures.append("[K80] 第二步未收到 [DONE]")
+        if second["finish"] != "stop":
+            failures.append(f"[K80] 第二步 finish_reason={second['finish']!r}（应 'stop'）")
+        if second["tool_calls"]:
+            failures.append(f"[K80] 第二步 tool_choice=none 仍产生工具调用：{second['tool_calls']!r}")
+        expected_receipt = "09e437328538a15baa685b88"
+        if second["content"] != expected_receipt:
+            failures.append(f"[K80] 最终正文未与静态样例原文全等："
+                            f"期望={expected_receipt!r}，实际={second['content']!r}")
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K80 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: F1=1.0、Schema=100%、最终 receipt 原文全等")

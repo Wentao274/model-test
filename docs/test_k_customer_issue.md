@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -126,6 +126,7 @@
 | K77 | Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009） | 流式 level 三种写法漂移、address 丢失并平铺为 city/postal_code；按开发与整改建议验证 Schema 约束真正生效 | 与 K76 同 person schema，stream=true、Accept=text/event-stream；断言 HTTP 200、message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 city/zip，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，error_events 与块索引回退为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K78 | clear_thinking/preserve_thinking 低频参数拦截概率放大验证 | 非必现的 unsupported parameter(s) 拦截，复测 10 发可 200，但约 1% 概率出现，量大后拦截增加；按指定 200 次串行循环覆盖 | 两组各 100 次：A 组 clear_thinking=true、preserve_thinking=false（清除历史而不保留），B 组 clear_thinking=false、preserve_thinking=true（保留历史且不清除），仅传「请只回复 OK」和 model；合计循环 200 次、相邻间隔 500ms，逐次要求 HTTP 200，任一同类错误或其他非 200 即 FAIL，记录命中轮次、request id、error.type 和原始错误；KimiK31；P0、slow | P0 |
 | K79 | 缓存命中 usage 顶层 cached_tokens 与官方对齐（AGDC2-181） | 客户按官方行为从流式 usage 顶层读取 cached_tokens 计费，我方缓存命中时仅在 prompt_tokens_details 内返回；需补齐顶层字段并保持扩展字段兼容 | temperature=1、reasoning_effort=low、隐式 5m、include_usage、约 3200 字企业资料长前缀及「用一句话介绍你自己」；按运行与协议使用唯一前缀，流式/非流式各冷写（有效写入>0）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层 cached_tokens 必须等于嵌套值且>0；KimiK31；P0 | P0 |
+| K80 | 流式工具闭环 F1、Schema 与最终 receipt 全等（AGDC2-110） | PDF 唯一 P0：工具调用闭环/流式，最终回答与确定性样例不符；按原始动态工具触发与历史回传验证 | max_completion_tokens=16384、reasoning_effort=low、stream+include_usage、required；record_probe 恰好一次且 F1=1.0，arguments 严格 count=0（JSON integer）、enabled=false（JSON boolean）、city=Beijing（JSON string），无额外字段；第二步 tool_choice=none，回传实际历史，要求 stop、无新调用、最终正文不 Trim 全等 09e437328538a15baa685b88；KimiK31；P0 | P0 |
 
 
 ## 运行方式
@@ -5627,4 +5628,41 @@ model 环境注入；seed/temperature 未指定不注入。
 **注意事项**：
 - 本用例不验证 TTL 过期，不添加 slow 等待；
 - 原始长文附件未随问题提供，system 按给定约 3200 字企业资料形态重建，其余参数只使用问题原文明确给出的值。
+
+### test_streaming_tool_loop_f1_schema_exact_receipt_agdc2_110 (K80)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_streaming_tool_loop_f1_schema_exact_receipt_agdc2_110`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：Chat Completions 流式（两步闭环）
+- **追溯**：PDF 第 17 页，第一步 request id `2026113010131251384101967946088`、第二步 request id `2026113010131416577926582356692`
+
+**背景**：`image_zixiong.png` 中唯一 P0 失败为“工具调用闭环 / 流式”，现象是最终回答与确定性样例的预期不符。静态预期 receipt 为 `09e437328538a15baa685b88`。本用例同时验证动态触发一致性 F1、工具参数 JSON Schema 准确率及最终正文原文全等。
+
+**请求构造**：
+- 第一步使用 PDF 原始动态请求：`max_completion_tokens=16384`、`reasoning_effort=low`、`stream=true`、`stream_options.include_usage=true`、`tool_choice=required`；
+- `record_probe` 的 Schema 为 `additionalProperties=false`：根对象仅允许 `location/count/enabled`，`location` 仅允许 `city`，且 `city=Beijing`；
+- 第二步按原失败结构动态回填第一步实际 assistant 正文、思考与工具调用，`tool_choice=none`；工具结果静态为 `{"receipt":"09e437328538a15baa685b88"}`，`tool_call_id` 使用第一步实际 ID；
+- 不注入 temperature、top_p、response_format 等未提供参数。
+
+**断言**：
+1. 两步均 HTTP 200 且收到 `[DONE]`；第一步 `finish_reason=tool_calls`，第二步 `finish_reason=stop`；
+2. 第一步恰好一次 `record_probe`，即触发一致性 F1=1.0；
+3. `function.arguments` 可解析为 JSON 对象，且严格等于 `{"count":0,"enabled":false,"location":{"city":"Beijing"}}`：`count` 必须为 JSON integer 0、`enabled` 必须为 JSON boolean false、`location.city` 必须为 JSON string，禁止以 0/1 数值或布尔值混用替代；无额外字段，Schema 准确率 100%；
+4. 第二步无新工具调用，最终拼接正文严格等于 `09e437328538a15baa685b88`，不 Trim、不解析或接受 JSON 包装。
+
+**判定矩阵**：
+- 两次调用次数、工具名和参数全等 → F1=1.0、Schema=100%；
+- 最终正文与静态 receipt 原文全等 → PASS；
+- 少调用、多调用、工具名或参数错误、额外字段、非 stop、产生新调用或正文任何差异 → FAIL。
+
+**设计决策记录**：
+- **动态 ID 与思考不硬编码**：第二步使用实际返回的 ID、正文和 reasoning_content，不套用历史失败样本中的动态值；
+- **Schema 与正文分开验收**：工具参数按 JSON 值比较，正文按原始字符串比较，避免对象键序或空白差异掩盖内容错误；
+- **静态样例原文全等**：不接受 `{"receipt":"..."}` 包装、引号、Markdown、解释文字、前后空格或换行；
+- **其他失败不纳入**：仅处理图片标记的 P0 场景，不扩展为其他失败等级用例。
+
+**注意事项**：
+- PDF/图片未定义 F1 的批次聚合公式，本用例只计算该确定性单次触发场景，目标为 1.0/100%，不虚构宏平均或置信区间；
+- 原报告中的 `Trim()` 比较被有意收紧为原文全等。
 

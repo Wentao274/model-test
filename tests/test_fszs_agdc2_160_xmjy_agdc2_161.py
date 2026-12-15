@@ -1,4 +1,4 @@
-"""梵数智算 AGDC2-160 / 星冕聚元 AGDC2-161 合并复验套件（24 用例）。
+"""梵数智算 AGDC2-160 / 星冕聚元 AGDC2-161 合并复验套件（25 用例）。
 
 来源：ones工单/梵数智算/AGDC2-160/kimi-k3.1-pro-vip 整改需求.html、
 ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html、同目录截图，
@@ -11,7 +11,7 @@ ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html、同目�
 - 160/S7 与 161/F4 仅按产品经理明确的五类非法请求口径验证，报告未给出
   完整“12 类”清单，不虚构其余类别；其中输出预算按 AGDC2-180 最新截图
   口径，max_tokens/max_completion_tokens=1048576 均为合法上限且应 HTTP 200，
-  不再按 1M 超窗截断场景处理；
+  不再按 1M 超窗截断场景处理；超过 1048576 则由 U25 要求 HTTP 400 拦截；
 - 160/S8 与 161/F6 合并为三协议响应形态非门禁观测，保留完整原始帧；
 - 160/S6 与 161/F2 的 Chat、Responses 及 Messages 显式 5m 过期由既有
   cache_ttl 专项覆盖；本套件仅补充 Messages 省略 TTL 时默认 5m 的 360 秒
@@ -22,7 +22,7 @@ ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html、同目�
 
 场景映射：S1=U01/U02，S2/F1=U03/U04，S3=U05，S4=U06-U09，S5=U10，
 S6/F5=U11-U14，F3=U15，S7/F4=U16-U20，S8/F6=U21-U23，
-F2 Messages 默认 TTL 过期=U24。
+F2 Messages 默认 TTL 过期=U24，S7 超过合法 max_tokens 上限=U25。
 
 报告：全轮次 recorder 保存请求、响应摘要、完整 JSON/SSE、HTTP、响应头和
 耗时，由 base/fszs_agdc2_160_xmjy_agdc2_161_html_report.py 生成专属
@@ -822,7 +822,7 @@ def _run_observation(api_client: ModelAPIClient, test_logger, cid: str,
 
 @pytest.mark.fszs_agdc2_160_xmjy_agdc2_161
 class TestFszsAGDC2_160XmjyAGDC2_161:
-    """AGDC2-160/161：24 个合并场景，仅 U24 等待默认 TTL 过期。"""
+    """AGDC2-160/161：25 个合并场景，仅 U24 等待默认 TTL 过期。"""
 
     def test_01_messages_nonstream_availability(self, api_client, test_logger):
         _run_messages_availability(api_client, test_logger, False)
@@ -961,3 +961,12 @@ class TestFszsAGDC2_160XmjyAGDC2_161:
     @pytest.mark.slow_ttl
     def test_24_messages_default_ttl_expires_at_360s(self, api_client, test_logger):
         _run_messages_default_ttl_expiry(api_client, test_logger)
+
+    def test_25_gateway_max_tokens_above_limit_rejected(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U25", "chat", "160/S7 超过合法 max_tokens 上限",
+                   "max_tokens=1048577 超过合法上限应拦截",
+                   "HTTP 400（合法上限为 1048576，超过后不得继续生成）"),
+             {"model": api_client.model_name,
+              "messages": [{"role": "user", "content": "Say hi"}],
+              "max_tokens": 1048577}, 400)
