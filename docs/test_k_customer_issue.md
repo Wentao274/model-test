@@ -5553,9 +5553,9 @@ model 环境注入；seed/temperature 未指定不注入。
 - 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
 - 不要求固定 chunk 数或具体 reasoning_tokens 数值，避免超出原始判据。
 
-### test_clear_preserve_thinking_rejection_probability (K78)
+### test_clear_preserve_thinking_rejection_probability_agdc2_163 (K78)
 
-- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_clear_preserve_thinking_rejection_probability`
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_clear_preserve_thinking_rejection_probability_agdc2_163`
 - **优先级**：P0，slow 概率放大场景
 - **marker**：`k_customer_issue` / `KimiK31` / `p0` / `slow`
 - **协议**：Chat Completions（`/v1/chat/completions`，非流式）

@@ -2508,7 +2508,7 @@ TEST_CATEGORIES = {
                 "其余参数不注入、不并发、不重试掩盖。逐次要求 HTTP 200；任一请求"
                 "出现同类不支持参数错误或其他非 200 响应即 FAIL，并记录命中轮次、"
                 "request id、error.type 和原始错误。KimiK31；P0，slow 概率放大场景",
-                "clear_preserve_thinking_rejection_probability",
+                "clear_preserve_thinking_rejection_probability_agdc2_163",
                 "P0",
                 "循环 200 次验证 clear_thinking 和 preserve_thinking 请求均 HTTP 200，任一不支持参数错误或其他非 200 响应即判失败",
             ),

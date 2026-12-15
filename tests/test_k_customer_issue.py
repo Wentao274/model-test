@@ -21134,7 +21134,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
     @pytest.mark.KimiK31
     @pytest.mark.p0
     @pytest.mark.slow
-    def test_clear_preserve_thinking_rejection_probability(
+    def test_clear_preserve_thinking_rejection_probability_agdc2_163(
             self, api_client: ModelAPIClient, test_logger):
         """K78 [P0/slow]: 200 次 clear/preserve thinking 参数拦截概率验证。"""
         test_logger.info(
