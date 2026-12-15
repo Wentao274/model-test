@@ -4,7 +4,7 @@
 
 ---
 
-## 一、测试点总览（9 大类 × 164 个测试点）
+## 一、测试点总览（9 大类 × 165 个测试点）
 
 ### 分类概览
 
@@ -18,7 +18,7 @@
 | F. API 兼容性   | 7    | OpenAI 兼容（含 /v1/responses 新一代接口）、参数一致性     |
 | G. Chat Completions API 质量评估与回答相关性 | 13   | ChatCompletions API 生成质量、一致性、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | 11   | 多轮对话下历史思考的清除/保留、与 enable_thinking 的正交组合、reasoning_content 字段、多 assistant 边界、默认行为、行为级验证、last_user 边界、deployment 能力探测 |
-| K. 反馈问题验证 | 78   | 线上测试反馈的相关模型使用问题 |
+| K. 反馈问题验证 | 79   | 线上测试反馈的相关模型使用问题 |
 
 ---
 
@@ -266,13 +266,14 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K76 | Messages 非流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-008） | Messages 非流式 output_config.format 应真正执行 JSON Schema，输出裸 JSON 且五键及 address 嵌套完全符合约束 | /v1/messages 非流式原 person schema、output_config.effort=low、max_tokens=4096；断言 HTTP 200、裸 JSON 五键及嵌套 address 完整，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，禁止额外或平铺字段；KimiK31；仅登记 P1，不加优先级 marker | P1  |
 | K77 | Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009） | Messages 流式聚合输出应与非流式严格 Schema 一致，收到 message_stop 且无 error_events 或状态机回退 | 与 K76 同 person schema，stream=true、Accept=text/event-stream；断言 HTTP 200、message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 city/zip，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，error_events 与块索引回退为空；KimiK31；仅登记 P1，不加优先级 marker | P1  |
 | K78 | clear_thinking/preserve_thinking 低频参数拦截概率放大验证（200 次） | 200 次 clear/preserve thinking 请求均应 HTTP 200，任一不支持参数错误或其他非 200 响应即判失败 | 两组各 100 次：A 组 clear_thinking=true、preserve_thinking=false（清除历史而不保留），B 组 clear_thinking=false、preserve_thinking=true（保留历史且不清除），仅传「请只回复 OK」和 model；合计循环 200 次、相邻间隔 500ms，任一同类不支持参数错误或其他非 200 即 FAIL，记录命中轮次、request id、error.type 和原始错误；原始 request id=2026121014222817964085163001085；KimiK31；P0、slow 概率放大场景 | P0  |
+| K79 | 缓存命中 usage 顶层 cached_tokens 与官方对齐（AGDC2-181） | 缓存命中时流式独立 usage 帧及非流式响应顶层 cached_tokens 必须存在且等于 prompt_tokens_details.cached_tokens，现有嵌套和扩展字段保留 | 原请求 temperature=1、reasoning_effort=low、隐式 5m、include_usage、约 3200 字长前缀及「用一句话介绍你自己」；按运行与协议使用唯一前缀，流式/非流式各冷写（有效写入>0）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层值必须等于嵌套值且命中>0；原始写入 request id=2026121513384664202899811102350、命中=2026121513385035689005897497127；KimiK31；P0 | P0  |
 
 
 ---
 
 ## 三、测试执行优先级建议
 
-### P0（上线必测，75 项）
+### P0（上线必测，76 项）
 
 ```
 A1-A5, A8        基础推理 6 项
@@ -284,10 +285,10 @@ E1, E4           稳定性 2 项（E1 空输入、E4 特殊字符注入；E2/E3/
 F1, F3, F4, F6, F7   API 兼容 5 项（F3 模型列表升至 P0，F7 Responses API 新增）
 G1, G4, G5, G6, G7, G8, G9, G12  Chat Completions API 质量评估 8 项（G2 降为 P1，G8 升至 P0）
                      clear_thinking 参数行为 0 项（H 类全部降为 P1/P2，仅做选测）
-K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55, K57-K59, K61-K63, K70, K78  反馈问题验证 46 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55/K57-K59 于 2026-11-30 追加；K61 于 2026-12-02 追加；K62 于 2026-12-03 追加；K63 于 2026-12-04 追加；K70 于 2026-12-09 追加；K78 于 2026-12-14 追加，为 slow 概率放大场景）
+K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55, K57-K59, K61-K63, K70, K78, K79  反馈问题验证 47 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55/K57-K59 于 2026-11-30 追加；K61 于 2026-12-02 追加；K62 于 2026-12-03 追加；K63 于 2026-12-04 追加；K70 于 2026-12-09 追加；K78 于 2026-12-14 追加，为 slow 概率放大场景；K79 于 2026-12-15 追加）
 ```
 
-总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 46 = 75 项。
+总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 47 = 76 项。
 
 K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 轮历史含聊天模版控制词转义核验——消息正文含 ＜think＞B＜/think＞ 字

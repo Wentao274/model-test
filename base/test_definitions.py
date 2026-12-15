@@ -2512,6 +2512,24 @@ TEST_CATEGORIES = {
                 "P0",
                 "循环 200 次验证 clear_thinking 和 preserve_thinking 请求均 HTTP 200，任一不支持参数错误或其他非 200 响应即判失败",
             ),
+            (
+                "K79",
+                "缓存命中 usage 顶层 cached_tokens 与官方对齐（AGDC2-181）",
+                "客户按官方行为从流式 usage 顶层读取 cached_tokens 计费，我方缓存命中时"
+                "仅在 prompt_tokens_details 内返回，导致对账读取失败。原始复测 request id："
+                "写入 2026121513384664202899811102350、命中 2026121513385035689005897497127；"
+                "官方命中 chatcmpl-6b20d252cd19ed85636c2984 的顶层 cached_tokens=1536，"
+                "与嵌套值一致。按原请求保留 temperature=1、stream/stream_options.include_usage、"
+                "reasoning_effort=low、prompt_cache_options.mode=implicit/ttl=5m、约 3200 字"
+                "企业资料长前缀和 user「用一句话介绍你自己」，按运行与协议使用唯一前缀，"
+                "流式与非流式各执行冷写（有效写入>0）、命中一轮。命中时独立 usage 帧、finish/choice usage 及非流式 "
+                "usage 顶层 cached_tokens 必须为非负整数且等于嵌套 cached_tokens，命中值应>0；"
+                "嵌套 cache_write/template_cached_tokens 及 prompt_cache_options 扩展字段保留。"
+                "KimiK31；P0",
+                "usage_top_level_cached_tokens_agdc2_181",
+                "P0",
+                "验证缓存命中时流式 finish 与独立 usage 帧及非流式响应顶层 cached_tokens 存在且与嵌套值一致，并保留现有扩展字段",
+            ),
         ],
     },
 }

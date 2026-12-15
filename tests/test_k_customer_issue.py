@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1589,9 +1589,16 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   相邻间隔 500ms，总计 200 次；任一请求出现
   同类不支持参数错误或其他非 200 响应即 FAIL，并记录命中轮次、request id、
   状态码与原始错误。KimiK31。无并发、无重试掩盖。
+- K79: 缓存命中 usage 顶层 cached_tokens 与官方对齐（AGDC2-181） [P0]
+  客户计费对账按官方行为从流式 usage 顶层读取 cached_tokens，我方仅在
+  prompt_tokens_details 内返回。按原请求保留 temperature=1、reasoning_effort=low、
+  隐式 5m、include_usage 和约 3200 字长前缀，按运行与协议使用唯一前缀，
+  各冷写（写入量>0）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层
+  cached_tokens 必须存在且等于 prompt_tokens_details.cached_tokens，嵌套与扩展字段保留。
 """
 
 import base64
+import copy
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -21215,3 +21222,193 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K78 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: 200 次 clear/preserve thinking 请求均 HTTP 200")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_usage_top_level_cached_tokens_agdc2_181(
+            self, api_client: ModelAPIClient, test_logger):
+        """K79 [P0]: 缓存命中 usage 顶层 cached_tokens 与官方对齐。"""
+        test_logger.info("=== 测试开始: K79 usage 顶层 cached_tokens 对齐（AGDC2-181）===")
+        failures: List[str] = []
+        headers = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+
+        sections = []
+        for index in range(1, 17):
+            sections.append(
+                f"第{index}部分：某企业成立于2012年，专注云计算基础设施、数据治理和智能运维。"
+                f"其产品支持多地域部署、统一身份认证、弹性伸缩、审计追踪和开放接口，"
+                f"能够为制造、零售、金融及公共服务客户提供安全稳定的数字化平台。"
+                f"本资料编号{index:02d}，用于说明服务等级、数据备份、故障响应和兼容策略；"
+                "企业承诺按协议提供可用性保障、灰度升级、监控告警及技术支持，"
+                "并通过标准化流程保护客户数据、业务连续性和计费准确性。")
+        system_text = "\n".join(sections)
+        base_payload: Dict[str, Any] = {
+            "model": api_client.model_name,
+            "temperature": 1,
+            "reasoning_effort": "low",
+            "prompt_cache_options": {"mode": "implicit", "ttl": "5m"},
+            "messages": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": "用一句话介绍你自己。"},
+            ],
+        }
+
+        def _post(payload: Dict[str, Any], stream: bool, scene: str) -> Optional[Dict[str, Any]]:
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": stream, "scene": scene})
+            try:
+                response = api_client.session.post(
+                    f"{api_client.api_prefix}/chat/completions",
+                    json=payload, headers=headers,
+                    timeout=api_client.timeout, stream=stream)
+            except requests.RequestException as exc:
+                failures.append(f"[K79] {scene} 请求异常: {exc}（应 HTTP 200）")
+                return None
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info("[K79] %s HTTP %s, request_id=%r", scene,
+                             response.status_code, request_id)
+            if response.status_code != 200:
+                failures.append(f"[K79] {scene} HTTP {response.status_code}（应 200），"
+                                f"响应截500={response.text[:500]!r}")
+                return None
+            if not stream:
+                try:
+                    data = response.json()
+                except (ValueError, TypeError) as exc:
+                    failures.append(f"[K79] {scene} 非流式响应不是合法 JSON: {exc}")
+                    return None
+                if not isinstance(data, dict):
+                    failures.append(f"[K79] {scene} 非流式响应 JSON 顶层不是对象")
+                    return None
+                return {"data": data, "text": response.text}
+
+            frames: List[Dict[str, Any]] = []
+            done = False
+            for line in response.text.splitlines():
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if data_text == "[DONE]":
+                    done = True
+                    continue
+                try:
+                    frame = json.loads(data_text)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(frame, dict):
+                    frames.append(frame)
+            if not done:
+                failures.append(f"[K79] {scene} 未收到 [DONE]")
+            return {"frames": frames, "text": response.text}
+
+        def _check_hit_usage(usage: Any, scene: str) -> None:
+            if not isinstance(usage, dict):
+                failures.append(f"[K79] {scene} usage 不是对象: {usage!r}")
+                return
+            details = usage.get("prompt_tokens_details") or {}
+            nested = details.get("cached_tokens")
+            if not isinstance(nested, int) or isinstance(nested, bool) or nested <= 0:
+                failures.append(f"[K79] {scene} 未形成有效缓存命中，"
+                                f"prompt_tokens_details.cached_tokens={nested!r}")
+            top = usage.get("cached_tokens")
+            if not isinstance(top, int) or isinstance(top, bool) or top != nested:
+                failures.append(f"[K79] {scene} usage 顶层 cached_tokens 缺失或与嵌套值不一致: "
+                                f"顶层={top!r}, prompt_tokens_details.cached_tokens={nested!r}")
+            for key in ("cache_write_tokens", "template_cached_tokens"):
+                if key not in details:
+                    failures.append(f"[K79] {scene} 我方扩展字段 prompt_tokens_details.{key} 丢失")
+
+        def _check_cold_write(result: Dict[str, Any], stream: bool,
+                              protocol: str) -> bool:
+            usages: List[Dict[str, Any]] = []
+            if stream:
+                for frame in result["frames"]:
+                    if isinstance(frame.get("usage"), dict):
+                        usages.append(frame["usage"])
+                    for choice in frame.get("choices") or []:
+                        if isinstance(choice.get("usage"), dict):
+                            usages.append(choice["usage"])
+            elif isinstance((result["data"] or {}).get("usage"), dict):
+                usages.append(result["data"]["usage"])
+            writes = []
+            for usage in usages:
+                details = usage.get("prompt_tokens_details") or {}
+                write = details.get("cache_write_tokens")
+                if isinstance(write, int) and not isinstance(write, bool):
+                    writes.append(write)
+            if not writes:
+                failures.append(f"[K79] {protocol}冷写缺少 prompt_tokens_details.cache_write_tokens 计量")
+                return False
+            if not any(write > 0 for write in writes):
+                failures.append(f"[K79] {protocol}冷写未产生有效缓存写入，writes={writes!r}；"
+                                "唯一前缀不得直接复用其他协议或历史缓存")
+                return False
+            return True
+
+        def _check_stream_hit(result: Dict[str, Any]) -> None:
+            frames = result["frames"]
+            finish_frames = []
+            finish_usage_found = False
+            independent_usage = []
+            for frame in frames:
+                choices = frame.get("choices") or []
+                if any(choice.get("finish_reason") for choice in choices):
+                    finish_frames.append(frame)
+                if choices == [] and isinstance(frame.get("usage"), dict):
+                    independent_usage.append(frame)
+                if isinstance(frame.get("usage"), dict):
+                    _check_hit_usage(frame["usage"], "流式缓存命中 chunk")
+                for choice in choices:
+                    if isinstance(choice.get("usage"), dict):
+                        if choice.get("finish_reason"):
+                            finish_usage_found = True
+                        _check_hit_usage(choice["usage"], "finish/choice usage")
+            if not finish_frames:
+                failures.append("[K79] 流式缓存命中缺少 finish_reason 帧")
+            if not finish_usage_found:
+                failures.append("[K79] finish chunk 缺少 choices[].usage，"
+                                "无法验证顶层 cached_tokens 与官方 finish 行为对齐")
+            if not independent_usage:
+                failures.append("[K79] 流式缓存命中缺少 choices=[] 的独立 usage 帧")
+            for frame in independent_usage:
+                options = frame.get("prompt_cache_options") or {}
+                if options.get("mode") != "implicit" or options.get("ttl") != "5m":
+                    failures.append(f"[K79] 独立 usage 帧 prompt_cache_options 扩展字段改变: {options!r}")
+
+        for stream in (True, False):
+            payload = copy.deepcopy(base_payload)
+            protocol = "流式" if stream else "非流式"
+            unique_prefix = f"K79-{protocol}-{uuid.uuid4().hex}"
+            payload["messages"][0]["content"] = f"{unique_prefix}\n{system_text}"
+            if stream:
+                payload["stream"] = True
+                payload["stream_options"] = {"include_usage": True}
+            else:
+                payload["stream"] = False
+            cold = _post(payload, stream, f"K79 {protocol}缓存写入")
+            if cold is None or not _check_cold_write(cold, stream, protocol):
+                continue
+            hit = _post(payload, stream, f"K79 {protocol}缓存命中")
+            if hit is None:
+                continue
+            if stream:
+                _check_stream_hit(hit)
+            else:
+                _check_hit_usage((hit["data"] or {}).get("usage"), "非流式缓存命中响应")
+
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K79 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: 流式与非流式缓存命中 usage 顶层 cached_tokens 均与嵌套值一致")
