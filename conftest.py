@@ -97,7 +97,9 @@ RAW_SAMPLING_PARAM_TESTS = {
 # API易 aiyi 套件（test_aiyi_agdc2_74.py）同样整模块豁免（用户口径
 # 2026-11-25）：minimax-h3 视频生成接口（multipart 异步任务）无采样
 # 参数概念，不注入 temperature/top_p/seed；新增 aiyi 用例自动适用。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py"}
+# 杭州灵通云 AGDC2-158 三场景同样整模块豁免：原始请求的 temperature/top_p/seed
+# 等采样参数保持原样，不覆盖、不注入。
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -747,6 +749,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.cyb_agdc2_165)
         elif "test_fszs_agdc2_160_xmjy_agdc2_161" in item.nodeid:
             item.add_marker(pytest.mark.fszs_agdc2_160_xmjy_agdc2_161)
+        elif "test_lxy_agdc2_158" in item.nodeid:
+            item.add_marker(pytest.mark.lxy_agdc2_158)
         elif "test_cyts_agdc2_154" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_154)
         elif "test_gjkj_agdc2_151" in item.nodeid:
@@ -905,6 +909,16 @@ def pytest_collection_modifyitems(config, items):
         items[:] = [
             i for i in items
             if "test_fszs_agdc2_160_xmjy_agdc2_161" not in i.nodeid
+        ]
+
+    # 杭州灵通云 AGDC2-158 三场景独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    lxy158_explicit = "lxy_agdc2_158" in markexpr or any(
+        "test_lxy_agdc2_158" in str(a) for a in (config.args or [])
+    )
+    if not lxy158_explicit:
+        items[:] = [
+            i for i in items if "test_lxy_agdc2_158" not in i.nodeid
         ]
 
     # cyts AGDC2-154 套件默认排除：仅当 -m 表达式含 cyts_agdc2_154
@@ -1135,6 +1149,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 24 用例（仅 Messages 默认 5m 360s 过期，其他 TTL 过期排除；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "lxy_agdc2_158: 杭州灵通云 AGDC2-158 三场景独立套件 3 用例（RESP-014/HS1E-031/HS1E-048；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1851,6 +1869,43 @@ def _generate_fszs160_xmjy161_reports(terminalreporter, config, cfg, chip_name,
         json.dump(
             _FSZS160_XMJY161_RECORDER, file, ensure_ascii=False, indent=1)
     from base.fszs_agdc2_160_xmjy_agdc2_161_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_lxy158_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """杭州灵通云 AGDC2-158 三场景独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_lxy_agdc2_158")
+        for r in ran
+    ):
+        return None
+    from tests.test_lxy_agdc2_158 import _LXY158_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "lxy_agdc2_158_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_LXY158_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.lxy_agdc2_158_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -2753,6 +2808,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 套件报告生成失败: {e}")
 
+    lxy158_report = None
+    try:
+        lxy158_report = _generate_lxy158_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"杭州灵通云 AGDC2-158 套件报告生成失败: {e}")
+
     cyts_report = None
     try:
         cyts_report = _generate_cyts_reports(
@@ -2921,6 +2984,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if lxy158_report:
+            html_path, md_path = lxy158_report
+            terminalreporter.write_sep(
+                "=", "杭州灵通云 AGDC2-158 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if cyts_report:
             html_path, md_path = cyts_report
             terminalreporter.write_sep("=", "词元探索 cyts 套件测试报告已生成")
@@ -3019,8 +3088,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or cyts_report or cyts_154_report
-                or gjkj_151_report or xmjh174_report or xgyj_report or shsh_report
+                or fszs160_xmjy161_report or lxy158_report or cyts_report
+                or cyts_154_report or gjkj_151_report or xmjh174_report
+                or xgyj_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
                 or whaf175_report or weiy169_report or weiy_report

@@ -126,7 +126,10 @@ def _curl_for_round(rd: dict, base_url: str, protocol: str = "",
         'curl -s -X POST "{}"'.format(url),
         '-H "Content-Type: application/json"',
     ]
-    if endpoint in ("anthropic", "messages"):
+    auth_style = rd.get("auth_style") or ""
+    if auth_style == "bearer":
+        parts.append('-H "Authorization: Bearer $API_KEY"')
+    elif auth_style == "x-api-key" or endpoint in ("anthropic", "messages"):
         parts.append('-H "x-api-key: $API_KEY"')
         parts.append('-H "anthropic-version: 2023-06-01"')
     else:
