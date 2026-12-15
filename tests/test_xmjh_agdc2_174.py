@@ -136,6 +136,13 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
     relative_path = case["path"].removeprefix("/v1/")
     url = f"{api_client.api_prefix}/{relative_path}"
     log_messages = payload.get("messages") or [payload.get("input") or payload]
+    if isinstance(log_messages, str):
+        log_messages = [{"role": "user", "content": log_messages}]
+    else:
+        log_messages = [
+            {"role": "user", "content": item} if isinstance(item, str) else item
+            for item in log_messages
+        ]
     TestLogger.log_request(
         _CURRENT_LOGGER, log_messages,
         {"endpoint": case["path"], "stream": False, "scene": _CURRENT_SCENE})
