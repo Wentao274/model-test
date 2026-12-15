@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -124,6 +124,7 @@
 | K75 | Chat 流式 JSON Schema 与 chunk id 一致性（AGDC2-164 / HS1E-FMT-005） | 原始不通过：流式 JSON Schema 输出不合规且 chunk id 不一致；按官方最近行为验证结构化约束与流式 id 一致 | Chat 流式 response_format.json_schema person+strict=true、reasoning_effort=low、include_usage=true；断言 HTTP 200、裸 JSON 五键、name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，全部非空 chunk id 唯一，[DONE] 与 error_events/state_errors 为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K76 | Messages 非流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-008） | 非流式 output_config.format 被静默剥离，level/zip 漂移且带 markdown 围栏；按开发映射整改为 Chat response_format.json_schema | /v1/messages 非流式原 person schema、output_config.effort=low、max_tokens=4096；断言 HTTP 200、裸 JSON 五键及嵌套 address 完整，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，禁止额外或平铺字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K77 | Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009） | 流式 level 三种写法漂移、address 丢失并平铺为 city/postal_code；按开发与整改建议验证 Schema 约束真正生效 | 与 K76 同 person schema，stream=true、Accept=text/event-stream；断言 HTTP 200、message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 city/zip，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，error_events 与块索引回退为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
+| K78 | clear_thinking/preserve_thinking 低频参数拦截概率放大验证 | 非必现的 unsupported parameter(s) 拦截，复测 10 发可 200，但约 1% 概率出现，量大后拦截增加；按指定 200 次串行循环覆盖 | 两组各 100 次：A 组 clear_thinking=true、preserve_thinking=false（清除历史而不保留），B 组 clear_thinking=false、preserve_thinking=true（保留历史且不清除），仅传「请只回复 OK」和 model；合计循环 200 次、相邻间隔 500ms，逐次要求 HTTP 200，任一同类错误或其他非 200 即 FAIL，记录命中轮次、request id、error.type 和原始错误；KimiK31；P0、slow | P0 |
 
 
 ## 运行方式
@@ -5551,4 +5552,40 @@ model 环境注入；seed/temperature 未指定不注入。
 **注意事项**：
 - 本用例仅登记 P1，不带优先级 decorator；请求超时沿用 `api_client.timeout`；
 - 不要求固定 chunk 数或具体 reasoning_tokens 数值，避免超出原始判据。
+
+### test_clear_preserve_thinking_rejection_probability (K78)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_clear_preserve_thinking_rejection_probability`
+- **优先级**：P0，slow 概率放大场景
+- **marker**：`k_customer_issue` / `KimiK31` / `p0` / `slow`
+- **协议**：Chat Completions（`/v1/chat/completions`，非流式）
+- **追溯**：上游 request id `2026121014222817964085163001085`
+
+**背景**：客户上游错误为 `Validation: Unsupported parameter(s): clear_thinking, preserve_thinking`。问题不是必现，复测 10 发可 HTTP 200，但约 1% 概率被拦截，量大后拦截数量增加，因此需要以循环请求放大低频问题。
+
+**请求构造**：
+- `model` 环境注入，仅一条 user 消息「请只回复 OK」；
+- A 组 `clear_thinking=true`、`preserve_thinking=false`（清除历史而不保留）；B 组 `clear_thinking=false`、`preserve_thinking=true`（保留历史且不清除），其余采样与生成参数不注入；
+- 每组各 100 次串行请求，合计 200 次，间隔 500ms，不并发、不通过重试掩盖真实拦截。
+
+**断言**：
+1. 每次请求必须为 HTTP 200；
+2. 任一请求出现 `Unsupported parameter(s)` 且同时包含 `clear_thinking`、`preserve_thinking` 时，即判客户问题复现并 FAIL；
+3. 其他非 200 响应同样 FAIL，并记录命中轮次、request id、error.type、原始错误及响应片段。
+
+**判定矩阵**：
+- 200 次全部 HTTP 200 → PASS；
+- 任一次出现目标 400 或其他非 200 → FAIL，命中轮次和错误证据一并保留；
+- 请求异常 → FAIL，并停止继续发起后续请求，避免掩盖失败。
+
+**设计决策记录**：
+- **概率放大而非单次判定**：200 次串行可覆盖低频拦截，间隔 500ms 避免突发流量影响概率形态；
+- **两组相反语义独立构造**：A 组清除且不保留，B 组保留且不清除，避免同时打开相反开关而混淆场景。
+- **精确识别目标错误**：目标 400 必须同时包含两个参数字段和 `unsupported parameter`，防止把无关错误文案混为当前问题；
+- **不弱化其他异常**：其他非 200 也判失败，确保概率验证不会把新的服务异常漏掉；
+- **失败即停止**：命中后不再继续请求，减少无效消耗并保留第一现场。
+
+**注意事项**：
+- 本用例为 slow 场景，完整执行约 100 秒间隔等待，另加模型响应时间；
+- 不使用真实远端重试来“修复”概率问题，测试目标是识别并阻断回归，而非证明每次运行都会复现。
 

@@ -2495,6 +2495,23 @@ TEST_CATEGORIES = {
                 "P1",
                 "Messages 流式聚合输出应与非流式严格 Schema 一致，收到 message_stop 且无 error_events 或状态机回退",
             ),
+            (
+                "K78",
+                "clear_thinking/preserve_thinking 低频参数拦截概率放大验证（200 次）",
+                "客户 upstream returned 400：Validation: Unsupported parameter(s): "
+                "clear_thinking, preserve_thinking（request id: "
+                "2026121014222817964085163001085）。问题非必现，复测 10 发可 200，"
+                "但约 1% 概率被拦截，量大后拦截数增加。按当前指定场景串行请求 "
+                "200 次、相邻间隔 500ms，分两组各 100 次：A 组 clear_thinking=true、"
+                "preserve_thinking=false（清除历史而不保留），B 组 clear_thinking=false、"
+                "preserve_thinking=true（保留历史且不清除），消息仅「请只回复 OK」，model 环境注入，"
+                "其余参数不注入、不并发、不重试掩盖。逐次要求 HTTP 200；任一请求"
+                "出现同类不支持参数错误或其他非 200 响应即 FAIL，并记录命中轮次、"
+                "request id、error.type 和原始错误。KimiK31；P0，slow 概率放大场景",
+                "clear_preserve_thinking_rejection_probability",
+                "P0",
+                "循环 200 次验证 clear_thinking 和 preserve_thinking 请求均 HTTP 200，任一不支持参数错误或其他非 200 响应即判失败",
+            ),
         ],
     },
 }

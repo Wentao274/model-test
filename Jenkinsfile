@@ -296,6 +296,7 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_json_schema_stream_agdc2_164',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_nonstream_agdc2_164',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_messages_json_schema_stream_agdc2_164',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_clear_preserve_thinking_rejection_probability',
             'tests/test_cache_ttl.py::TestCacheTTL::test_01_ttl_5m_hit_within_lifetime',
             'tests/test_cache_ttl.py::TestCacheTTL::test_02_ttl_5m_hit_at_exact_300s',
             'tests/test_cache_ttl.py::TestCacheTTL::test_03_ttl_5m_hit_at_305s',

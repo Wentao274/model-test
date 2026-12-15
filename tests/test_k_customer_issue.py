@@ -4,8 +4,8 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
-K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
 不写入测试代码。与其他测试类一致，目标服务地址与凭证由 Jenkinsfile 构建
@@ -1580,6 +1580,15 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   [P1——仅登记，不添加 pytest 优先级 marker]
   与 K76 同一严格 Schema，改为 stream=true；按 text_delta 聚合正文，要求收到
   message_stop、error_events 为空，五键与嵌套结构完全合规，禁止字段漂移。
+- K78: clear_thinking/preserve_thinking 低频参数拦截概率放大验证 [P0，slow]
+  客户 upstream returned 400：Validation: Unsupported parameter(s): clear_thinking,
+  preserve_thinking。问题非必现，客户复测 10 发可 200，但约 1% 概率被拦截，
+  量大后拦截数增加。按当前指定场景串行执行两组请求：A 组
+  clear_thinking=true/preserve_thinking=false（清除历史而不保留），B 组
+  clear_thinking=false/preserve_thinking=true（保留历史且不清除），每组各 100 次、
+  相邻间隔 500ms，总计 200 次；任一请求出现
+  同类不支持参数错误或其他非 200 响应即 FAIL，并记录命中轮次、request id、
+  状态码与原始错误。KimiK31。无并发、无重试掩盖。
 """
 
 import base64
@@ -21120,3 +21129,89 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K77 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: Messages 流式严格 Schema 与状态机均合规")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    @pytest.mark.slow
+    def test_clear_preserve_thinking_rejection_probability(
+            self, api_client: ModelAPIClient, test_logger):
+        """K78 [P0/slow]: 200 次 clear/preserve thinking 参数拦截概率验证。"""
+        test_logger.info(
+            "=== 测试开始: K78 clear/preserve thinking 参数拦截概率验证（200 次，"
+            "相邻间隔 500ms）===")
+        failures: List[str] = []
+        headers = {"Content-Type": "application/json"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+        scenarios = (
+            ("A 清除历史且不保留", True, False),
+            ("B 保留历史且不清除", False, True),
+        )
+        for scenario, clear_value, preserve_value in scenarios:
+            payload: Dict[str, Any] = {
+                "model": api_client.model_name,
+                "messages": [{"role": "user", "content": "请只回复 OK"}],
+                "clear_thinking": clear_value,
+                "preserve_thinking": preserve_value,
+            }
+            for attempt in range(1, 101):
+                TestLogger.log_request(
+                    test_logger, payload["messages"],
+                    {"endpoint": "/v1/chat/completions", "stream": False,
+                     "scene": f"K78 {scenario} 第 {attempt}/100 次请求"})
+                response = None
+                try:
+                    response = api_client.session.post(
+                        f"{api_client.api_prefix}/chat/completions",
+                        json=payload, headers=headers,
+                        timeout=api_client.timeout, stream=False)
+                except requests.RequestException as exc:
+                    failures.append(f"[K78] {scenario} 第 {attempt}/100 次请求异常: {exc}（应 HTTP 200）")
+                    break
+                status = response.status_code
+                if status != 200:
+                    try:
+                        error_body = response.json()
+                    except (ValueError, TypeError):
+                        error_body = {}
+                    request_id = (
+                        response.headers.get("msh-request-id")
+                        or response.headers.get("x-request-id")
+                        or response.headers.get("x-oneapi-request-id")
+                        or error_body.get("id") or error_body.get("request_id")
+                    )
+                    error = error_body.get("error") or {}
+                    message = str(error.get("message") or response.text)
+                    error_type = str(error.get("type") or "")
+                    lowered = message.lower()
+                    is_target_rejection = (
+                        status == 400
+                        and "clear_thinking" in lowered
+                        and "preserve_thinking" in lowered
+                        and "unsupported parameter" in lowered
+                    )
+                    if is_target_rejection:
+                        failures.append(
+                            f"[K78] {scenario} 第 {attempt}/100 次复现参数拦截: "
+                            f"HTTP {status}, request_id={request_id!r}, "
+                            f"error.type={error_type!r}, message={message!r}")
+                    else:
+                        failures.append(
+                            f"[K78] {scenario} 第 {attempt}/100 次响应异常: HTTP {status}, "
+                            f"request_id={request_id!r}, 响应截500={response.text[:500]!r}")
+                    break
+                if attempt % 50 == 0:
+                    test_logger.info(f"[K78] {scenario} 已完成 {attempt}/100 次请求，当前均 HTTP 200")
+                if attempt < 100:
+                    time.sleep(0.5)
+            if failures:
+                break
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K78 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: 200 次 clear/preserve thinking 请求均 HTTP 200")
