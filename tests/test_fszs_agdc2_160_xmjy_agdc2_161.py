@@ -1,0 +1,963 @@
+"""梵数智算 AGDC2-160 / 星冕聚元 AGDC2-161 合并复验套件（24 用例）。
+
+来源：ones工单/梵数智算/AGDC2-160/kimi-k3.1-pro-vip 整改需求.html、
+ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html、同目录截图，
+以及用户补充的 save_text 流式工具调用请求和产品经理口径。模型、地址、密钥
+均由运行环境注入，不固化报告中的渠道地址或凭据。
+
+合并与排除：
+- 160/S2 与 161/F1 合并为 Chat 独立 usage 末帧及 include_usage 开关验证；
+- 160/S3 与补充 save_text 合并为强制工具调用的 delta.tool_calls 验证；
+- 160/S7 与 161/F4 仅按产品经理明确的五类非法请求口径验证，报告未给出
+  完整“12 类”清单，不虚构其余类别；其中输出预算按 AGDC2-180 最新截图
+  口径，max_tokens/max_completion_tokens=1048576 均为合法上限且应 HTTP 200，
+  不再按 1M 超窗截断场景处理；
+- 160/S8 与 161/F6 合并为三协议响应形态非门禁观测，保留完整原始帧；
+- 160/S6 与 161/F2 的 Chat、Responses 及 Messages 显式 5m 过期由既有
+  cache_ttl 专项覆盖；本套件仅补充 Messages 省略 TTL 时默认 5m 的 360 秒
+  过期路径，不重复其他过期场景；缓存键回显、5m 回显和 Warm 连续命中仍验证；
+- 161/F3 previous_response_id 按官 key HTTP 400 保持，不改成客户原期望 200；
+- 161/F5 的 message_start/message_delta 计量差异为“待确认”观测，Warm 漂移
+  仍按连续命中验证。
+
+场景映射：S1=U01/U02，S2/F1=U03/U04，S3=U05，S4=U06-U09，S5=U10，
+S6/F5=U11-U14，F3=U15，S7/F4=U16-U20，S8/F6=U21-U23，
+F2 Messages 默认 TTL 过期=U24。
+
+报告：全轮次 recorder 保存请求、响应摘要、完整 JSON/SSE、HTTP、响应头和
+耗时，由 base/fszs_agdc2_160_xmjy_agdc2_161_html_report.py 生成专属
+HTML+Markdown。默认收集排除，仅显式 marker/文件/节点执行；不进
+SPECIFIC_TEST。整模块保持原始请求参数，不参与全局采样覆盖。
+"""
+
+import base64
+import copy
+import io
+import json
+import math
+import struct
+import time
+import uuid
+import wave
+from typing import Any, Dict, List, Optional, Tuple
+
+import pytest
+import requests
+
+from base.api_client import ModelAPIClient
+from base.logger import TestLogger
+
+_FSZS160_XMJY161_RECORDER: List[Dict[str, Any]] = []
+_PENDING_ROUNDS: List[Dict[str, Any]] = []
+_CURRENT_SCENE = ""
+_CURRENT_LOGGER = None
+_CURRENT_CASE: Optional[Dict[str, Any]] = None
+_PATHS = {"chat": "/v1/chat/completions", "responses": "/v1/responses",
+          "messages": "/v1/messages"}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_and_close_pending_rounds():
+    """异常终止时保留已录轮次为 FAIL，且不把轮次串给下一用例。"""
+    global _CURRENT_CASE
+    del _PENDING_ROUNDS[:]
+    _CURRENT_CASE = None
+    yield
+    if _PENDING_ROUNDS and _CURRENT_CASE:
+        case = _CURRENT_CASE
+        rounds = list(_PENDING_ROUNDS)
+        last = rounds[-1]
+        _FSZS160_XMJY161_RECORDER.append({
+            "cid": case["cid"], "rule": case["rule"], "title": case["title"],
+            "protocol": case["endpoint"], "path": case["path"],
+            "expect": case["expect"], "verdict": "FAIL",
+            "failures": ["用例在断言汇总前异常终止，详见 pytest error"],
+            "rounds": rounds, "endpoint": case["endpoint"],
+            "req_body": last.get("req_body"), "resp_body": last.get("resp_body"),
+            "status": last.get("status"),
+            "elapsed": round(sum((item.get("elapsed") or 0) for item in rounds), 3),
+        })
+    del _PENDING_ROUNDS[:]
+    _CURRENT_CASE = None
+
+
+# ---------------------------------------------------------------- 请求与录制
+
+
+def _case(cid: str, endpoint: str, rule: str, title: str,
+          expect: str) -> Dict[str, Any]:
+    return {"cid": cid, "endpoint": endpoint, "path": _PATHS[endpoint],
+            "rule": rule, "title": title, "expect": expect}
+
+
+def _append_round(case: Dict[str, Any], payload: Dict[str, Any],
+                  out: Dict[str, Any], stream: bool) -> None:
+    headers = out.get("headers") or {}
+    msh_headers = {
+        key: value for key, value in headers.items()
+        if key.lower().startswith(("msh-", "x-msh-"))
+    }
+    request_id = next(
+        (value for key, value in headers.items()
+         if key.lower() in ("msh-request-id", "x-request-id", "x-oneapi-request-id")),
+        None,
+    )
+    content_type = next(
+        (value for key, value in headers.items() if key.lower() == "content-type"),
+        None,
+    )
+    _PENDING_ROUNDS.append({
+        "scene": _CURRENT_SCENE, "endpoint": case["endpoint"],
+        "path": case["path"], "req_body": payload,
+        "resp_body": {
+            "status": out.get("status"), "stream": stream,
+            "finish": out.get("finish"), "done": out.get("done"),
+            "event_types": out.get("event_types"), "usage": out.get("usage"),
+            "content": (out.get("content") or "")[:600],
+            "reasoning": (out.get("reasoning") or "")[:300],
+            "text_head": (out.get("text") or "")[:500],
+            "raw_response": out.get("text") or "",
+            "frames": out.get("frames"),
+            "message_start_usage": out.get("message_start_usage"),
+            "message_delta_usage": out.get("message_delta_usage"),
+            "function_calls": out.get("function_calls"),
+            "tool_call_deltas": out.get("tool_call_deltas"),
+            "header_count": len(headers), "msh_headers": msh_headers,
+            "content_type": content_type, "request_id": request_id,
+            "error": out.get("error"),
+        },
+        "status": out.get("status"),
+        "elapsed": round(out.get("elapsed") or 0, 3),
+    })
+
+
+def _post(api_client: ModelAPIClient, case: Dict[str, Any],
+          payload: Dict[str, Any], stream: bool = False) -> Dict[str, Any]:
+    global _CURRENT_CASE
+    _CURRENT_CASE = case
+    headers = {"Content-Type": "application/json"}
+    if case["endpoint"] == "messages":
+        headers["anthropic-version"] = "2023-06-01"
+        # session 默认携带 Bearer；None 可在 requests 合并头时移除它，
+        # 确保本轮与报告 curl 均为 x-api-key 单鉴权形态。
+        headers["Authorization"] = None
+        if api_client.api_key:
+            headers["x-api-key"] = api_client.api_key
+    elif api_client.api_key:
+        headers["Authorization"] = f"Bearer {api_client.api_key}"
+    url = f"{api_client.api_prefix}/{case['path'].removeprefix('/v1/')}"
+    log_messages = payload.get("messages") or payload.get("input") or [payload]
+    if isinstance(log_messages, str):
+        log_messages = [{"role": "user", "content": log_messages}]
+    TestLogger.log_request(
+        _CURRENT_LOGGER, log_messages,
+        {"endpoint": case["path"], "stream": stream, "scene": _CURRENT_SCENE})
+    started = time.time()
+    try:
+        resp = api_client.session.post(
+            url, json=payload, headers=headers,
+            timeout=api_client.timeout, stream=stream)
+        text = resp.text or ""
+        status = resp.status_code
+        response_headers = dict(resp.headers)
+    except requests.RequestException as exc:
+        out = {"status": None, "headers": {}, "text": str(exc), "json": None,
+               "usage": {}, "content": "", "reasoning": "", "finish": None,
+               "done": False, "elapsed": time.time() - started,
+               "error": str(exc), "frames": [], "function_calls": [],
+               "tool_call_deltas": [], "event_types": []}
+        _append_round(case, payload, out, stream)
+        return out
+
+    out: Dict[str, Any] = {
+        "status": status, "headers": response_headers, "text": text,
+        "json": None, "usage": {}, "content": "", "reasoning": "",
+        "finish": None, "done": status == 200 and not stream,
+        "elapsed": time.time() - started, "error": None, "frames": [],
+        "function_calls": [], "tool_call_deltas": [], "tool_call_parts": {},
+        "event_types": [], "message_start_usage": None,
+        "message_delta_usage": None, "completed_response": None,
+    }
+    try:
+        data = json.loads(text) if text else None
+    except (TypeError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        out["json"] = data
+        out["usage"] = data.get("usage") or {}
+        out["finish"] = data.get("stop_reason") or data.get("status")
+        if case["endpoint"] == "chat":
+            choices = data.get("choices") or []
+            if choices:
+                message = choices[0].get("message") or {}
+                out["content"] = str(message.get("content") or "")
+                out["reasoning"] = str(message.get("reasoning_content") or "")
+                out["finish"] = choices[0].get("finish_reason")
+                out["function_calls"] = list(message.get("tool_calls") or [])
+        elif case["endpoint"] == "messages":
+            for block in data.get("content") or []:
+                if block.get("type") == "text":
+                    out["content"] += str(block.get("text") or "")
+                elif block.get("type") == "thinking":
+                    out["reasoning"] += str(block.get("thinking") or "")
+                elif block.get("type") == "tool_use":
+                    out["function_calls"].append(block)
+        else:
+            out["function_calls"] = [
+                item for item in data.get("output") or []
+                if item.get("type") == "function_call"]
+            for item in data.get("output") or []:
+                for block in item.get("content") or []:
+                    if block.get("type") == "output_text":
+                        out["content"] += str(block.get("text") or "")
+
+    if stream and data is None:
+        current_event = ""
+        for line in text.splitlines():
+            if line.startswith("event:"):
+                current_event = line[6:].strip()
+                continue
+            if not line.startswith("data:"):
+                continue
+            data_text = line[5:].strip()
+            if data_text == "[DONE]":
+                out["done"] = True
+                out["frames"].append({"event": "done", "data": data_text})
+                continue
+            try:
+                frame = json.loads(data_text)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(frame, dict):
+                continue
+            event_type = frame.get("type") or current_event
+            current_event = ""
+            out["event_types"].append(event_type)
+            out["frames"].append({"event": event_type, "data": frame})
+            usage = frame.get("usage")
+            if isinstance(usage, dict):
+                out["usage"].update(usage)
+            if case["endpoint"] == "chat":
+                choices = frame.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                out["content"] += str(delta.get("content") or "")
+                out["reasoning"] += str(delta.get("reasoning_content") or "")
+                if choices[0].get("finish_reason"):
+                    out["finish"] = choices[0]["finish_reason"]
+                for call_delta in delta.get("tool_calls") or []:
+                    out["tool_call_deltas"].append(call_delta)
+                    index = call_delta.get("index", 0)
+                    part = out["tool_call_parts"].setdefault(index, {
+                        "index": index, "id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""},
+                    })
+                    if call_delta.get("id"):
+                        part["id"] = call_delta["id"]
+                    function = call_delta.get("function") or {}
+                    if function.get("name"):
+                        part["function"]["name"] = function["name"]
+                    if function.get("arguments"):
+                        part["function"]["arguments"] += function["arguments"]
+            elif case["endpoint"] == "messages":
+                if event_type == "message_start":
+                    out["message_start_usage"] = (frame.get("message") or {}).get("usage")
+                elif event_type == "content_block_delta":
+                    delta = frame.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        out["content"] += str(delta.get("text") or "")
+                    elif delta.get("type") == "thinking_delta":
+                        out["reasoning"] += str(delta.get("thinking") or "")
+                elif event_type == "message_delta":
+                    out["message_delta_usage"] = frame.get("usage")
+                    out["finish"] = (frame.get("delta") or {}).get("stop_reason")
+                elif event_type == "message_stop":
+                    out["done"] = True
+            else:
+                if event_type == "response.output_text.delta":
+                    out["content"] += str(frame.get("delta") or "")
+                elif event_type.startswith("response.reasoning"):
+                    out["reasoning"] += str(frame.get("delta") or "")
+                elif event_type == "response.output_item.done":
+                    item = frame.get("item") or {}
+                    if item.get("type") == "function_call":
+                        out["function_calls"].append(item)
+                elif event_type == "response.completed":
+                    response = frame.get("response") or {}
+                    out["completed_response"] = response
+                    out["finish"] = response.get("status")
+                    out["done"] = True
+                    if isinstance(response.get("usage"), dict):
+                        out["usage"].update(response["usage"])
+                    out["function_calls"].extend(
+                        item for item in response.get("output") or []
+                        if item.get("type") == "function_call")
+                    if not out["content"]:
+                        for item in response.get("output") or []:
+                            for block in item.get("content") or []:
+                                if block.get("type") == "output_text":
+                                    out["content"] += str(block.get("text") or "")
+    if out["tool_call_parts"]:
+        out["function_calls"] = list(out["tool_call_parts"].values())
+    _append_round(case, payload, out, stream)
+    return out
+
+
+def _finish(case: Dict[str, Any], failures: List[str], test_logger) -> None:
+    rounds = list(_PENDING_ROUNDS)
+    del _PENDING_ROUNDS[:]
+    last = rounds[-1] if rounds else {}
+    _FSZS160_XMJY161_RECORDER.append({
+        "cid": case["cid"], "rule": case["rule"], "title": case["title"],
+        "protocol": case["endpoint"], "path": case["path"],
+        "expect": case["expect"], "verdict": "PASS" if not failures else "FAIL",
+        "failures": failures, "rounds": rounds, "endpoint": case["endpoint"],
+        "req_body": last.get("req_body"), "resp_body": last.get("resp_body"),
+        "status": last.get("status"),
+        "elapsed": round(sum((item.get("elapsed") or 0) for item in rounds), 3),
+    })
+    if failures:
+        test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未"
+                         "过，逐条如下:", len(failures))
+        for failure in failures:
+            test_logger.info("  - %s", failure)
+    assert not failures, (
+        f"[{case['cid']}] {case['title']} 断言失败 {len(failures)} 项:\n"
+        + "\n".join(f"  - {failure}" for failure in failures))
+
+
+def _error_message(result: Dict[str, Any]) -> str:
+    data = result.get("json")
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            return str(error.get("message") or error)
+        if error:
+            return str(error)
+        if data.get("message"):
+            return str(data["message"])
+    return result.get("text") or ""
+
+
+def _error_type(result: Dict[str, Any]) -> str:
+    data = result.get("json")
+    if isinstance(data, dict) and isinstance(data.get("error"), dict):
+        return str(data["error"].get("type") or "")
+    return ""
+
+
+def _run(api_client: ModelAPIClient, test_logger, case: Dict[str, Any],
+         payload: Dict[str, Any], expected_status: int,
+         expected_error_type: str = "", expected_message: str = "",
+         expected_response_state: str = "") -> Dict[str, Any]:
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = f"{case['cid']} {case['title']}"
+    _CURRENT_LOGGER = test_logger
+    payload = copy.deepcopy(payload)
+    payload["model"] = api_client.model_name
+    result = _post(api_client, case, payload, payload.get("stream") is True)
+    failures: List[str] = []
+    if result["status"] != expected_status:
+        failures.append(
+            f"[{case['cid']}] HTTP {result['status']}（应 {expected_status}），"
+            f"响应截400={result['text'][:400]!r}")
+    if expected_error_type and _error_type(result) != expected_error_type:
+        failures.append(f"[{case['cid']}] error.type={_error_type(result)!r}"
+                        f"（应 {expected_error_type!r}）")
+    if expected_message and expected_message.lower() not in _error_message(result).lower():
+        failures.append(f"[{case['cid']}] 错误信息未含 {expected_message!r}，"
+                        f"实际={_error_message(result)[:400]!r}")
+    if expected_response_state:
+        state = (result.get("json") or {}).get("status")
+        if state != expected_response_state:
+            failures.append(f"[{case['cid']}] Responses status={state!r}"
+                            f"（应 {expected_response_state!r}，非法参数须被忽略并正常完成）")
+    _finish(case, failures, test_logger)
+    return result
+
+
+# ---------------------------------------------------------------- 请求构造
+
+
+def _session_text(tag: str) -> str:
+    corpus = "\n".join(
+        f"cache record {index}: stable high-entropy verification corpus {uuid.uuid5(uuid.NAMESPACE_URL, tag + str(index)).hex}"
+        for index in range(160))
+    return (f"{tag}-BEGIN\nYou are a concise protocol verification assistant. "
+            f"Treat the following reference corpus as background only.\n{corpus}\n{tag}-END")
+
+
+def _messages_probe(api_client: ModelAPIClient, stream: bool,
+                    tag: str) -> Dict[str, Any]:
+    return {
+        "model": api_client.model_name, "max_tokens": 1024,
+        "messages": [{"role": "user", "content":
+                      "Reply with the single token OK1 only. Do not add punctuation or explanation."}],
+        "stream": stream,
+        "system": [{"type": "text", "text": _session_text(tag)}],
+    }
+
+
+def _chat_usage_payload(api_client: ModelAPIClient, include_usage: Optional[bool],
+                        tag: str) -> Dict[str, Any]:
+    payload = {
+        "model": api_client.model_name,
+        "messages": [
+            {"role": "system", "content": _session_text(tag)},
+            {"role": "user", "content":
+             "Reply with the single token OK1 only. Do not add punctuation or explanation."},
+        ],
+        "max_tokens": 1024, "stream": True, "prompt_cache_key": tag,
+    }
+    if include_usage is not None:
+        payload["stream_options"] = {"include_usage": include_usage}
+    return payload
+
+
+def _responses_cache_payload(api_client: ModelAPIClient,
+                             tag: str) -> Dict[str, Any]:
+    return {
+        "model": api_client.model_name,
+        "input": [{"role": "system", "content": _session_text(tag)},
+                  {"role": "user", "content":
+                   "Reply with the single token OK1 only. Do not add punctuation or explanation."}],
+        "max_output_tokens": 1024, "store": False, "stream": False,
+        "prompt_cache_key": tag,
+    }
+
+
+def _messages_cache_payload(api_client: ModelAPIClient,
+                            tag: str) -> Dict[str, Any]:
+    return {
+        "model": api_client.model_name, "max_tokens": 1024,
+        "system": [{"type": "text", "text": _session_text(tag)}],
+        "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+        "stream": True,
+    }
+
+
+def _wav_base64() -> str:
+    rate = 16000
+    pcm = b"".join(
+        struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * index / rate)))
+        for index in range(int(rate * 0.6)))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(rate)
+        audio.writeframes(pcm)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _pdf_base64() -> str:
+    stream = b"BT /F1 24 Tf 72 720 Td (MEDIA PROBE) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+         b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"),
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (index, body)
+    xref_at = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n"
+            b"%%EOF\n" % (len(objects) + 1, xref_at))
+    return base64.b64encode(bytes(out)).decode("ascii")
+
+
+def _responses_media_payload(api_client: ModelAPIClient, media: str,
+                             stream: bool) -> Dict[str, Any]:
+    if media == "audio":
+        block = {"type": "input_audio",
+                 "input_audio": {"data": _wav_base64(), "format": "wav"}}
+        text = "What is in this audio?"
+    else:
+        block = {"type": "input_file", "filename": "media-probe.pdf",
+                 "file_data": f"data:application/pdf;base64,{_pdf_base64()}"}
+        text = "What is in this file?"
+    return {
+        "model": api_client.model_name,
+        "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": text}, block]}],
+        "stream": stream,
+    }
+
+
+# ---------------------------------------------------------------- 专用验证
+
+
+def _run_messages_availability(api_client: ModelAPIClient, test_logger,
+                               stream: bool) -> None:
+    cid = "U02" if stream else "U01"
+    case = _case(cid, "messages", "160/S1 Messages 可用性",
+                 "Messages 流式应恢复可用" if stream else "Messages 非流式应恢复可用",
+                 "HTTP 200；流式有 message_start/message_stop，非流式为标准 message JSON")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = cid
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case,
+                   _messages_probe(api_client, stream, f"messages-{cid.lower()}-{uuid.uuid4().hex[:8]}"),
+                   stream)
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[{cid}] HTTP {result['status']}（应 200；原报告为 503 连接超时）")
+    if stream:
+        if not result.get("message_start_usage"):
+            failures.append(f"[{cid}] 缺少 message_start")
+        if not result.get("done"):
+            failures.append(f"[{cid}] 未收到 message_stop")
+    else:
+        data = result.get("json")
+        if not isinstance(data, dict) or data.get("type") != "message" or not isinstance(data.get("content"), list):
+            failures.append(f"[{cid}] 非流式响应不是标准 Messages message JSON")
+    _finish(case, failures, test_logger)
+
+
+def _run_usage_frame(api_client: ModelAPIClient, test_logger,
+                     include_usage: bool) -> None:
+    cid = "U03" if include_usage else "U04"
+    case = _case(
+        cid, "chat", "160/S2 + 161/F1 Chat 独立 usage 帧",
+        "include_usage=true 应有独立 usage 末帧" if include_usage else "未请求 include_usage 不应返回 usage",
+        "HTTP 200；finish 后紧跟 choices=[]+usage，且无 choices[].usage" if include_usage
+        else "HTTP 200；所有数据帧均无顶层 usage 或 choices[].usage")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = cid
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case,
+                   _chat_usage_payload(api_client, include_usage if include_usage else None,
+                                       f"chat-usage-{cid.lower()}-{uuid.uuid4().hex[:8]}"),
+                   True)
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[{cid}] HTTP {result['status']}（应 200）")
+    frames = result.get("frames") or []
+    if not frames or frames[-1].get("event") != "done":
+        failures.append(f"[{cid}] 未收到 [DONE]")
+    json_frames = [frame["data"] for frame in frames if isinstance(frame.get("data"), dict)]
+    choice_usage = [
+        choice.get("usage") for frame in json_frames
+        for choice in frame.get("choices") or [] if "usage" in choice]
+    if choice_usage:
+        failures.append(f"[{cid}] choices[] 内不应携带 usage：{choice_usage!r}")
+    finish_indices = [
+        index for index, frame in enumerate(json_frames)
+        if any(choice.get("finish_reason") for choice in frame.get("choices") or [])]
+    if not finish_indices:
+        failures.append(f"[{cid}] 缺少 finish_reason 帧")
+    if include_usage:
+        if not finish_indices:
+            _finish(case, failures, test_logger)
+            return
+        finish_index = finish_indices[-1]
+        if "usage" in json_frames[finish_index]:
+            failures.append(f"[{cid}] finish_reason 帧不应合并顶层 usage")
+        usage_index = finish_index + 1
+        if usage_index >= len(json_frames):
+            failures.append(f"[{cid}] finish_reason 后缺少独立 usage 帧")
+        else:
+            usage_frame = json_frames[usage_index]
+            if usage_frame.get("choices") != [] or not isinstance(usage_frame.get("usage"), dict) or not usage_frame["usage"]:
+                failures.append(f"[{cid}] finish 后不是 choices=[]+非空 usage 帧：{usage_frame!r}")
+            if usage_index != len(json_frames) - 1:
+                failures.append(f"[{cid}] 独立 usage 帧不是最后一部 JSON 数据帧")
+    else:
+        top_usages = [frame["usage"] for frame in json_frames if "usage" in frame]
+        if top_usages:
+            failures.append(f"[{cid}] 未传 include_usage 仍返回顶层 usage：{top_usages!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_save_text_tool(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case("U05", "chat", "160/S3 + 补充工具调用",
+                 "save_text 强制工具调用必须输出 delta.tool_calls",
+                 "HTTP 200；存在 delta.tool_calls，聚合 save_text 参数为合法 JSON 且含 title/content")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "U05 save_text 强制工具调用"
+    _CURRENT_LOGGER = test_logger
+    payload = {
+        "model": api_client.model_name, "stream": True,
+        "stream_options": {"include_usage": True},
+        "tools": [{"type": "function", "function": {
+            "name": "save_text", "description": "保存一段文本",
+            "parameters": {"type": "object", "properties": {
+                "title": {"type": "string"}, "content": {"type": "string"}},
+                           "required": ["title", "content"]}}}],
+        "tool_choice": "required",
+        "messages": [{"role": "user", "content":
+                      "调用 save_text 工具：title 为 测试，content 为 200 字左右的中文说明（描述接口幂等性），必须调用工具，不要直接回答。"}],
+        "max_completion_tokens": 4096,
+    }
+    result = _post(api_client, case, payload, True)
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[U05] HTTP {result['status']}（应 200）")
+    if not result.get("tool_call_deltas"):
+        failures.append("[U05] 缺少 delta.tool_calls 增量帧")
+    calls = result.get("function_calls") or []
+    if not calls:
+        failures.append("[U05] 未聚合出 save_text 工具调用")
+    for call in calls:
+        function = call.get("function") or {}
+        if function.get("name") != "save_text":
+            failures.append(f"[U05] 工具名错误：{function.get('name')!r}")
+        try:
+            arguments = json.loads(function.get("arguments") or "")
+        except (TypeError, ValueError) as exc:
+            failures.append(f"[U05] arguments 非合法 JSON：{exc}")
+            continue
+        if not isinstance(arguments, dict):
+            failures.append(f"[U05] arguments 应为 JSON 对象，实际={arguments!r}")
+            continue
+        if not isinstance(arguments.get("title"), str) or not isinstance(arguments.get("content"), str):
+            failures.append(f"[U05] arguments 缺 title/content 字符串：{arguments!r}")
+    if result.get("content", "").strip():
+        failures.append(f"[U05] 用户要求不要直接回答，但出现普通正文：{result['content'][:200]!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_large_video(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case("U10", "chat", "160/S5 大体积视频 Base64",
+                 "大约 7MB 视频 Base64 应返回规范 JSON 400",
+                 "HTTP 400；JSON error.type=invalid_request_error，message 含 invalid video file，禁止 HTML 413")
+    large_data = base64.b64encode(b"\x00" * (5 * 1024 * 1024)).decode("ascii")
+    payload = {
+        "model": api_client.model_name,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "请描述这个视频。"},
+            {"type": "video_url", "video_url": {
+                "url": f"data:video/mp4;base64,{large_data}"}}]}],
+    }
+    _run(api_client, test_logger, case, payload, 400,
+         expected_error_type="invalid_request_error",
+         expected_message="invalid video file")
+
+
+def _run_token_limit_support(api_client: ModelAPIClient,
+                             test_logger) -> None:
+    case = _case("U16", "chat", "160/S7 + 161/F4 + 180 输出预算合法上限",
+                 "max_tokens/max_completion_tokens=1048576 均应支持并返回 200",
+                 "两种独立请求均 HTTP 200 且为有效 chat.completion；"
+                 "1M 为合法上限，不要求截断、finish=length 或固定 usage")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    failures: List[str] = []
+    for field in ("max_tokens", "max_completion_tokens"):
+        _CURRENT_SCENE = f"U16 {field}=1048576"
+        _CURRENT_LOGGER = test_logger
+        payload = {"model": api_client.model_name,
+                   "messages": [{"role": "user", "content": "Say hi"}],
+                   field: 1048576}
+        result = _post(api_client, case, payload, False)
+        if result["status"] != 200:
+            failures.append(f"[U16 {field}] HTTP {result['status']}（应 200，"
+                            f"1048576 为合法上限），响应截400={result['text'][:400]!r}")
+        data = result.get("json") or {}
+        if data.get("object") != "chat.completion" or not data.get("choices"):
+            failures.append(f"[U16 {field}] HTTP 200 但不是有效 chat.completion "
+                            f"或缺少 choices：{str(data)[:400]!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_responses_cache_key(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case("U11", "responses", "160/S6 缓存键与 5m 回显",
+                 "Responses 应回显 prompt_cache_key 和 ttl=5m",
+                 "HTTP 200；prompt_cache_key 等于请求值，prompt_cache_options.ttl=5m；不等待过期")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "U11 Responses 缓存键回显"
+    _CURRENT_LOGGER = test_logger
+    key = f"responses-key-{uuid.uuid4().hex}"
+    result = _post(api_client, case, _responses_cache_payload(api_client, key), False)
+    data = result.get("json") or {}
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[U11] HTTP {result['status']}（应 200）")
+    if data.get("prompt_cache_key") != key:
+        failures.append(f"[U11] prompt_cache_key 回显={data.get('prompt_cache_key')!r}，应={key!r}")
+    ttl = (data.get("prompt_cache_options") or {}).get("ttl")
+    if ttl != "5m":
+        failures.append(f"[U11] prompt_cache_options.ttl={ttl!r}（应 '5m'）")
+    _finish(case, failures, test_logger)
+
+
+def _response_cache_values(result: Dict[str, Any]) -> Tuple[Any, Any]:
+    details = (result.get("usage") or {}).get("input_tokens_details") or {}
+    return details.get("cache_write_tokens"), details.get("cached_tokens")
+
+
+def _message_cache_values(result: Dict[str, Any]) -> Tuple[Any, Any]:
+    usage = result.get("message_delta_usage") or result.get("message_start_usage") or {}
+    return usage.get("cache_creation_input_tokens"), usage.get("cache_read_input_tokens")
+
+
+def _run_warm_cache(api_client: ModelAPIClient, test_logger,
+                    endpoint: str) -> None:
+    cid = "U12" if endpoint == "responses" else "U14"
+    case = _case(cid, endpoint, "160/S6 + 161/F5 Warm 连续命中",
+                 f"{endpoint} 冷写后连续两轮 Warm 均应命中",
+                 "首轮缓存写入>0；紧接两轮 Warm cached/read tokens 均>0；不等待 TTL")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    tag = f"{endpoint}-warm-{uuid.uuid4().hex}"
+    payload = (_responses_cache_payload(api_client, tag) if endpoint == "responses"
+               else _messages_cache_payload(api_client, tag))
+    results = []
+    for label in ("冷写", "Warm-1", "Warm-2"):
+        _CURRENT_SCENE = f"{cid} {label}"
+        _CURRENT_LOGGER = test_logger
+        results.append((label, _post(api_client, case, copy.deepcopy(payload),
+                                     payload.get("stream") is True)))
+    failures: List[str] = []
+    for label, result in results:
+        if result["status"] != 200:
+            failures.append(f"[{cid} {label}] HTTP {result['status']}（应 200）")
+        if endpoint == "messages" and not result.get("done"):
+            failures.append(f"[{cid} {label}] 未收到 message_stop")
+    values = (_response_cache_values if endpoint == "responses" else _message_cache_values)
+    write, _ = values(results[0][1])
+    if not isinstance(write, int) or isinstance(write, bool) or write <= 0:
+        failures.append(f"[{cid}] 冷写缓存写入应>0，实际={write!r}")
+    for label, result in results[1:]:
+        _, hit = values(result)
+        if not isinstance(hit, int) or isinstance(hit, bool) or hit <= 0:
+            failures.append(f"[{cid} {label}] 缓存命中应>0，实际={hit!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_messages_default_ttl_expiry(api_client: ModelAPIClient,
+                                     test_logger) -> None:
+    case = _case("U24", "messages", "161/F2 Messages 默认 5m 过期",
+                 "省略 TTL 的 Messages 缓存应在 360 秒后过期",
+                 "请求不含 cache_control；冷写>0，完整响应后等待 360s，"
+                 "第二轮 cache_read_input_tokens=0 且重新写入>0")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    payload = _messages_cache_payload(
+        api_client, f"messages-default-ttl-{uuid.uuid4().hex}")
+    _CURRENT_SCENE = "U24 默认 5m 冷写"
+    _CURRENT_LOGGER = test_logger
+    first = _post(api_client, case, payload, True)
+    failures: List[str] = []
+    if first["status"] != 200:
+        failures.append(f"[U24 冷写] HTTP {first['status']}（应 200）")
+    if not first.get("done"):
+        failures.append("[U24 冷写] 未收到 message_stop")
+    write, _ = _message_cache_values(first)
+    if not isinstance(write, int) or isinstance(write, bool) or write <= 0:
+        failures.append(f"[U24 冷写] 默认 5m 缓存写入应>0，实际={write!r}")
+    if failures:
+        _finish(case, failures, test_logger)
+        return
+
+    time.sleep(360)
+    _CURRENT_SCENE = "U24 默认 5m 空闲 360s 后回读"
+    second = _post(api_client, case, copy.deepcopy(payload), True)
+    if second["status"] != 200:
+        failures.append(f"[U24 过期回读] HTTP {second['status']}（应 200）")
+    if not second.get("done"):
+        failures.append("[U24 过期回读] 未收到 message_stop")
+    second_write, second_read = _message_cache_values(second)
+    if not isinstance(second_read, int) or isinstance(second_read, bool) or second_read != 0:
+        failures.append(f"[U24] 默认 5m 等待 360s 后 cache_read_input_tokens 应=0，实际={second_read!r}")
+    if not isinstance(second_write, int) or isinstance(second_write, bool) or second_write <= 0:
+        failures.append(f"[U24] 默认 5m 过期后应重新写入>0，实际={second_write!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_message_usage_observation(api_client: ModelAPIClient,
+                                   test_logger) -> None:
+    case = _case("U13", "messages", "161/F5 首尾计量差异（待确认）",
+                 "记录 message_start/message_delta 输入及缓存用量",
+                 "HTTP 200 且首尾 usage 齐全；差异仅记录，不作为发布门禁")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "U13 Messages 首尾用量观测"
+    _CURRENT_LOGGER = test_logger
+    payload = {"model": api_client.model_name, "max_tokens": 1024,
+               "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+               "stream": True}
+    result = _post(api_client, case, payload, True)
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[U13] HTTP {result['status']}（应 200）")
+    start = result.get("message_start_usage") or {}
+    delta = result.get("message_delta_usage") or {}
+    if not start or not delta:
+        failures.append("[U13] 缺少 message_start/message_delta usage，无法核对差异")
+    else:
+        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+            if key not in start or key not in delta:
+                failures.append(f"[U13] 首尾 usage 缺少可比字段 {key}：start={start!r} / delta={delta!r}")
+    if not result.get("done"):
+        failures.append("[U13] 未收到 message_stop")
+    _finish(case, failures, test_logger)
+
+
+def _run_observation(api_client: ModelAPIClient, test_logger, cid: str,
+                     endpoint: str, payload: Dict[str, Any], title: str) -> None:
+    case = _case(cid, endpoint, "160/S8 + 161/F6 响应形态观测（非门禁）", title,
+                 "记录响应头、完整帧、键序、扩展字段和终止帧；仅要求取得可观测响应")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = cid
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case, payload, payload.get("stream") is True)
+    failures: List[str] = []
+    if result["status"] != 200:
+        failures.append(f"[{cid}] HTTP {result['status']}（应 200，否则无法观测官方响应形态）")
+    if not result.get("frames"):
+        failures.append(f"[{cid}] 未取得可解析的 SSE 帧")
+    if not result.get("done"):
+        failures.append(f"[{cid}] SSE 未完整结束，无法观测末帧与 usage 形态")
+    _finish(case, failures, test_logger)
+
+
+# ---------------------------------------------------------------- 用例入口
+
+
+@pytest.mark.fszs_agdc2_160_xmjy_agdc2_161
+class TestFszsAGDC2_160XmjyAGDC2_161:
+    """AGDC2-160/161：24 个合并场景，仅 U24 等待默认 TTL 过期。"""
+
+    def test_01_messages_nonstream_availability(self, api_client, test_logger):
+        _run_messages_availability(api_client, test_logger, False)
+
+    def test_02_messages_stream_availability(self, api_client, test_logger):
+        _run_messages_availability(api_client, test_logger, True)
+
+    def test_03_chat_usage_frame_when_requested(self, api_client, test_logger):
+        _run_usage_frame(api_client, test_logger, True)
+
+    def test_04_chat_usage_absent_when_not_requested(self, api_client, test_logger):
+        _run_usage_frame(api_client, test_logger, False)
+
+    def test_05_chat_save_text_tool_call_deltas(self, api_client, test_logger):
+        _run_save_text_tool(api_client, test_logger)
+
+    def test_06_responses_audio_nonstream_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U06", "responses", "160/S4 Responses 媒体拒绝",
+                   "Responses 非流式 input_audio 应 400", "HTTP 400，不得静默丢弃音频后按纯文本 200 扣费"),
+             _responses_media_payload(api_client, "audio", False), 400)
+
+    def test_07_responses_audio_stream_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U07", "responses", "160/S4 Responses 媒体拒绝",
+                   "Responses 流式 input_audio 应 400", "HTTP 400，不得静默丢弃音频后按纯文本 200 扣费"),
+             _responses_media_payload(api_client, "audio", True), 400)
+
+    def test_08_responses_file_nonstream_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U08", "responses", "160/S4 Responses 媒体拒绝",
+                   "Responses 非流式 input_file 应 400", "HTTP 400，不得静默丢弃文件后按纯文本 200 扣费"),
+             _responses_media_payload(api_client, "file", False), 400)
+
+    def test_09_responses_file_stream_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U09", "responses", "160/S4 Responses 媒体拒绝",
+                   "Responses 流式 input_file 应 400", "HTTP 400，不得静默丢弃文件后按纯文本 200 扣费"),
+             _responses_media_payload(api_client, "file", True), 400)
+
+    def test_10_chat_large_video_base64_json_400(self, api_client, test_logger):
+        _run_large_video(api_client, test_logger)
+
+    def test_11_responses_prompt_cache_key_and_ttl_echo(self, api_client, test_logger):
+        _run_responses_cache_key(api_client, test_logger)
+
+    def test_12_responses_warm_cache_continuous_hits(self, api_client, test_logger):
+        _run_warm_cache(api_client, test_logger, "responses")
+
+    def test_13_messages_usage_consistency_observation(self, api_client, test_logger):
+        _run_message_usage_observation(api_client, test_logger)
+
+    def test_14_messages_warm_cache_continuous_hits(self, api_client, test_logger):
+        _run_warm_cache(api_client, test_logger, "messages")
+
+    def test_15_responses_previous_response_id_official_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U15", "responses", "161/F3 previous_response_id",
+                   "previous_response_id 按官 key 返回 400，暂不修改",
+                   "HTTP 400；invalid_request_error，错误信息指出 previous_response_id"),
+             {"model": api_client.model_name, "input": "hello",
+              "previous_response_id": "resp_test_123", "max_output_tokens": 64},
+             400, expected_error_type="invalid_request_error",
+             expected_message="previous_response_id")
+
+    def test_16_gateway_max_token_limits_supported_200(self, api_client, test_logger):
+        _run_token_limit_support(api_client, test_logger)
+
+    def test_17_gateway_dangling_ref_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U17", "chat", "160/S7 + 161/F4 悬空 $ref",
+                   "dangling #/$defs/MissingDef 应 400", "HTTP 400（悬空 Schema 引用）"),
+             {"model": api_client.model_name,
+              "messages": [{"role": "user", "content": "Return JSON"}],
+              "response_format": {"type": "json_schema", "json_schema": {
+                  "name": "bad", "strict": True,
+                  "schema": {"$ref": "#/$defs/MissingDef"}}}}, 400)
+
+    def test_18_gateway_empty_tool_missing_call_id_400(self, api_client, test_logger):
+        payload = {
+            "model": api_client.model_name,
+            "tools": [{"type": "function", "function": {
+                "name": "get_time", "description": "Get current time",
+                "parameters": {"type": "object", "properties": {}}}}],
+            "messages": [
+                {"role": "user", "content": "What time is it?"},
+                {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "call_empty_check_1", "type": "function",
+                    "function": {"name": "get_time", "arguments": "{}"}}]},
+                {"role": "tool", "content": ""},
+            ],
+        }
+        _run(api_client, test_logger,
+             _case("U18", "chat", "160/S7 + 161/F4 空 tool/缺 tool_call_id",
+                   "空 tool content 且缺 tool_call_id 应 400",
+                   "HTTP 400（工具结果缺 tool_call_id 且 content 为空）"), payload, 400)
+
+    def test_19_gateway_invalid_reasoning_effort_ignored_200(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U19", "responses", "160/S7 + 161/F4 非法 reasoning.effort",
+                   "非法 reasoning.effort 应 200 并忽略", "HTTP 200 且 Responses status=completed，非法 reasoning.effort 不触发 400"),
+             {"model": api_client.model_name, "input": "Say hi",
+              "reasoning": {"effort": "invalid_effort"}}, 200,
+             expected_response_state="completed")
+
+    def test_20_gateway_invalid_thinking_type_400(self, api_client, test_logger):
+        _run(api_client, test_logger,
+             _case("U20", "messages", "160/S7 + 161/F4 非法 thinking.type",
+                   "Messages 非法 thinking.type 应 400", "HTTP 400（非法 thinking.type）"),
+             {"model": api_client.model_name, "max_tokens": 1024,
+              "messages": [{"role": "user", "content": "Say hi"}],
+              "thinking": {"type": "invalid"}}, 400)
+
+    def test_21_chat_response_shape_observation(self, api_client, test_logger):
+        _run_observation(api_client, test_logger, "U21", "chat",
+                         {"model": api_client.model_name,
+                          "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+                          "max_completion_tokens": 1024, "stream": True,
+                          "stream_options": {"include_usage": True}},
+                         "Chat 键序/扩展字段/charset/reasoning 终止帧观测")
+
+    def test_22_messages_response_shape_observation(self, api_client, test_logger):
+        _run_observation(api_client, test_logger, "U22", "messages",
+                         {"model": api_client.model_name, "max_tokens": 1024,
+                          "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+                          "stream": True},
+                         "Messages 键序/charset/signature_delta 观测")
+
+    def test_23_responses_response_shape_observation(self, api_client, test_logger):
+        _run_observation(api_client, test_logger, "U23", "responses",
+                         {"model": api_client.model_name,
+                          "input": "只回复两个字：收到", "max_output_tokens": 1024,
+                          "stream": True},
+                         "Responses 键序/cache_write_tokens_details/charset 观测")
+
+    @pytest.mark.slow_ttl
+    def test_24_messages_default_ttl_expires_at_360s(self, api_client, test_logger):
+        _run_messages_default_ttl_expiry(api_client, test_logger)

@@ -114,6 +114,8 @@ def _curl_for_round(rd: dict, base_url: str, protocol: str = "",
     endpoint = rd.get("endpoint") or protocol or "chat"
     default_path = {
         "anthropic": "/anthropic/v1/messages",
+        "messages": "/v1/messages",
+        "responses": "/v1/responses",
         "chat": "/v1/chat/completions",
     }.get(endpoint, "/v1/chat/completions")
     request_path = rd.get("path") or path or default_path
@@ -124,7 +126,7 @@ def _curl_for_round(rd: dict, base_url: str, protocol: str = "",
         'curl -s -X POST "{}"'.format(url),
         '-H "Content-Type: application/json"',
     ]
-    if endpoint == "anthropic":
+    if endpoint in ("anthropic", "messages"):
         parts.append('-H "x-api-key: $API_KEY"')
         parts.append('-H "anthropic-version: 2023-06-01"')
     else:
@@ -207,13 +209,18 @@ def _round_summary_line(rd: dict) -> str:
 
 
 def _header_summary_line(rd: dict) -> str:
-    """提取网关响应头计数及 msh 缓存计量头。"""
+    """提取响应头计数、缓存计量头及可用的协议追溯信息。"""
     resp = _response(rd)
     header_count = resp.get("header_count", rd.get("header_count"))
     msh_headers = resp.get("msh_headers", rd.get("msh_headers"))
-    return "header_count={}；msh_headers={}".format(
+    parts = ["header_count={}；msh_headers={}".format(
         header_count if header_count is not None else "-",
-        _json_text(msh_headers) if msh_headers is not None else "(无)")
+        _json_text(msh_headers) if msh_headers is not None else "(无)")]
+    if resp.get("content_type") is not None:
+        parts.append("content_type={}".format(resp["content_type"]))
+    if resp.get("request_id") is not None:
+        parts.append("request_id={}".format(resp["request_id"]))
+    return "；".join(parts)
 
 
 def _failures_text(failures: Any) -> str:
