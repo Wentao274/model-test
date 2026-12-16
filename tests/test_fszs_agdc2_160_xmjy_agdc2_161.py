@@ -15,8 +15,10 @@ ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html，以及�
 - 160/S7 与 161/F4 仅按产品经理明确的五类非法请求口径验证，报告未给出
   完整“12 类”清单，不虚构其余类别；max_tokens/max_completion_tokens=1048576
   均为合法上限且应 HTTP 200，超过 1048576 则由 U25 要求 HTTP 400；
-- 160/S8 与 161/F6 为三协议响应形态 REVIEW 观察，保留完整原始帧并记录报告
-  点名的键序、扩展字段和 charset，不把形态差异转成额外门禁；
+- 160/S8 与 161/F6 按 api.moonshot.cn/kimi-k3.1-pro 官方流式样本逐帧核验：
+  Chat/Responses 比较官方顶层与 usage 键序，Messages 比较官方顶层键序和
+  稳定 usage 相对顺序；仅禁止报告点名字段，并检查 F6 点名的推理终止帧、
+  signature_delta。charset=utf-8 按客户整改要求硬断言，不冒称官方当前响应头；
 - 160/S6 由 U11/U12/U26 覆盖 Responses 缓存键、连续 Warm 与 360 秒过期；
   161/F2 的 Messages 默认 5m 过期由 U24 覆盖，互不替代；
 - 161/F3 previous_response_id 按官 key HTTP 400 保持，不改成客户原期望 200；
@@ -911,7 +913,7 @@ def _run_message_usage_observation(api_client: ModelAPIClient,
 
 
 def _shape_observations(result: Dict[str, Any]) -> List[str]:
-    """仅记录原报告点名的形态差异，不额外转换为门禁断言。"""
+    """记录报告点名的形态差异，供官方硬断言与报告留证。"""
     frames = [frame["data"] for frame in result.get("frames") or []
               if isinstance(frame.get("data"), dict)]
     top_orders = [list(frame.keys()) for frame in frames]
@@ -951,24 +953,231 @@ def _shape_observations(result: Dict[str, Any]) -> List[str]:
     ]
 
 
-def _run_observation(api_client: ModelAPIClient, test_logger, cid: str,
-                     endpoint: str, payload: Dict[str, Any], title: str) -> None:
-    case = _case(cid, endpoint, "160/S8 + 161/F6 响应形态观测（非门禁）", title,
-                 "记录响应头、完整帧、键序、扩展字段和终止帧；"
-                 "取得完整响应后为 REVIEW，形态差异不额外转为门禁")
+_SHAPE_CHAT_USAGE_KEYS = [
+    "prompt_tokens", "completion_tokens", "total_tokens",
+    "completion_tokens_details", "prompt_tokens_details",
+]
+_SHAPE_RESPONSE_USAGE_KEYS = [
+    "input_tokens", "input_tokens_details", "output_tokens",
+    "output_tokens_details", "total_tokens",
+]
+_SHAPE_MESSAGE_USAGE_RELATIVE = [
+    "input_tokens", "cache_creation_input_tokens",
+    "cache_read_input_tokens", "output_tokens",
+]
+_SHAPE_RESPONSE_TOP = {
+    "response.created": ["type", "sequence_number", "response"],
+    "response.in_progress": ["type", "sequence_number", "response"],
+    "response.completed": ["type", "sequence_number", "response"],
+    "response.output_item.added": ["type", "sequence_number", "output_index", "item"],
+    "response.output_item.done": ["type", "sequence_number", "output_index", "item"],
+    "response.reasoning_summary_part.added": [
+        "type", "sequence_number", "item_id", "output_index", "summary_index", "part"],
+    "response.reasoning_summary_part.done": [
+        "type", "sequence_number", "item_id", "output_index", "summary_index", "part"],
+    "response.reasoning_summary_text.delta": [
+        "type", "sequence_number", "item_id", "output_index", "summary_index", "delta"],
+    "response.reasoning_summary_text.done": [
+        "type", "sequence_number", "item_id", "output_index", "summary_index", "text"],
+    "response.content_part.added": [
+        "type", "sequence_number", "item_id", "output_index", "content_index", "part"],
+    "response.content_part.done": [
+        "type", "sequence_number", "item_id", "output_index", "content_index", "part"],
+    "response.output_text.delta": [
+        "type", "sequence_number", "item_id", "output_index", "content_index", "delta"],
+    "response.output_text.done": [
+        "type", "sequence_number", "item_id", "output_index", "content_index", "text"],
+}
+_SHAPE_MESSAGE_TOP = {
+    "message_start": ["type", "message"],
+    "content_block_start": ["type", "index", "content_block"],
+    "content_block_delta": ["type", "index", "delta"],
+    "content_block_stop": ["type", "index"],
+    "message_delta": ["type", "delta", "usage"],
+    "message_stop": ["type"],
+}
+_SHAPE_EXTENSION_TARGETS = (
+    "prompt_cache_options", "template_cached_tokens", "cache_write_tokens_details",
+)
+
+
+def _shape_frames(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [frame["data"] for frame in result.get("frames") or []
+            if isinstance(frame.get("data"), dict)]
+
+
+def _shape_event(frame: Dict[str, Any], endpoint: str) -> str:
+    if frame.get("type"):
+        return frame["type"]
+    if endpoint == "chat":
+        choices = frame.get("choices") or []
+        if not choices and isinstance(frame.get("usage"), dict):
+            return "independent_usage"
+        if any(choice.get("finish_reason") for choice in choices):
+            return "finish"
+        delta = choices[0].get("delta") if choices else {}
+        return "delta:" + ",".join((delta or {}).keys())
+    return frame.get("object") or "unknown"
+
+
+def _shape_usage_orders(obj: Any, path: str = "$") -> List[Tuple[str, List[str]]]:
+    found: List[Tuple[str, List[str]]] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child = f"{path}.{key}"
+            if key == "usage" and isinstance(value, dict) and value:
+                found.append((child, list(value.keys())))
+            found.extend(_shape_usage_orders(value, child))
+    elif isinstance(obj, list):
+        for index, value in enumerate(obj):
+            found.extend(_shape_usage_orders(value, f"{path}[{index}]"))
+    return found
+
+
+def _shape_extensions(obj: Any, path: str = "$") -> List[str]:
+    found: List[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child = f"{path}.{key}"
+            if key in _SHAPE_EXTENSION_TARGETS:
+                found.append(child)
+            found.extend(_shape_extensions(value, child))
+    elif isinstance(obj, list):
+        for index, value in enumerate(obj):
+            found.extend(_shape_extensions(value, f"{path}[{index}]"))
+    return found
+
+
+def _validate_reasoning_termination(frames: List[Dict[str, Any]],
+                                    failures: List[str]) -> None:
+    reasoning = []
+    content_indices = []
+    finish_indices = []
+    for index, frame in enumerate(frames):
+        for choice in frame.get("choices") or []:
+            delta = choice.get("delta") or {}
+            if "reasoning_content" in delta:
+                reasoning.append((index, delta["reasoning_content"]))
+            if delta.get("content"):
+                content_indices.append(index)
+            if choice.get("finish_reason"):
+                finish_indices.append(index)
+    nonempty = [index for index, value in reasoning if value != ""]
+    empty = [index for index, value in reasoning if value == ""]
+    if not nonempty:
+        failures.append("[U21] 未产生非空推理内容，无法验证推理终止帧")
+    if len(empty) != 1:
+        failures.append(f"[U21] 推理空终止帧应恰好 1 个，实际={len(empty)}")
+        return
+    empty_index = empty[0]
+    if nonempty and empty_index < nonempty[-1]:
+        failures.append("[U21] 推理空终止帧早于最后一个非空推理增量")
+    boundary = min(content_indices + finish_indices) if content_indices + finish_indices else None
+    if boundary is None:
+        failures.append("[U21] 推理终止后缺少正文或 finish 边界")
+    elif empty_index > boundary:
+        failures.append("[U21] 推理空终止帧应在正文/finish 之前")
+
+
+def _validate_shape(cid: str, endpoint: str, result: Dict[str, Any],
+                    failures: List[str]) -> None:
+    frames = _shape_frames(result)
+    extension_failures = set()
+    for frame in frames:
+        event = _shape_event(frame, endpoint)
+        actual_top = list(frame.keys())
+        if endpoint == "chat":
+            expected_top = ["id", "object", "created", "model", "choices"]
+            if event == "independent_usage":
+                expected_top = expected_top + ["usage"]
+        elif endpoint == "responses":
+            expected_top = _SHAPE_RESPONSE_TOP.get(event)
+            if event in ("response.output_text.delta", "response.output_text.done"):
+                # 官方样本中的 logprobs 为可选字段，不强制有无。
+                actual_top = [key for key in actual_top if key != "logprobs"]
+        else:
+            expected_top = _SHAPE_MESSAGE_TOP.get(event)
+        if expected_top is None:
+            failures.append(f"[{cid}] 未登记官方样本的 event={event!r}，顶层键={actual_top}")
+        elif actual_top != expected_top:
+            failures.append(
+                f"[{cid} {event}] 顶层键序不符：实际={actual_top}，官方={expected_top}")
+
+        for path, actual_usage in _shape_usage_orders(frame):
+            if endpoint == "messages":
+                missing = [key for key in _SHAPE_MESSAGE_USAGE_RELATIVE
+                           if key not in actual_usage]
+                if missing:
+                    failures.append(f"[{cid} {event}] {path} 缺少官方计量键={missing}")
+                    continue
+                positions = [actual_usage.index(key)
+                             for key in _SHAPE_MESSAGE_USAGE_RELATIVE]
+                if positions != sorted(positions):
+                    failures.append(
+                        f"[{cid} {event}] {path} 相对键序不符：实际={actual_usage}，"
+                        f"官方相对顺序={_SHAPE_MESSAGE_USAGE_RELATIVE}")
+            else:
+                expected_usage = (_SHAPE_CHAT_USAGE_KEYS if endpoint == "chat"
+                                  else _SHAPE_RESPONSE_USAGE_KEYS)
+                if actual_usage != expected_usage:
+                    failures.append(
+                        f"[{cid} {event}] {path} 键序不符：实际={actual_usage}，"
+                        f"官方={expected_usage}")
+        if endpoint in ("chat", "responses"):
+            # S8 点名的三字段仅作为 Chat/Responses 门禁，不扩展到 Messages。
+            extension_failures.update(_shape_extensions(frame))
+    for path in sorted(extension_failures):
+        failures.append(f"[{cid}] 检出客户点名的非标扩展字段：{path}")
+
+    headers = result.get("headers") or {}
+    content_type = next((value for key, value in headers.items()
+                         if key.lower() == "content-type"), "")
+    if "charset=utf-8" not in content_type.lower():
+        failures.append(f"[{cid}] Content-Type 缺少 charset=utf-8：{content_type!r}")
+
+    if cid == "U21":
+        _validate_reasoning_termination(frames, failures)
+    elif cid == "U22":
+        signature_count = sum(
+            1 for frame in frames if frame.get("type") == "content_block_delta"
+            and (frame.get("delta") or {}).get("type") == "signature_delta")
+        if signature_count:
+            failures.append(f"[U22] Messages 不应出现 signature_delta，实际={signature_count}")
+    elif cid == "U23":
+        completed = [frame for frame in frames if frame.get("type") == "response.completed"]
+        usage = ((completed[-1].get("response") or {}).get("usage") or {}
+                 if completed else {})
+        write = (usage.get("input_tokens_details") or {}).get("cache_write_tokens")
+        if not isinstance(write, int) or isinstance(write, bool) or write <= 0:
+            failures.append(
+                f"[U23] 未产生有效缓存写入（cache_write_tokens={write!r}），"
+                "无法验证 cache_write_tokens_details 是否裁剪")
+
+
+def _run_shape_validation(api_client: ModelAPIClient, test_logger, cid: str,
+                          endpoint: str, payload: Dict[str, Any], title: str) -> None:
+    expectations = {
+        "U21": "Chat 官方顶层/usage 键序；无点名字段；charset=utf-8；恰好一个推理空终止帧",
+        "U22": "Messages 官方顶层键序及 usage 相对顺序；无 signature_delta；charset=utf-8",
+        "U23": "Responses 官方顶层/usage 键序；无点名字段；charset=utf-8；产生缓存写入以验证字段裁剪",
+    }
+    case = _case(cid, endpoint, "160/S8 + 161/F6 官方响应形态核验", title,
+                 "HTTP 200 且 SSE 完整结束；" + expectations[cid])
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = cid
     _CURRENT_LOGGER = test_logger
     result = _post(api_client, case, payload, payload.get("stream") is True)
     failures: List[str] = []
     if result["status"] != 200:
-        failures.append(f"[{cid}] HTTP {result['status']}（应 200，否则无法观测官方响应形态）")
+        failures.append(f"[{cid}] HTTP {result['status']}（应 200）")
     if not result.get("frames"):
         failures.append(f"[{cid}] 未取得可解析的 SSE 帧")
     if not result.get("done"):
-        failures.append(f"[{cid}] SSE 未完整结束，无法观测末帧与 usage 形态")
+        failures.append(f"[{cid}] SSE 未完整结束")
+    if result["status"] == 200 and result.get("frames") and result.get("done"):
+        _validate_shape(cid, endpoint, result, failures)
     case["observations"] = _shape_observations(result)
-    _finish(case, failures, test_logger, success_verdict="REVIEW")
+    _finish(case, failures, test_logger)
 
 
 # ---------------------------------------------------------------- 用例入口
@@ -1083,26 +1292,26 @@ class TestFszsAGDC2_160XmjyAGDC2_161:
                "thinking": {"type": "invalid"}}, 400,
               expected_error_type="invalid_request_error")
 
-    def test_21_chat_response_shape_observation(self, api_client, test_logger):
-        _run_observation(
+    def test_21_chat_official_response_shape(self, api_client, test_logger):
+        _run_shape_validation(
             api_client, test_logger, "U21", "chat",
             _chat_usage_payload(api_client, True,
                                 f"chat-shape-{uuid.uuid4().hex[:8]}"),
-            "Chat 键序/扩展字段/charset/reasoning 终止帧观测")
+            "Chat 官方键序/扩展字段/charset/reasoning 终止帧核验")
 
-    def test_22_messages_response_shape_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "U22", "messages",
-                         {"model": api_client.model_name, "max_tokens": 1024,
-                          "messages": [{"role": "user", "content": "只回复两个字：收到"}],
-                          "stream": True},
-                         "Messages 键序/charset/signature_delta 观测")
+    def test_22_messages_official_response_shape(self, api_client, test_logger):
+        _run_shape_validation(api_client, test_logger, "U22", "messages",
+                              {"model": api_client.model_name, "max_tokens": 1024,
+                               "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+                               "stream": True},
+                              "Messages 官方键序/usage 相对顺序/charset/signature_delta 核验")
 
-    def test_23_responses_response_shape_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "U23", "responses",
-                         {"model": api_client.model_name,
-                          "input": "只回复两个字：收到", "max_output_tokens": 1024,
-                          "stream": True},
-                         "Responses 键序/cache_write_tokens_details/charset 观测")
+    def test_23_responses_official_response_shape(self, api_client, test_logger):
+        payload = _responses_cache_payload(
+            api_client, f"responses-shape-{uuid.uuid4().hex}")
+        payload["stream"] = True
+        _run_shape_validation(api_client, test_logger, "U23", "responses", payload,
+                              "Responses 官方键序/扩展字段/charset 核验")
 
     @pytest.mark.slow_ttl
     def test_24_messages_default_ttl_expires_at_360s(self, api_client, test_logger):
