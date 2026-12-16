@@ -22,6 +22,7 @@ ones工单/星冕聚元/AGDC2-161/v-AlayaToken-渠道整改需求.html，以及�
 - 160/S6 由 U11/U12/U26 覆盖 Responses 缓存键、连续 Warm 与 360 秒过期；
   161/F2 的 Messages 默认 5m 过期由 U24 覆盖，互不替代；
 - 161/F3 previous_response_id 按官 key HTTP 400 保持，不改成客户原期望 200；
+  error.type 按用户确认兼容 invalid_request_error 与 alaya_code_error，错误信息仍须定位该字段；
 - 161/F5 的 message_start/message_delta 计量差异为“待确认”观测，Messages
   Warm 漂移仍按连续命中验证。
 
@@ -381,7 +382,7 @@ def _error_type(result: Dict[str, Any]) -> str:
 
 def _run(api_client: ModelAPIClient, test_logger, case: Dict[str, Any],
          payload: Dict[str, Any], expected_status: int,
-         expected_error_type: str = "", expected_message: str = "",
+         expected_error_type: Any = "", expected_message: str = "",
          expected_response_state: str = "") -> Dict[str, Any]:
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = f"{case['cid']} {case['title']}"
@@ -394,9 +395,14 @@ def _run(api_client: ModelAPIClient, test_logger, case: Dict[str, Any],
         failures.append(
             f"[{case['cid']}] HTTP {result['status']}（应 {expected_status}），"
             f"响应截400={result['text'][:400]!r}")
-    if expected_error_type and _error_type(result) != expected_error_type:
-        failures.append(f"[{case['cid']}] error.type={_error_type(result)!r}"
-                        f"（应 {expected_error_type!r}）")
+    if expected_error_type:
+        expected_types = ((expected_error_type,) if isinstance(expected_error_type, str)
+                          else tuple(expected_error_type))
+        if _error_type(result) not in expected_types:
+            expected_display = (repr(expected_error_type) if isinstance(expected_error_type, str)
+                                else repr(expected_types))
+            failures.append(f"[{case['cid']}] error.type={_error_type(result)!r}"
+                            f"（应 {expected_display}）")
     if expected_message and expected_message.lower() not in _error_message(result).lower():
         failures.append(f"[{case['cid']}] 错误信息未含 {expected_message!r}，"
                         f"实际={_error_message(result)[:400]!r}")
@@ -1232,11 +1238,12 @@ class TestFszsAGDC2_160XmjyAGDC2_161:
     def test_15_responses_previous_response_id_official_400(self, api_client, test_logger):
         _run(api_client, test_logger,
              _case("U15", "responses", "161/F3 previous_response_id",
-                   "previous_response_id 按官 key 返回 400，暂不修改",
-                   "HTTP 400；invalid_request_error，错误信息指出 previous_response_id"),
+                   "previous_response_id 返回 400，错误类型兼容官方与渠道实测",
+                   "HTTP 400；error.type 为 invalid_request_error 或 alaya_code_error；"
+                   "错误信息指出 previous_response_id"),
              {"model": api_client.model_name, "input": "hello",
               "previous_response_id": "resp_test_123", "max_output_tokens": 64},
-             400, expected_error_type="invalid_request_error",
+             400, expected_error_type=("invalid_request_error", "alaya_code_error"),
              expected_message="previous_response_id")
 
     def test_16_gateway_max_token_limits_supported_200(self, api_client, test_logger):
