@@ -66,9 +66,8 @@ max_completion_tokens 按步骤明细原样（#3s1-s3/#4s1-s8=1024，#3s4/
 求原样重复三遍使「共 3 处」可判；#33 ${IMAGE_REF}=公网 URL（用户
 提供 2026-12-03 霜降节气主题图），关键词候选集（霜降/柿子/10/23/
 orange/橙色/黄）命中 ≥3 个；
-${VIDEO_REF}=最小 mp4 占位（素材脱敏不可用、本地无 ffmpeg/imageio
-——#34/#35 关键词「共 3 处」降级为观察留证，硬断言仅 HTTP 200 协
-议接受，提供原视频素材后可升级）；#17 落区间 [86,86]/[89,89]/
+${VIDEO_REF}=fixtures/videos/Big_Buck_Bunny_360_10s_1MB.mp4 真实 MP4，
+#34/#35 以森林/大树/草地/岩石/阳光候选集至少命中 3 个（7 选 3）；#17 落区间 [86,86]/[89,89]/
 [87,87] 按原文实现为 completion_tokens ∈ {86,87,89}。
 
 采样参数：请求经 api_client.session.post 直发、payload 全量自构造，
@@ -673,9 +672,18 @@ _JSON_SCHEMA_WEATHER = {
 # ${EXPECT_KEYWORD}（脱敏——自拟特征词；图片渲染 3 处，user 要求原样
 # 重复三遍使「共 3 处」断言可判）
 _EXPECT_KEYWORD = "SJTWX97"
-# ${VIDEO_REF}（脱敏不可用——最小 mp4 占位；本地无 ffmpeg/imageio，
-# 视频无法携带文字，关键词断言降级观察，见 #34/#35 docstring）
-_MIN_MP4_B64 = "AAAAIGZ0eXBtcDQyAAAAAG1wNDJpc29tAAAACGZyZWU="
+# ${VIDEO_REF}：真实 Big Buck Bunny MP4（34/35 共用）；
+# 以 7 选 3 的关键词命中衡量视频画面理解，避免要求逐字固定描述。
+_VIDEO_KEYWORDS = ("森林", "大树", "草地", "岩石", "阳光", "洞", "树根")
+
+
+def _video_data_uri() -> str:
+    """${VIDEO_REF} base64 data URI 重建：读取 fixtures 中的真实 MP4。"""
+    import base64
+    from pathlib import Path
+    path = Path(__file__).parent.parent / "fixtures" / "videos" / "Big_Buck_Bunny_360_10s_1MB.mp4"
+    return ("data:video/mp4;base64,"
+            + base64.b64encode(path.read_bytes()).decode())
 
 
 def _png_data_uri(keyword: str) -> str:
@@ -2245,52 +2253,40 @@ class TestSjtwAGDC2_97:
     @pytest.mark.sjtw_agdc2_97
     def test_69_case34_video_base64(self, api_client, test_logger):
         """#34 单步：Video_base64——200 + 正文含预置关键词（共 3 处）
-        （断言明细 R214-R217）。${VIDEO_REF} 脱敏不可用：以最小 mp4
-        占位重建（本地无 ffmpeg/imageio，合成视频无法携带文字）——
-        关键词「共 3 处」降级为观察留证（提供原视频素材后可升级为
-        硬断言），本轮硬断言仅 HTTP 200（协议接受）。"""
+        （断言明细 R214-R217）。${VIDEO_REF} 使用真实 Big Buck Bunny
+        MP4，候选关键词森林/大树/草地/岩石/阳光/洞/树根至少命中 3 个（7 选 3）。"""
         fail: List[str] = []
         payload = {"model": api_client.model_name, "max_tokens": 8192,
                    "messages": [{"role": "user", "content": [
                        {"type": "text", "text": _MM_PROMPT},
                        {"type": "video_url",
-                        "video_url": {"url": "data:video/mp4;base64,"
-                                             + _MIN_MP4_B64}},
+                        "video_url": {"url": _video_data_uri()}},
                    ]}]}
         r = _plain_send(api_client, test_logger, "#34 video_base64", payload)
         if _ok_200(fail, "#34 单步", r):
-            test_logger.info(
-                f"[#34 单步] 观察: 关键词 {_EXPECT_KEYWORD} 出现 "
-                f"{r['content'].count(_EXPECT_KEYWORD)} 处（最小 mp4 不含"
-                f"文字——原视频素材脱敏不可用，提供素材后可升级为硬断言"
-                f"「共 3 处」）")
+            _ok_keywords_ge(fail, "#34 单步", r, _VIDEO_KEYWORDS, 3)
         _finish("#34 Video_base64", fail, test_logger,
                 ref="全量测试用例 #34 单步（断言明细 R214-R217）",
-                expect=f"HTTP 200（协议接受）+ 观察：正文包含预置关键词 "
-                       f"{_EXPECT_KEYWORD}（共 3 处——素材脱敏不可用降级）")
+                expect=f"HTTP 200 + 正文命中视频关键词候选集 "
+                       f"{_VIDEO_KEYWORDS} 至少 3 个")
 
     @pytest.mark.sjtw_agdc2_97
     def test_70_case35_video_url(self, api_client, test_logger):
         """#35 单步：Video_url——200 + 正文含预置关键词（共 3 处）
-        （断言明细 R218-R221）。同 #34 降级口径（最小 mp4 占位，
-        url 形态以 data URI 近似）。"""
+        （断言明细 R218-R221）。与 #34 共用真实 Big Buck Bunny MP4，
+        候选关键词森林/大树/草地/岩石/阳光/洞/树根至少命中 3 个（7 选 3）。"""
         fail: List[str] = []
         payload = {"model": api_client.model_name, "max_tokens": 8192,
                    "messages": [{"role": "user", "content": [
                        {"type": "text", "text": _MM_PROMPT},
                        {"type": "video_url",
-                        "video_url": {"url": "data:video/mp4;base64,"
-                                             + _MIN_MP4_B64}},
+                        "video_url": {"url": _video_data_uri()}},
                    ]}],
                    "stream": False}
         r = _plain_send(api_client, test_logger, "#35 video_url", payload)
         if _ok_200(fail, "#35 单步", r):
-            test_logger.info(
-                f"[#35 单步] 观察: 关键词 {_EXPECT_KEYWORD} 出现 "
-                f"{r['content'].count(_EXPECT_KEYWORD)} 处（最小 mp4 不含"
-                f"文字——原视频素材脱敏不可用，提供素材后可升级为硬断言"
-                f"「共 3 处」）")
+            _ok_keywords_ge(fail, "#35 单步", r, _VIDEO_KEYWORDS, 3)
         _finish("#35 Video_url", fail, test_logger,
                 ref="全量测试用例 #35 单步（断言明细 R218-R221）",
-                expect=f"HTTP 200（协议接受）+ 观察：正文包含预置关键词 "
-                       f"{_EXPECT_KEYWORD}（共 3 处——素材脱敏不可用降级）")
+                expect=f"HTTP 200 + 正文命中视频关键词候选集 "
+                       f"{_VIDEO_KEYWORDS} 至少 3 个")

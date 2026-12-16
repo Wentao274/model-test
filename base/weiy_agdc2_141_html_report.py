@@ -232,19 +232,40 @@ def _failures_text(failures: Any) -> str:
     return str(failures)
 
 
+def _verdict(record: dict, support_non_gate: bool = False) -> Tuple[str, str]:
+    """默认保持既有 PASS/FAIL；仅显式套件启用 REVIEW/SKIP。"""
+    verdict = str(record.get("verdict") or "FAIL").upper()
+    if verdict not in ("PASS", "FAIL", "REVIEW", "SKIP"):
+        verdict = "FAIL"
+    if not support_non_gate and verdict in ("REVIEW", "SKIP"):
+        verdict = "FAIL"
+    return verdict, {"PASS": "通过", "FAIL": "不通过",
+                     "REVIEW": "观察", "SKIP": "跳过"}[verdict]
+
+
+def _verdict_counts(records: List[dict],
+                    support_non_gate: bool = False) -> Tuple[int, int, int, int]:
+    verdicts = [_verdict(record, support_non_gate)[0] for record in records]
+    return (verdicts.count("PASS"), verdicts.count("FAIL"),
+            verdicts.count("REVIEW"), verdicts.count("SKIP"))
+
+
+def _verdict_badge(record: dict, support_non_gate: bool = False) -> str:
+    verdict, text = _verdict(record, support_non_gate)
+    return '<span class="badge {}">{}</span>'.format(verdict, text)
+
+
 def build_html(records: List[dict], model_name: str, base_url: str,
-               chip_name: str, engine: str) -> str:
+               chip_name: str, engine: str,
+               support_non_gate: bool = False) -> str:
     """构造完整 HTML；rounds 为空时回退到用例末轮汇总字段。"""
     total = len(records)
-    passed = sum(1 for record in records if record.get("verdict") == "PASS")
-    failed = total - passed
+    passed, failed, review, skipped = _verdict_counts(
+        records, support_non_gate)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     rows = []
     for record in records:
-        is_pass = record.get("verdict") == "PASS"
-        badge = ('<span class="badge PASS">通过</span>' if is_pass else
-                 '<span class="badge FAIL">不通过</span>')
         rows.append(
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>"
             "<td>{}</td><td>{}</td><td>{}</td></tr>".format(
@@ -254,13 +275,11 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 _esc(record.get("protocol", "")),
                 _esc(record.get("path", "")),
                 _esc(record.get("expect", "")),
-                badge))
+                _verdict_badge(record, support_non_gate)))
 
     case_sections = []
     for index, record in enumerate(records):
-        verdict = record.get("verdict", "")
-        mark = "PASS" if verdict == "PASS" else "FAIL"
-        verdict_text = "通过" if mark == "PASS" else "不通过"
+        mark, verdict_text = _verdict(record, support_non_gate)
         rounds = record.get("rounds") or []
         rounds_html = []
 
@@ -285,6 +304,9 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                         _esc(_fmt_body(rd.get("resp_body"), 1800)),
                         full_response_html(rd.get("resp_body")),
                         _esc(_curl_for_case(record, rd, base_url))))
+        elif mark == "SKIP":
+            rounds_html.append(
+                "<div class='card'><p>无需执行请求；该节点仅作追溯登记。</p></div>")
         else:
             # 没有 rounds 仍保留顶层请求、响应和复现入口，且可安全处理空记录。
             actual_html = ""
@@ -317,12 +339,16 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if record.get("failures"):
             failures_html = ("<h3>失败证据</h3><pre>{}</pre>".format(
                 _esc(_failures_text(record["failures"]))))
+        observations_html = ""
+        if support_non_gate and record.get("observations"):
+            observations_html = ("<h3>观察记录</h3><pre>{}</pre>".format(
+                _esc(_failures_text(record["observations"]))))
         case_sections.append(
             "<section id='case-{index}'><h2>{cid} · {title} "
             "<span class='badge {mark}'>{verdict_text}</span></h2>"
             "<p class='muted'>问题分组：{rule} ｜ 协议：{protocol} ｜ "
             "路径：{path} ｜ 轮次数：{round_count} ｜ 总耗时：{elapsed}s</p>"
-            "{rounds}{expect}{failures}</section>".format(
+            "{rounds}{expect}{failures}{observations}</section>".format(
                 index=index, cid=_esc(record.get("cid", "")),
                 title=_esc(record.get("title", "")), mark=mark,
                 verdict_text=verdict_text, rule=_esc(record.get("rule", "")),
@@ -331,15 +357,19 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 elapsed=_esc(record.get("elapsed")
                              if record.get("elapsed") is not None else "-"),
                 rounds="".join(rounds_html), expect=expect_html,
-                failures=failures_html))
+                failures=failures_html, observations=observations_html))
 
-    overall_badge = ('<span class="badge PASS">全部通过</span>' if failed == 0
-                     else '<span class="badge FAIL">未全部通过</span>')
+    if failed:
+        overall_badge = '<span class="badge FAIL">未全部通过</span>'
+    elif review or skipped:
+        overall_badge = '<span class="badge REVIEW">无失败（含观察/跳过）</span>'
+    else:
+        overall_badge = '<span class="badge PASS">全部通过</span>'
     toc_links = [
         '<a href="#top"><span class="t">总体结论 / 用例结果总览</span></a>'
     ]
     for index, record in enumerate(records):
-        mark = "PASS" if record.get("verdict") == "PASS" else "FAIL"
+        mark, verdict_text = _verdict(record, support_non_gate)
         title = record.get("title", "")
         toc_links.append(
             "<a href='#case-{index}' title=\"{title}\"><span class='t'>"
@@ -347,9 +377,12 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             "</a>".format(
                 index=index, title=_esc(title),
                 cid=_esc(record.get("cid", "")), mark=mark,
-                text="通过" if mark == "PASS" else "不通过"))
+                text=verdict_text))
     toc_html = ("<nav class='toc'><div class='toc-title'>用例导航</div>{}</nav>"
                 .format("".join(toc_links)))
+    non_gate_note = (
+        "<p>观察 {} 项，跳过 {} 项；观察与跳过均不计入不通过。</p>".format(
+            review, skipped) if review or skipped else "")
 
     return """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -367,6 +400,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 <div class="metric"><b class="FAIL">{failed}</b>不通过</div>
 <div class="metric"><b>{overall}</b></div>
 </div>
+{non_gate_note}
 <p>本报告按用例完整保留各请求轮次，用于核对协议工具调用、缓存写入/回读
 及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。</p>
 </section>
@@ -380,15 +414,16 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         chip=_esc(chip_name), model=_esc(model_name), engine=_esc(engine),
         base_url=_esc(base_url), total=total, passed=passed, failed=failed,
         overall=overall_badge, rows="".join(rows),
-        cases="".join(case_sections))
+        non_gate_note=non_gate_note, cases="".join(case_sections))
 
 
 def build_markdown(records: List[dict], model_name: str, base_url: str,
-                   chip_name: str, engine: str) -> str:
+                   chip_name: str, engine: str,
+                   support_non_gate: bool = False) -> str:
     """构造含统计、不通过清单及全轮实测/curl 的 Markdown 汇总。"""
     total = len(records)
-    passed = sum(1 for record in records if record.get("verdict") == "PASS")
-    failed = total - passed
+    passed, failed, review, skipped = _verdict_counts(
+        records, support_non_gate)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines = [
         "# {}（MD 汇总）".format(_TITLE),
@@ -401,12 +436,15 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         "",
         "## 统计汇总",
         "",
-        "共 {} 用例；通过 {}，不通过 {}。".format(total, passed, failed),
+        "共 {} 用例；通过 {}，不通过 {}。".format(total, passed, failed)
+        + ("观察 {}，跳过 {}；均不计入不通过。".format(review, skipped)
+           if review or skipped else ""),
         "",
         "## 不通过用例",
         "",
     ]
-    bad = [record for record in records if record.get("verdict") != "PASS"]
+    bad = [record for record in records
+           if _verdict(record, support_non_gate)[0] == "FAIL"]
     if bad:
         for record in bad:
             lines.append("1. **[{}] {}**（{} {}，{}）".format(
@@ -417,17 +455,20 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                 lines.append("   - {}".format(failure))
             lines.append("")
     else:
-        lines.extend(["全部通过，无不通过用例。", ""])
+        lines.extend([
+            "无不通过用例；观察与跳过见用例明细。" if review or skipped
+            else "全部通过，无不通过用例。", ""])
 
     lines.extend(["## 用例明细", ""])
     for record in records:
-        verdict = record.get("verdict", "")
-        mark = "✅" if verdict == "PASS" else "❌"
+        verdict, verdict_text = _verdict(record, support_non_gate)
+        mark = ("✅" if verdict == "PASS" else "❌" if verdict == "FAIL"
+                else verdict_text)
         lines.extend([
             "### {} [{}] {}".format(mark, record.get("cid", ""),
                                    record.get("title", "")),
             "",
-            "**结论：{}。**".format("通过" if verdict == "PASS" else "不通过"),
+            "**结论：{}。**".format(verdict_text),
             "",
             "- 问题分组：{}".format(record.get("rule", "")),
             "- 协议/路径：{} {}".format(record.get("protocol", ""),
@@ -463,6 +504,8 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     "  </details>",
                     "",
                 ])
+        elif verdict == "SKIP":
+            lines.append("- 无需执行请求；该节点仅作追溯登记。")
         else:
             if (record.get("status") is not None
                     or record.get("resp_body") is not None):
@@ -498,6 +541,11 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                     lines.append("- {}".format(failure))
             else:
                 lines.append("- {}".format(failures))
+            lines.append("")
+        if support_non_gate and record.get("observations"):
+            lines.extend(["**观察记录：**", ""])
+            for observation in record["observations"]:
+                lines.append("- {}".format(observation))
             lines.append("")
     return "\n".join(lines)
 

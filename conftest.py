@@ -1175,7 +1175,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 25 用例（新增 max_tokens=1048577 返回 400；仅 Messages 默认 5m 360s 过期，其他 TTL 过期排除；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 25 节点（U10 客户侧 SKIP；U26 Responses 与 U24 Messages 默认 5m 各等待 360s；S8 为 REVIEW；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
