@@ -125,7 +125,7 @@
 | K76 | Messages 非流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-008） | 非流式 output_config.format 被静默剥离，level/zip 漂移且带 markdown 围栏；按开发映射整改为 Chat response_format.json_schema | /v1/messages 非流式原 person schema、output_config.effort=low、max_tokens=4096；断言 HTTP 200、裸 JSON 五键及嵌套 address 完整，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，禁止额外或平铺字段；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K77 | Messages 流式 output_config.format JSON Schema（AGDC2-164 / HS1E-FMT-009） | 流式 level 三种写法漂移、address 丢失并平铺为 city/postal_code；按开发与整改建议验证 Schema 约束真正生效 | 与 K76 同 person schema，stream=true、Accept=text/event-stream；断言 HTTP 200、message_stop、无 markdown 包裹，聚合正文严格五键且 address 仅含 city/zip，name 含张三、age=28、level∈gold/silver、address.city 含北京、zip 为字符串、tags 为字符串数组，error_events 与块索引回退为空；KimiK31；仅登记 P1，不加优先级 marker | P1 |
 | K78 | clear_thinking/preserve_thinking 低频参数拦截概率放大验证 | 非必现的 unsupported parameter(s) 拦截，复测 10 发可 200，但约 1% 概率出现，量大后拦截增加；按指定 200 次串行循环覆盖 | 两组各 100 次：A 组 clear_thinking=true、preserve_thinking=false（清除历史而不保留），B 组 clear_thinking=false、preserve_thinking=true（保留历史且不清除），仅传「请只回复 OK」和 model；合计循环 200 次、相邻间隔 500ms，逐次要求 HTTP 200，任一同类错误或其他非 200 即 FAIL，记录命中轮次、request id、error.type 和原始错误；KimiK31；P0、slow | P0 |
-| K79 | 缓存命中 usage 顶层 cached_tokens 与官方对齐（AGDC2-181） | 客户按官方行为从流式 usage 顶层读取 cached_tokens 计费，我方缓存命中时仅在 prompt_tokens_details 内返回；需补齐顶层字段并保持扩展字段兼容 | temperature=1、reasoning_effort=low、隐式 5m、include_usage、约 3200 字企业资料长前缀及「用一句话介绍你自己」；按运行与协议使用唯一前缀，流式/非流式各冷写（有效写入>0）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层 cached_tokens 必须等于嵌套值且>0；KimiK31；P0 | P0 |
+| K79 | 命中 cached_tokens 对齐及扩展字段清理（AGDC2-181） | 命中时顶层 cached_tokens 与嵌套值一致；未命中时两处 cached_tokens 移除；去除 template_cached_tokens、所有流式 chunk 的 logprobs 及独立 usage 帧 prompt_cache_options | temperature=1、reasoning_effort=low、隐式 5m、include_usage、约 3200 字企业资料长前缀及「用一句话介绍你自己」；按运行与协议使用唯一前缀，流式/非流式各冷写（cache_write_tokens 仅观察、不阻断命中）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层 cached_tokens 必须等于嵌套值且>0；KimiK31；P0 | P0 |
 | K80 | 流式工具闭环 F1、Schema 与最终 receipt 全等（AGDC2-110） | PDF 唯一 P0：工具调用闭环/流式，最终回答与确定性样例不符；按原始动态工具触发与历史回传验证 | max_completion_tokens=16384、reasoning_effort=low、stream+include_usage、required；record_probe 恰好一次且 F1=1.0，arguments 严格 count=0（JSON integer）、enabled=false（JSON boolean）、city=Beijing（JSON string），无额外字段；第二步 tool_choice=none，回传实际历史，要求 stop、无新调用、最终正文不 Trim 全等 09e437328538a15baa685b88；KimiK31；P0 | P0 |
 
 
@@ -5599,31 +5599,32 @@ model 环境注入；seed/temperature 未指定不注入。
 - **协议**：Chat Completions（流式 + 非流式）
 - **追溯**：缓存写入 request id `2026121513384664202899811102350`；缓存命中 request id `2026121513385035689005897497127`；官方命中 request id `chatcmpl-6b20d252cd19ed85636c2984`
 
-**背景**：客户计费对账按 Moonshot 官方行为从流式 `usage` 顶层读取 `cached_tokens`。我方缓存命中时只在 `usage.prompt_tokens_details.cached_tokens` 返回值，顶层字段缺失，导致客户读取失败。官方命中响应的顶层 `cached_tokens=1536` 与嵌套值一致；我方需要补齐该字段，同时保留嵌套字段和现有扩展字段。
+**背景**：客户计费对账按 Moonshot 官方行为从流式 `usage` 顶层读取 `cached_tokens`。我方缓存命中时只在 `usage.prompt_tokens_details.cached_tokens` 返回值，顶层字段缺失，导致客户读取失败。官方命中响应的顶层 `cached_tokens=1536` 与嵌套值一致。按产品经理补充口径：命中时顶层与嵌套 `cached_tokens` 均须存在且一致；未命中/无缓存时两处字段均移除；同时去除 `template_cached_tokens`、所有流式 chunk 的 `logprobs` 及独立 usage 帧 `usage` 对象内的 `prompt_cache_options`。
 
 **请求构造**：
 - `model` 环境注入，`temperature=1`、`reasoning_effort=low`、`prompt_cache_options={"mode":"implicit","ttl":"5m"}`；
 - system 为约 3200 字企业产品资料长文本，user 为「用一句话介绍你自己。」；
 - 流式请求增加 `stream=true`、`stream_options.include_usage=true`；非流式请求 `stream=false`，不注入其他生成参数；
-- 按运行与协议生成唯一长前缀，两种协议分别连续执行冷写和同参数命中，共四轮，不等待 TTL，不注入采样覆盖；冷写必须存在有效 `cache_write_tokens>0`，否则不执行命中轮，避免跨协议或历史缓存造成假命中。
+- 按运行与协议生成唯一长前缀，两种协议分别连续执行冷写和同参数命中，共四轮，不等待 TTL，不注入采样覆盖；冷写 `cache_write_tokens` 仅作观察，不阻断后续命中轮，实际命中以第二轮 `prompt_tokens_details.cached_tokens>0` 为准。
 
 **断言**：
 1. 四轮均 HTTP 200，流式收到 `[DONE]`，每个协议的冷写必须先有有效 `cache_write_tokens>0`，命中流包含 `finish_reason`、finish 的 `choices[].usage` 和 `choices=[]` 独立 usage 帧；
 2. 命中时 `prompt_tokens_details.cached_tokens` 必须为大于 0 的整数，证明确实发生缓存命中；
 3. 独立 usage 帧、finish/choice usage 以及非流式响应中，`usage.cached_tokens` 必须为整数且严格等于 `prompt_tokens_details.cached_tokens`；
-4. 保留 `prompt_tokens_details.cache_write_tokens`、`template_cached_tokens`，独立 usage 帧的 `prompt_cache_options.mode=implicit`、`ttl=5m` 不得改变。
+4. 未命中/无缓存时，顶层 `usage.cached_tokens` 与 `usage.prompt_tokens_details.cached_tokens` 均不得下发；
+5. 不得出现 `template_cached_tokens`、所有流式 chunk 的 `logprobs`，以及独立 usage 帧的顶层 `prompt_cache_options`。
 
 **判定矩阵**：
-- 两种协议均命中且顶层与嵌套值完全一致、扩展字段保留 → PASS；
-- 顶层字段缺失、类型错误、与嵌套值不一致或未形成有效命中 → FAIL；
+- 两种协议均命中且顶层与嵌套值完全一致、未命中字段缺失且指定扩展字段均移除 → PASS；
+- 顶层字段缺失、类型错误、与嵌套值不一致、未形成有效命中、未命中仍下发 cached_tokens，或仍出现 template_cached_tokens/logprobs/prompt_cache_options → FAIL；
 - 缺独立 usage 帧、finish 帧或其 `choices[].usage`、`[DONE]` 或非 200 → FAIL。
 
 **设计决策记录**：
 - **两处 usage 均按原始报文验收**：finish 的 `choices[].usage` 与独立 usage 帧都必须存在并同检；不限制 `finish_reason` 必须为 `stop` 或 `tool_calls`，不改变请求体；
-- **先证明冷写再证明命中**：每次运行及每种协议使用不同唯一前缀，冷写必须写入>0，防止非流式首轮直接复用流式或历史缓存；
+- **冷写计量降级为观察**：每次运行及每种协议使用不同唯一前缀，`cache_write_tokens` 缺失或为 0 仅记录，不阻断后续命中断言；是否真正命中由第二轮 `prompt_tokens_details.cached_tokens>0` 证明，防止以冷写计量代替命中验证；
 - **命中是前置条件**：只有嵌套 cached_tokens>0 才进行顶层字段兼容性判定，避免冷写把字段问题掩盖；
 - **非流式同步核查**：按问题原文“建议一并核查补齐”增加独立冷写/命中两轮，不以流式结果替代；
-- **向后兼容**：不要求删除 cache_write/template/prompt_cache_options 等我方扩展字段，也不要求固定具体 token 数值。
+- **按 PM 最新字段口径验收**：冷写 `prompt_tokens_details.cache_write_tokens` 仅观察、不阻断命中；命中时补齐顶层 cached_tokens，未命中时两处 cached_tokens 均移除；`template_cached_tokens`、所有流式 chunk 的 `logprobs` 以及独立 usage 帧 `usage` 对象内的 `prompt_cache_options` 均按移除处理，不要求固定具体 token 数值。
 
 **注意事项**：
 - 本用例不验证 TTL 过期，不添加 slow 等待；

@@ -2522,13 +2522,14 @@ TEST_CATEGORIES = {
                 "与嵌套值一致。按原请求保留 temperature=1、stream/stream_options.include_usage、"
                 "reasoning_effort=low、prompt_cache_options.mode=implicit/ttl=5m、约 3200 字"
                 "企业资料长前缀和 user「用一句话介绍你自己」，按运行与协议使用唯一前缀，"
-                "流式与非流式各执行冷写（有效写入>0）、命中一轮。命中时独立 usage 帧、finish/choice usage 及非流式 "
-                "usage 顶层 cached_tokens 必须为非负整数且等于嵌套 cached_tokens，命中值应>0；"
-                "嵌套 cache_write/template_cached_tokens 及 prompt_cache_options 扩展字段保留。"
+                "流式与非流式各执行冷写（cache_write_tokens 仅观察、不阻断命中）及命中一轮。命中时独立 usage 帧、finish/choice usage 及非流式 "
+                "usage 顶层 cached_tokens 必须为整数且等于嵌套 cached_tokens，命中值应>0；"
+                "未命中时顶层及嵌套 cached_tokens 均移除；template_cached_tokens、所有流式 "
+                "chunk 的 logprobs 及独立 usage 帧 usage 对象内的 prompt_cache_options 均不得出现。"
                 "KimiK31；P0",
                 "usage_top_level_cached_tokens_agdc2_181",
                 "P0",
-                "验证缓存命中时流式 finish 与独立 usage 帧及非流式响应顶层 cached_tokens 存在且与嵌套值一致，并保留现有扩展字段",
+                "验证命中时顶层 cached_tokens 与嵌套值一致、未命中时字段移除，且 template_cached_tokens、logprobs 和独立 usage 帧 prompt_cache_options 均不再出现",
             ),
             (
                 "K80",

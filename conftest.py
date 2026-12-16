@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -752,6 +752,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.cyb_agdc2_165)
         elif "test_fszs_agdc2_160_xmjy_agdc2_161" in item.nodeid:
             item.add_marker(pytest.mark.fszs_agdc2_160_xmjy_agdc2_161)
+        elif "test_lty_agdc2_177" in item.nodeid:
+            item.add_marker(pytest.mark.lty_agdc2_177)
         elif "test_lxy_agdc2_158" in item.nodeid:
             item.add_marker(pytest.mark.lxy_agdc2_158)
         elif "test_ymkj_agdc2_156" in item.nodeid:
@@ -919,6 +921,13 @@ def pytest_collection_modifyitems(config, items):
             i for i in items
             if "test_fszs_agdc2_160_xmjy_agdc2_161" not in i.nodeid
         ]
+
+    # 杭州灵通云 AGDC2-177 独立套件默认排除：仅显式 marker/文件/节点执行。
+    lty177_explicit = "lty_agdc2_177" in markexpr or any(
+        "test_lty_agdc2_177" in str(a) for a in (config.args or [])
+    )
+    if not lty177_explicit:
+        items[:] = [i for i in items if "test_lty_agdc2_177" not in i.nodeid]
 
     # 杭州灵通云 AGDC2-158 三场景独立套件默认排除：
     # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
@@ -1185,6 +1194,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "fszs_agdc2_160_xmjy_agdc2_161: 梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 合并独立套件 25 节点（U10 客户侧 SKIP；U26 Responses 与 U24 Messages 默认 5m 各等待 360s；S8/F6 按官方流式样本硬断言；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "lty_agdc2_177: LTY类测试 - 杭州灵通云 AGDC2-177 整改核验 9 用例（R2/R4 流式 usage 与键序、Chat/Responses 非流式扩展清理、Files POST 400/GET 200、1M 输入 200、5m 390s 过期 slow_ttl、system 无 content 400；专属 HTML+MD，默认收集排除，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1917,6 +1930,43 @@ def _generate_fszs160_xmjy161_reports(terminalreporter, config, cfg, chip_name,
         json.dump(
             _FSZS160_XMJY161_RECORDER, file, ensure_ascii=False, indent=1)
     from base.fszs_agdc2_160_xmjy_agdc2_161_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_lty177_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """杭州灵通云 AGDC2-177 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_lty_agdc2_177")
+        for r in ran
+    ):
+        return None
+    from tests.test_lty_agdc2_177 import _LTY177_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "lty_agdc2_177_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_LTY177_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.lty_agdc2_177_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -2967,6 +3017,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 套件报告生成失败: {e}")
 
+    lty177_report = None
+    try:
+        lty177_report = _generate_lty177_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"杭州灵通云 AGDC2-177 套件报告生成失败: {e}")
+
     lxy158_report = None
     try:
         lxy158_report = _generate_lxy158_reports(
@@ -3167,6 +3225,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "梵数智算 AGDC2-160 与星冕聚元 AGDC2-161 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if lty177_report:
+            html_path, md_path = lty177_report
+            terminalreporter.write_sep(
+                "=", "杭州灵通云 AGDC2-177 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if lxy158_report:
             html_path, md_path = lxy158_report
             terminalreporter.write_sep(
@@ -3289,7 +3353,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or lxy158_report or ymkj156_report
+                or fszs160_xmjy161_report or lty177_report or lxy158_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or shsh_report

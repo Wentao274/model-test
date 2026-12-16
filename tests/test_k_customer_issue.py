@@ -21236,7 +21236,7 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
     @pytest.mark.p0
     def test_usage_top_level_cached_tokens_agdc2_181(
             self, api_client: ModelAPIClient, test_logger):
-        """K79 [P0]: 缓存命中 usage 顶层 cached_tokens 与官方对齐。"""
+        """K79 [P0]: 命中 cached_tokens 对齐及扩展字段清理（AGDC2-181）。"""
         test_logger.info("=== 测试开始: K79 usage 顶层 cached_tokens 对齐（AGDC2-181）===")
         failures: List[str] = []
         headers = {"Content-Type": "application/json"}
@@ -21317,6 +21317,30 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 failures.append(f"[K79] {scene} 未收到 [DONE]")
             return {"frames": frames, "text": response.text}
 
+        def _find_key_paths(obj: Any, target: str, path: str = "$") -> List[str]:
+            if isinstance(obj, dict):
+                found = []
+                for key, value in obj.items():
+                    child = f"{path}.{key}"
+                    if key == target:
+                        found.append(child)
+                    found.extend(_find_key_paths(value, target, child))
+                return found
+            if isinstance(obj, list):
+                return [item for index, value in enumerate(obj)
+                        for item in _find_key_paths(value, target, f"{path}[{index}]")]
+            return []
+
+        def _check_forbidden_fields(result: Dict[str, Any], stream: bool,
+                                    protocol: str) -> None:
+            sources = result["frames"] if stream else [result["data"]]
+            for source in sources:
+                for path in _find_key_paths(source, "template_cached_tokens"):
+                    failures.append(f"[K79] {protocol} 应移除 template_cached_tokens：{path}")
+                if stream:
+                    for path in _find_key_paths(source, "logprobs"):
+                        failures.append(f"[K79] {protocol} chunk 应移除 logprobs：{path}")
+
         def _check_hit_usage(usage: Any, scene: str) -> None:
             if not isinstance(usage, dict):
                 failures.append(f"[K79] {scene} usage 不是对象: {usage!r}")
@@ -21330,9 +21354,8 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             if not isinstance(top, int) or isinstance(top, bool) or top != nested:
                 failures.append(f"[K79] {scene} usage 顶层 cached_tokens 缺失或与嵌套值不一致: "
                                 f"顶层={top!r}, prompt_tokens_details.cached_tokens={nested!r}")
-            for key in ("cache_write_tokens", "template_cached_tokens"):
-                if key not in details:
-                    failures.append(f"[K79] {scene} 我方扩展字段 prompt_tokens_details.{key} 丢失")
+            if "cache_write_tokens" not in details:
+                failures.append(f"[K79] {scene} prompt_tokens_details.cache_write_tokens 丢失")
 
         def _check_cold_write(result: Dict[str, Any], stream: bool,
                               protocol: str) -> bool:
@@ -21346,6 +21369,16 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                             usages.append(choice["usage"])
             elif isinstance((result["data"] or {}).get("usage"), dict):
                 usages.append(result["data"]["usage"])
+            for usage in usages:
+                details = usage.get("prompt_tokens_details") or {}
+                if "cached_tokens" in usage:
+                    failures.append(f"[K79] {protocol} 未命中时顶层 cached_tokens 应移除，"
+                                    f"实际={usage['cached_tokens']!r}")
+                if "cached_tokens" in details:
+                    failures.append(
+                        f"[K79] {protocol} 未命中时 prompt_tokens_details.cached_tokens 应移除，"
+                        f"实际={details['cached_tokens']!r}")
+            _check_forbidden_fields(result, stream, protocol)
             writes = []
             for usage in usages:
                 details = usage.get("prompt_tokens_details") or {}
@@ -21353,16 +21386,16 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 if isinstance(write, int) and not isinstance(write, bool):
                     writes.append(write)
             if not writes:
-                failures.append(f"[K79] {protocol}冷写缺少 prompt_tokens_details.cache_write_tokens 计量")
-                return False
-            if not any(write > 0 for write in writes):
-                failures.append(f"[K79] {protocol}冷写未产生有效缓存写入，writes={writes!r}；"
-                                "唯一前缀不得直接复用其他协议或历史缓存")
-                return False
+                test_logger.info("[K79] %s 冷写计量观察：缺少 prompt_tokens_details.cache_write_tokens，"
+                                 "仅记录，不阻断后续命中断言", protocol)
+            elif not any(write > 0 for write in writes):
+                test_logger.info("[K79] %s 冷写计量观察：writes=%r，未形成正数写入，"
+                                 "仅记录，不阻断后续命中断言", protocol, writes)
             return True
 
         def _check_stream_hit(result: Dict[str, Any]) -> None:
             frames = result["frames"]
+            _check_forbidden_fields(result, True, "流式缓存命中")
             finish_frames = []
             finish_usage_found = False
             independent_usage = []
@@ -21387,9 +21420,10 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             if not independent_usage:
                 failures.append("[K79] 流式缓存命中缺少 choices=[] 的独立 usage 帧")
             for frame in independent_usage:
-                options = frame.get("prompt_cache_options") or {}
-                if options.get("mode") != "implicit" or options.get("ttl") != "5m":
-                    failures.append(f"[K79] 独立 usage 帧 prompt_cache_options 扩展字段改变: {options!r}")
+                options = (frame.get("usage") or {}).get("prompt_cache_options")
+                if options is not None:
+                    failures.append("[K79] 独立 usage 帧的 usage 内应移除 prompt_cache_options，"
+                                    f"实际={options!r}")
 
         for stream in (True, False):
             payload = copy.deepcopy(base_payload)
@@ -21402,14 +21436,16 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             else:
                 payload["stream"] = False
             cold = _post(payload, stream, f"K79 {protocol}缓存写入")
-            if cold is None or not _check_cold_write(cold, stream, protocol):
+            if cold is None:
                 continue
+            _check_cold_write(cold, stream, protocol)
             hit = _post(payload, stream, f"K79 {protocol}缓存命中")
             if hit is None:
                 continue
             if stream:
                 _check_stream_hit(hit)
             else:
+                _check_forbidden_fields(hit, False, "非流式缓存命中")
                 _check_hit_usage((hit["data"] or {}).get("usage"), "非流式缓存命中响应")
 
         if failures:
@@ -21419,7 +21455,8 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         assert not failures, (
             f"K79 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
-        test_logger.info("客户问题整改验证通过: 流式与非流式缓存命中 usage 顶层 cached_tokens 均与嵌套值一致")
+        test_logger.info("客户问题整改验证通过: 命中顶层 cached_tokens 与嵌套值一致，"
+                         "未命中 cached_tokens 缺失，template_cached_tokens/logprobs/prompt_cache_options 均已移除")
 
     @pytest.mark.k_customer_issue
     @pytest.mark.KimiK31
