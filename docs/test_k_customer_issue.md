@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -129,6 +129,8 @@
 | K80 | 流式工具闭环 F1、Schema 与最终 receipt 全等（AGDC2-110） | PDF 唯一 P0：工具调用闭环/流式，最终回答与确定性样例不符；按原始动态工具触发与历史回传验证 | max_completion_tokens=16384、reasoning_effort=low、stream+include_usage、required；record_probe 恰好一次且 F1=1.0，arguments 严格 count=0（JSON integer）、enabled=false（JSON boolean）、city=Beijing（JSON string），无额外字段；第二步 tool_choice=none，回传实际历史，要求 stop、无新调用、最终正文不 Trim 全等 09e437328538a15baa685b88；KimiK31；P0 | P0 |
 
 | K81 | 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） | required 工具调用提前终止为 Decode 500 或无 finish_reason 的 200 SSE 时，已完成的预填充缓存计量不得随异常丢失 | 唯一 16 段长前缀、多轮工具历史、required、隐式 5m、动态 prompt_cache_key、max_completion_tokens=16、stream+include_usage；500 核验 Decode 错误，200 SSE 核验 [DONE]、无 finish_reason/完整工具调用；两种形态均要求 Msh-Usage-Cache-Write-Tokens-5m 与最终 usage.prompt_tokens_details.cache_write_tokens 为正整数且一致，prompt_tokens>0；当前 200 SSE 有头无 usage 即 FAIL；KimiK31；P0 | P0 |
+
+| K82 | Schema 工具异常 server_interrupted 与完整用量（AGDC2-189） | maxLength=1 触发工具参数不完整，必须明确 server_interrupted，且输入、输出、总量和缓存写入计量完整 | 唯一 16 段长前缀、隐式 5m、动态 prompt_cache_key、required、max_completion_tokens=32、stream+include_usage；500 的 error.code 或 200 的 finish_reason/error.code 必须为 server_interrupted；prompt_tokens>0、completion_tokens>=0、total_tokens=输入+输出、cache_write_tokens>0 且与响应头一致；旧 Decode/无终态、正常 stop/tool_calls 或完整调用均 FAIL；KimiK31；P0 | P0 |
 
 
 ## 运行方式
@@ -5714,4 +5716,50 @@ model 环境注入；seed/temperature 未指定不注入。
 - 当前真实 200 SSE 已证明缓存写入头为正数但最终 usage 缺失，500 探针则头与 usage 均缺失，因此缺陷未修复时用例应失败；
 - 200 分支只把最后一个顶层 `usage` 对象作为最终计量，不把 reasoning chunk 或 `[DONE]` 当作 usage；
 - 长前缀复测可能出现读取超时，超时同样是需要保留的异常证据，不通过重试改变判定。
+
+### test_schema_tool_error_server_interrupted_agdc2_189 (K82)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_schema_tool_error_server_interrupted_agdc2_189`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：Chat Completions 流式请求；兼容 500 JSON 与 200 SSE 两种传输形态
+- **追溯**：AGDC2-189 开发整改方案——异常时以 `server_interrupted` 标识中断，同时返回实际输入、输出及缓存用量
+
+**背景**：K81 覆盖原始异常现场的 usage 兜底，K82 则针对可主动构造的工具参数异常单独验收新中断契约。`get_weather.city` 的 `maxLength=1` 与 `tool_choice=required` 组合可制造参数不完整，避免完全依赖自然聊天历史触发。新用例不接受旧 `decode_worker_failed_to_start` 或无终态 `[DONE]` 作为修复完成证据，必须出现明确的 `server_interrupted`，并同时提供完整用量。K81 保持原有用例不变。
+
+**请求构造**：
+- `model` 环境注入；system 使用每次运行唯一的 `K82-<uuid>` 标记及 16 段企业资料长前缀；
+- user 为「北京今天天气怎么样？」；工具仅 `get_weather`，参数根对象 required `city`，且 `city.type=string`、`city.maxLength=1`；
+- 保留 `tool_choice=required`、`max_completion_tokens=32`、`stream=true`、`stream_options.include_usage=true`；
+- 保留 `prompt_cache_options={"mode":"implicit","ttl":"5m"}`，动态 `prompt_cache_key=agdc189-k82-<uuid>` 制造冷写；
+- 不注入 temperature、top_p、reasoning_effort 或其他未提供参数；单次请求，不重试。
+
+**断言**：
+1. 仅接受 HTTP 500 JSON 或 HTTP 200 SSE；其他状态码直接 FAIL；
+2. 500 分支：必须为合法 JSON 且包含 `error` 对象，`error.code=server_interrupted`；
+3. 200 分支：必须解析到 SSE 数据帧并收到 `[DONE]`，`finish_reason` 或 `error.code` 至少一处明确为 `server_interrupted`；
+4. 200 分支不得出现任何非 `server_interrupted` 的 `finish_reason`，聚合后不得形成带 id、函数名和合法 JSON 对象参数的完整工具调用；
+5. 两种分支均要求 `Msh-Usage-Cache-Write-Tokens-5m` 为正整数；
+6. 最终 usage 必须存在：`prompt_tokens>0`、`completion_tokens>=0`，两者均为整数，`total_tokens` 必须严格等于二者之和；
+7. `usage.prompt_tokens_details.cache_write_tokens` 必须为正整数，并与缓存写入响应头严格一致；
+8. 请求异常、非法 JSON/SSE、旧 Decode 错误码、无终态、缺中断标识、缺 usage、总量不符或缓存头体不一致均 FAIL。
+
+**判定矩阵**：
+- 500 的 `error.code=server_interrupted`，且完整 usage 和缓存头体一致 → PASS；
+- 200 SSE 在 `finish_reason` 或 `error.code` 明确 `server_interrupted`，收到 `[DONE]` 且完整 usage 和缓存头体一致 → PASS；
+- 返回旧 Decode 错误码、200 无 `finish_reason` 提前结束，或仅补 usage 但没有 `server_interrupted` → 不符合新修复契约，FAIL；
+- 出现 `stop`、`tool_calls`、`length` 等其他终态或完整工具调用 → FAIL；
+- `completion_tokens` 缺失或为负、`total_tokens` 不等于输入输出之和、缓存写入缺失或为 0 → FAIL。
+
+**设计决策记录**：
+- **独立触发而非迁移 K81 历史**：K82 只使用 `maxLength=1` Schema 触发，不依赖多轮工具历史或自然输出概率，保留 K81 原场景和判据；
+- **中断语义先于用量判定**：仅补 usage 而没有 `server_interrupted` 仍判失败，防止旧异常形态被误认为完成整改；
+- **兼容传输而非兼容旧错误**：500/200 仅是承载形式，旧错误码、无终态和其他终态均不因其出现而被放宽接受；
+- **完整用量闭环**：在 K81 的输入和缓存检查之外，增加非负 `completion_tokens` 及 `total_tokens=prompt+completion`，覆盖开发方案中的实际输出用量；
+- **不虚构内部告警验证**：本用例只验证对外中断标识和用量回执，不读取内部计费日志。
+
+**注意事项**：
+- 当前用例面向合入 K31 主干后的新行为，旧环境应因缺少 `server_interrupted` 或完整用量而 FAIL；
+- mock 验证只用于证明断言逻辑，真实修复仍需由目标环境响应确认；
+- 不通过重复请求制造通过结果，异常未触发或传输超时均不能作为修复通过证据。
 

@@ -312,6 +312,7 @@ pipeline {
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_usage_top_level_cached_tokens_agdc2_181',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_streaming_tool_loop_f1_schema_exact_receipt_agdc2_110',
             'tests/test_k_customer_issue.py::TestCustomerIssue::test_early_tool_error_usage_receipt_agdc2_189',
+            'tests/test_k_customer_issue.py::TestCustomerIssue::test_schema_tool_error_server_interrupted_agdc2_189',
             'tests/test_cache_ttl.py::TestCacheTTL::test_01_ttl_5m_hit_within_lifetime',
             'tests/test_cache_ttl.py::TestCacheTTL::test_02_ttl_5m_expires_at_300s',
             'tests/test_cache_ttl.py::TestCacheTTL::test_03_ttl_5m_expires_at_301s',

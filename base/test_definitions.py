@@ -2570,6 +2570,23 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证工具调用异常提前结束时仍返回非零缓存写入响应头及最终 usage，且缓存写入头体计量一致",
             ),
+            (
+                "K82",
+                "Schema 工具异常 server_interrupted 与完整用量（AGDC2-189）",
+                "独立确定性异常触发：get_weather.city Schema 使用 maxLength=1 且 required，"
+                "配合 tool_choice=required、max_completion_tokens=32、stream=true 与 "
+                "include_usage=true，制造工具参数不完整。唯一 16 段长前缀、隐式 5m 和动态 "
+                "prompt_cache_key 制造冷写。兼容 HTTP 500 JSON 与 200 SSE，但必须在 "
+                "error.code 或 finish_reason 中明确 server_interrupted；旧 "
+                "decode_worker_failed_to_start 和无终态 [DONE] 均不接受。最终 usage 必须 "
+                "包含正整数 prompt_tokens、非负整数 completion_tokens、等于输入输出之和的 "
+                "total_tokens，以及正整数 prompt_tokens_details.cache_write_tokens 并与 "
+                "Msh-Usage-Cache-Write-Tokens-5m 一致。正常 stop/tool_calls、其他终态或完整"
+                "工具调用均不得通过。K81 保持不变。KimiK31；P0",
+                "schema_tool_error_server_interrupted_agdc2_189",
+                "P0",
+                "验证受限工具参数触发异常时明确返回 server_interrupted，且输入、输出、总量和缓存写入计量完整一致",
+            ),
         ],
     },
 }

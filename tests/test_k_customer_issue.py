@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1612,6 +1612,15 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   prompt_tokens_details.cache_write_tokens 为正整数且与响应头一致；当前实测
   200 SSE 有写入头但无 usage，500 探针头与 usage 均缺失，均属缺陷复现。
   内部计费日志告警不在黑盒接口可直接验证范围内。KimiK31。
+- K82: Schema 工具异常 server_interrupted 与完整用量（AGDC2-189） [P0]
+  独立确定性触发：get_weather.city 使用 maxLength=1，配合 required 和
+  max_completion_tokens=32，制造工具参数不完整。唯一 16 段长前缀、隐式 5m
+  和动态 prompt_cache_key 制造冷写。兼容 500 JSON 与 200 SSE，但必须在
+  error.code 或 finish_reason 中明确 server_interrupted；旧 Decode 错误码和
+  无终态 [DONE] 均不接受。最终 usage 必须包含正数 prompt_tokens、非负
+  completion_tokens、相等的 total_tokens，以及正数 cache_write_tokens 并与
+  Msh-Usage-Cache-Write-Tokens-5m 一致；正常 stop/tool_calls 或完整工具调用
+  不得通过。K81 保持原有用例不变。KimiK31。
 """
 
 import base64
@@ -21864,3 +21873,209 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K81 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: 目标异常提前结束形态可复现，缓存写入响应头与最终 usage 非零且一致")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_schema_tool_error_server_interrupted_agdc2_189(
+            self, api_client: ModelAPIClient, test_logger):
+        """K82 [P0]: Schema 工具异常须返回 server_interrupted 与完整用量。"""
+        test_logger.info("=== 测试开始: K82 Schema 工具异常 server_interrupted（AGDC2-189）===")
+        failures: List[str] = []
+        headers = {"Content-Type": "application/json; charset=utf-8",
+                   "Accept": "text/event-stream"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+
+        run_id = uuid.uuid4().hex
+        sections = []
+        for index in range(1, 17):
+            sections.append(
+                f"第{index}部分：某企业成立于2012年，专注云计算基础设施、数据治理和智能运维。"
+                "其产品支持多地域部署、统一身份认证、弹性伸缩、审计追踪和开放接口，"
+                "能够为制造、零售、金融及公共服务客户提供安全稳定的数字化平台。"
+                f"本资料编号{index:02d}，用于说明服务等级、数据备份、故障响应和兼容策略；"
+                "企业承诺按协议提供可用性保障、灰度升级、监控告警及技术支持，"
+                "并通过标准化流程保护客户数据、业务连续性和计费准确性。")
+        payload = {
+            "model": api_client.model_name,
+            "messages": [
+                {"role": "system", "content": f"K82-{run_id}\n" + "\n".join(sections)},
+                {"role": "user", "content": "北京今天天气怎么样？"},
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "get_weather",
+                    "description": "测试工具",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"city": {"type": "string", "maxLength": 1}},
+                        "required": ["city"],
+                    },
+                },
+            }],
+            "tool_choice": "required",
+            "prompt_cache_options": {"mode": "implicit", "ttl": "5m"},
+            "prompt_cache_key": f"agdc189-k82-{run_id}",
+            "max_completion_tokens": 32,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": True,
+             "scene": "K82 maxLength=1 工具异常与 server_interrupted"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/chat/completions",
+                json=payload, headers=headers,
+                timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K82] 请求异常: {exc}（不重试，且无法核验 server_interrupted/usage）")
+
+        if response is not None:
+            text = response.text or ""
+            response_headers = dict(response.headers)
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info("[K82] HTTP %s, request_id=%r", response.status_code, request_id)
+            usage = None
+            if response.status_code == 500:
+                try:
+                    data = response.json()
+                except (ValueError, TypeError) as exc:
+                    data = None
+                    failures.append(f"[K82] 500 响应不是合法 JSON: {exc}; 响应截500={text[:500]!r}")
+                error = data.get("error") if isinstance(data, dict) else None
+                if not isinstance(error, dict):
+                    failures.append(f"[K82] 500 响应缺少 error 对象，实际={error!r}")
+                elif error.get("code") != "server_interrupted":
+                    failures.append(f"[K82] error.code={error.get('code')!r}"
+                                    "（应 server_interrupted，旧 decode_worker_failed_to_start 不接受）")
+                usage = data.get("usage") if isinstance(data, dict) else None
+            elif response.status_code == 200:
+                frames: List[Dict[str, Any]] = []
+                done = False
+                finish_reasons = []
+                error_codes = []
+                tool_parts: Dict[Any, Dict[str, str]] = {}
+                for line in text.splitlines():
+                    if not line.startswith("data:"):
+                        continue
+                    data_text = line[5:].strip()
+                    if data_text == "[DONE]":
+                        done = True
+                        continue
+                    try:
+                        frame = json.loads(data_text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K82] 200 SSE 含非法 JSON 数据帧: {exc}; "
+                                        f"帧截300={data_text[:300]!r}")
+                        continue
+                    if not isinstance(frame, dict):
+                        continue
+                    frames.append(frame)
+                    error = frame.get("error")
+                    if isinstance(error, dict) and error.get("code"):
+                        error_codes.append(str(error["code"]))
+                    for choice in frame.get("choices") or []:
+                        if not isinstance(choice, dict):
+                            continue
+                        if choice.get("finish_reason") is not None:
+                            finish_reasons.append(choice["finish_reason"])
+                        delta = choice.get("delta") or {}
+                        for call in delta.get("tool_calls") or []:
+                            if not isinstance(call, dict):
+                                continue
+                            index = call.get("index", 0)
+                            part = tool_parts.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                            part["id"] += str(call.get("id") or "")
+                            function = call.get("function") or {}
+                            part["name"] += str(function.get("name") or "")
+                            part["arguments"] += str(function.get("arguments") or "")
+                if not frames:
+                    failures.append("[K82] 200 响应未解析到 SSE 数据帧")
+                if not done:
+                    failures.append("[K82] 200 SSE 未收到 [DONE]")
+                interrupted = (
+                    "server_interrupted" in finish_reasons or "server_interrupted" in error_codes)
+                if not interrupted:
+                    failures.append("[K82] 200 SSE 未在 finish_reason/error.code 中标识 "
+                                    "server_interrupted（无终态或旧 Decode 形态均不接受）")
+                abnormal_finishes = [reason for reason in finish_reasons
+                                     if reason != "server_interrupted"]
+                if abnormal_finishes:
+                    failures.append(f"[K82] 存在非 server_interrupted 终态: {abnormal_finishes!r}")
+                complete_tool_call = False
+                for part in tool_parts.values():
+                    if not part["id"] or not part["name"]:
+                        continue
+                    try:
+                        arguments = json.loads(part["arguments"])
+                    except (ValueError, TypeError):
+                        continue
+                    if isinstance(arguments, dict):
+                        complete_tool_call = True
+                        break
+                if complete_tool_call:
+                    failures.append("[K82] 已形成完整工具调用，不属于目标异常中断场景")
+                usages = [frame["usage"] for frame in frames
+                          if isinstance(frame.get("usage"), dict)]
+                usage = usages[-1] if usages else None
+            else:
+                failures.append(f"[K82] HTTP {response.status_code}（仅接受 500 JSON 或 200 SSE），"
+                                f"响应截500={text[:500]!r}")
+
+            header_name = "Msh-Usage-Cache-Write-Tokens-5m"
+            header_raw = next((value for key, value in response_headers.items()
+                               if str(key).lower() == header_name.lower()), None)
+            try:
+                header_write = int(str(header_raw).strip())
+            except (TypeError, ValueError):
+                header_write = None
+            if header_write is None or header_write <= 0:
+                failures.append(f"[K82] {header_name} 缺失或非正整数，实际={header_raw!r}")
+
+            test_logger.info("[K82] %s=%r, usage=%r", header_name, header_raw, usage)
+            if not isinstance(usage, dict):
+                failures.append(f"[K82] 异常中断仍应返回最终 usage 对象，实际={usage!r}")
+            else:
+                prompt_tokens = usage.get("prompt_tokens")
+                completion_tokens = usage.get("completion_tokens")
+                total_tokens = usage.get("total_tokens")
+                valid_prompt = type(prompt_tokens) is int and prompt_tokens > 0
+                valid_completion = type(completion_tokens) is int and completion_tokens >= 0
+                if not valid_prompt:
+                    failures.append(f"[K82] usage.prompt_tokens 应为正整数，实际={prompt_tokens!r}")
+                if not valid_completion:
+                    failures.append(f"[K82] usage.completion_tokens 应为非负整数，"
+                                    f"实际={completion_tokens!r}")
+                if (type(total_tokens) is not int
+                        or (valid_prompt and valid_completion
+                            and total_tokens != prompt_tokens + completion_tokens)):
+                    failures.append(f"[K82] usage.total_tokens 应等于 prompt+completion，实际="
+                                    f"{total_tokens!r}（prompt={prompt_tokens!r}, "
+                                    f"completion={completion_tokens!r}）")
+                details = usage.get("prompt_tokens_details") or {}
+                body_write = details.get("cache_write_tokens")
+                if (not isinstance(body_write, int) or isinstance(body_write, bool)
+                        or body_write <= 0):
+                    failures.append("[K82] usage.prompt_tokens_details.cache_write_tokens "
+                                    f"缺失或非正整数，实际={body_write!r}")
+                elif header_write is not None and header_write > 0 and body_write != header_write:
+                    failures.append(f"[K82] 缓存写入头体不一致: {header_name}={header_write}, "
+                                    f"usage.prompt_tokens_details.cache_write_tokens={body_write}")
+
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K82 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: server_interrupted 明确，输入/输出/缓存用量完整且头体一致")
