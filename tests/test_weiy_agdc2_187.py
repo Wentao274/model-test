@@ -6,9 +6,9 @@
 用例矩阵：
 - W01-W09 多轮工具历史预算 16/32/48/64/96/128/192/256/512，均要求
   HTTP 200；W01/W02（16/32）另按 PM 预算不足口径要求 finish_reason=length
-  且 tool_calls=None，其他预算不限制 finish 或工具调用内容。
+  且 tool_calls 缺失或为 null，其他预算不限制 finish 或工具调用内容。
 - W10/W11 为 assistant 带 reasoning_content 的同构历史，分别覆盖 32/96；
-  W10 同样要求 length+tool_calls=None，W11 仅要求 200。
+  W10 同样要求 length+tool_calls 缺失或为 null，W11 仅要求 200。
 - W12 strict:true 按 image1 官 key 实测要求 HTTP 200+finish_reason=length；
   W13 无 parameters、W14 parameters={}、W15 anyOf、W16 get-weather 均仅要求 200。
 - W17-W21 非法名称 get.weather、获取天气、9abc、get@weather、129 个 a，
@@ -118,7 +118,7 @@ _MULTI_CASES = [
         f"W{index:02d}", "条目1 required + 多轮工具历史",
         f"多轮历史预算 {budget} 应正常返回",
         _multi_history_payload(budget),
-        ("HTTP 200；预算不足时 finish_reason=length 且 tool_calls=None"
+        ("HTTP 200；预算不足时 finish_reason=length 且 tool_calls 缺失或为 null"
          if budget in (16, 32) else "HTTP 200（不限制 finish 或工具调用内容）"),
         finish="length" if budget in (16, 32) else "",
         tool_calls_none=budget in (16, 32),
@@ -129,7 +129,7 @@ _MULTI_CASES.extend([
     _spec("W10", "条目1 required + assistant reasoning_content",
           "带推理历史预算 32 应 length 且无完整工具调用",
           _multi_history_payload(32, with_reasoning=True),
-          "HTTP 200；finish_reason=length 且 tool_calls=None",
+          "HTTP 200；finish_reason=length 且 tool_calls 缺失或为 null",
           finish="length", tool_calls_none=True),
     _spec("W11", "条目1 required + assistant reasoning_content",
           "带推理历史预算 96 应正常返回",
@@ -301,11 +301,11 @@ def _run_spec(api_client: ModelAPIClient, test_logger,
     if spec["finish"] and result["finish"] != spec["finish"]:
         failures.append(f"[{spec['cid']}] finish_reason={result['finish']!r}"
                         f"（应 {spec['finish']!r}）")
-    if spec["tool_calls_none"]:
-        if not result["tool_calls_present"] or result["tool_calls"] is not None:
-            failures.append(
-                f"[{spec['cid']}] 预算不足时 tool_calls 应为 None，"
-                f"实际 present={result['tool_calls_present']}, value={result['tool_calls']!r}")
+    if spec["tool_calls_none"] and result["tool_calls"] is not None:
+        # 字段缺失或显式 tool_calls: null 均视为未形成完整工具调用。
+        failures.append(
+            f"[{spec['cid']}] 预算不足时不应形成完整工具调用，"
+            f"实际 present={result['tool_calls_present']}, value={result['tool_calls']!r}")
     if spec["error_type"] and result["error_type"] != spec["error_type"]:
         failures.append(f"[{spec['cid']}] error.type={result['error_type']!r}"
                         f"（应 {spec['error_type']!r}）")

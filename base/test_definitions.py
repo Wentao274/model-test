@@ -2551,6 +2551,25 @@ TEST_CATEGORIES = {
                 "P0",
                 "动态执行 record_probe 并回传历史，验证恰好一次调用、参数 Schema 完全一致及最终 receipt 与静态样例原文全等",
             ),
+            (
+                "K81",
+                "工具异常提前结束的缓存 usage 回执兜底（AGDC2-189）",
+                "长前缀、多轮工具历史、tool_choice=required 与 max_completion_tokens=16 "
+                "可触发两种提前终止形态：Decode 500（error.type=server_error、"
+                "error.code=decode_worker_failed_to_start，错误信息包含 required tool call "
+                "is missing or incomplete），或 HTTP 200 SSE 在无 finish_reason、无完整"
+                "工具调用时直接 [DONE]。请求保留 prompt_cache_options.mode=implicit、ttl=5m、"
+                "动态 prompt_cache_key、stream=true 与 include_usage=true，不注入其他生成参数。"
+                "该生成异常不得抹掉已完成的预填充缓存计量：两种形态均须携带正整数 "
+                "Msh-Usage-Cache-Write-Tokens-5m，并提供最终 usage，其中 prompt_tokens>0、"
+                "prompt_tokens_details.cache_write_tokens 为正整数且与响应头一致；当前实测 "
+                "200 SSE 有写入头但无 usage，500 探针头与 usage 均缺失，均属缺陷复现。"
+                "请求超时不重试掩盖。内部计费日志告警不能由黑盒接口直接验证，不宣称覆盖。"
+                "KimiK31；P0",
+                "early_tool_error_usage_receipt_agdc2_189",
+                "P0",
+                "验证工具调用异常提前结束时仍返回非零缓存写入响应头及最终 usage，且缓存写入头体计量一致",
+            ),
         ],
     },
 }

@@ -1257,7 +1257,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "panh_agdc2_143: PH类测试 - 磐桓工单 AGDC2-143 官号行为一致性核验 6 用例（FUNC-012 未实现端点矩阵/logprobs 静默不处理/high 思考量大于 low/超窗口 1s 内 400 code=1261；不进 SPECIFIC_TEST，用户指定）",
+        "panh_agdc2_143: PH类测试 - 磐桓工单 AGDC2-143 官号行为一致性核验 7 用例（BILL-010 max_completion_tokens 不限制而 max_tokens 限制正文+思考总量/FUNC-012 未实现端点矩阵/logprobs 静默不处理/high 思考量大于 low/超窗口 1s 内 400 code=1261；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",

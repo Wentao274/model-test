@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1603,6 +1603,15 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   location.city=Beijing（JSON string），无额外字段，Schema=100%。第二步按原失败结构回传实际 assistant 历史，
   tool_choice=none，静态 receipt=09e437328538a15baa685b88，要求 stop、
   无新调用、最终正文不 Trim 原文全等。
+- K81: 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） [P0]
+  长前缀、多轮工具历史、tool_choice=required 与 max_completion_tokens=16
+  可触发两种提前终止形态：Decode 500（decode_worker_failed_to_start），或
+  HTTP 200 SSE 在无 finish_reason、无完整工具调用时直接 [DONE]。该异常不应
+  抹掉已完成的预填充缓存计量：两种形态均须携带正整数
+  Msh-Usage-Cache-Write-Tokens-5m，并提供最终 usage，其中 prompt_tokens>0、
+  prompt_tokens_details.cache_write_tokens 为正整数且与响应头一致；当前实测
+  200 SSE 有写入头但无 usage，500 探针头与 usage 均缺失，均属缺陷复现。
+  内部计费日志告警不在黑盒接口可直接验证范围内。KimiK31。
 """
 
 import base64
@@ -21664,3 +21673,194 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K80 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: F1=1.0、Schema=100%、最终 receipt 原文全等")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_early_tool_error_usage_receipt_agdc2_189(
+            self, api_client: ModelAPIClient, test_logger):
+        """K81 [P0]: 工具异常提前结束时仍返回完整缓存计量回执。"""
+        test_logger.info("=== 测试开始: K81 工具异常提前结束 usage 回执（AGDC2-189）===")
+        failures: List[str] = []
+        headers = {"Content-Type": "application/json; charset=utf-8",
+                   "Accept": "text/event-stream"}
+        if api_client.api_key:
+            headers["Authorization"] = f"Bearer {api_client.api_key}"
+
+        run_id = uuid.uuid4().hex
+        sections = []
+        for index in range(1, 17):
+            sections.append(
+                f"第{index}部分：某企业成立于2012年，专注云计算基础设施、数据治理和智能运维。"
+                "其产品支持多地域部署、统一身份认证、弹性伸缩、审计追踪和开放接口，"
+                "能够为制造、零售、金融及公共服务客户提供安全稳定的数字化平台。"
+                f"本资料编号{index:02d}，用于说明服务等级、数据备份、故障响应和兼容策略；"
+                "企业承诺按协议提供可用性保障、灰度升级、监控告警及技术支持，"
+                "并通过标准化流程保护客户数据、业务连续性和计费准确性。")
+        payload = {
+            "model": api_client.model_name,
+            "messages": [
+                {"role": "system", "content": f"K81-{run_id}\n" + "\n".join(sections)},
+                {"role": "user", "content": "天气怎么样"},
+                {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "c1", "type": "function",
+                    "function": {"name": "get_weather", "arguments": '{"city":"北京"}'},
+                }]},
+                {"role": "tool", "tool_call_id": "c1", "content": "晴"},
+                {"role": "user", "content": "上海呢"},
+            ],
+            "tools": [{"type": "function", "function": {
+                "name": "get_weather",
+                "description": "测试工具",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            }}],
+            "tool_choice": "required",
+            "prompt_cache_options": {"mode": "implicit", "ttl": "5m"},
+            "prompt_cache_key": f"agdc189-{run_id}",
+            "max_completion_tokens": 16,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": True,
+             "scene": "K81 required 工具异常与缓存计量回执"})
+        response = None
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/chat/completions",
+                json=payload, headers=headers,
+                timeout=api_client.timeout, stream=True)
+        except requests.RequestException as exc:
+            failures.append(f"[K81] 请求异常: {exc}（不重试掩盖，且无法核验异常 usage 回执）")
+
+        if response is not None:
+            text = response.text or ""
+            response_headers = dict(response.headers)
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info("[K81] HTTP %s, request_id=%r", response.status_code, request_id)
+            data = None
+            usage = None
+            if response.status_code == 500:
+                try:
+                    data = response.json()
+                except (ValueError, TypeError) as exc:
+                    failures.append(f"[K81] 500 错误响应不是合法 JSON，无法读取 error/usage: {exc}; "
+                                    f"响应截500={text[:500]!r}")
+                error = data.get("error") if isinstance(data, dict) else None
+                if not isinstance(error, dict):
+                    failures.append(f"[K81] 500 响应缺少 error 对象，实际={error!r}")
+                else:
+                    if error.get("type") != "server_error":
+                        failures.append(f"[K81] error.type={error.get('type')!r}（应 server_error）")
+                    if error.get("code") != "decode_worker_failed_to_start":
+                        failures.append(f"[K81] error.code={error.get('code')!r}"
+                                        "（应 decode_worker_failed_to_start）")
+                    message = str(error.get("message") or "")
+                    if "required tool call is missing or incomplete" not in message.lower():
+                        failures.append(f"[K81] error.message 未含目标工具调用不完整文案: {message!r}")
+                usage = data.get("usage") if isinstance(data, dict) else None
+            elif response.status_code == 200:
+                frames: List[Dict[str, Any]] = []
+                done = False
+                finish_reasons = []
+                tool_parts: Dict[Any, Dict[str, str]] = {}
+                for line in text.splitlines():
+                    if not line.startswith("data:"):
+                        continue
+                    data_text = line[5:].strip()
+                    if data_text == "[DONE]":
+                        done = True
+                        continue
+                    try:
+                        frame = json.loads(data_text)
+                    except (ValueError, TypeError) as exc:
+                        failures.append(f"[K81] 200 SSE 含非法 JSON 数据帧: {exc}; "
+                                        f"帧截300={data_text[:300]!r}")
+                        continue
+                    if not isinstance(frame, dict):
+                        continue
+                    frames.append(frame)
+                    for choice in frame.get("choices") or []:
+                        if not isinstance(choice, dict):
+                            continue
+                        if choice.get("finish_reason") is not None:
+                            finish_reasons.append(choice["finish_reason"])
+                        delta = choice.get("delta") or {}
+                        for call in delta.get("tool_calls") or []:
+                            if not isinstance(call, dict):
+                                continue
+                            index = call.get("index", 0)
+                            part = tool_parts.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                            part["id"] += str(call.get("id") or "")
+                            function = call.get("function") or {}
+                            part["name"] += str(function.get("name") or "")
+                            part["arguments"] += str(function.get("arguments") or "")
+                if not frames:
+                    failures.append("[K81] 200 响应未解析到 SSE 数据帧，不符合指定提前终止形态")
+                if not done:
+                    failures.append("[K81] 200 SSE 未收到 [DONE]，不符合指定提前终止形态")
+                if finish_reasons:
+                    failures.append(f"[K81] 200 SSE 已出现 finish_reason={finish_reasons!r}，"
+                                    "不再是本次无终态提前结束形态")
+                complete_tool_call = False
+                for part in tool_parts.values():
+                    if not part["id"] or not part["name"]:
+                        continue
+                    try:
+                        arguments = json.loads(part["arguments"])
+                    except (ValueError, TypeError):
+                        continue
+                    if isinstance(arguments, dict):
+                        complete_tool_call = True
+                        break
+                if complete_tool_call:
+                    failures.append("[K81] 200 SSE 已形成完整工具调用，不再是本次异常提前结束形态")
+                usages = [frame["usage"] for frame in frames
+                          if isinstance(frame.get("usage"), dict)]
+                usage = usages[-1] if usages else None
+            else:
+                failures.append(f"[K81] HTTP {response.status_code}（仅接受 Decode 500 或 "
+                                "200 SSE 无终态提前结束两种形态），"
+                                f"响应截500={text[:500]!r}")
+
+            header_name = "Msh-Usage-Cache-Write-Tokens-5m"
+            header_raw = next((value for key, value in response_headers.items()
+                               if str(key).lower() == header_name.lower()), None)
+            try:
+                header_write = int(str(header_raw).strip())
+            except (TypeError, ValueError):
+                header_write = None
+            if header_write is None or header_write <= 0:
+                failures.append(f"[K81] {header_name} 缺失或非正整数，实际={header_raw!r}")
+
+            test_logger.info("[K81] %s=%r, usage=%r", header_name, header_raw, usage)
+            if not isinstance(usage, dict):
+                failures.append(f"[K81] 异常提前结束仍应返回最终 usage 对象，实际={usage!r}")
+            else:
+                prompt_tokens = usage.get("prompt_tokens")
+                if (not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool)
+                        or prompt_tokens <= 0):
+                    failures.append(f"[K81] usage.prompt_tokens 应为正整数，实际={prompt_tokens!r}")
+                details = usage.get("prompt_tokens_details") or {}
+                body_write = details.get("cache_write_tokens")
+                if (not isinstance(body_write, int) or isinstance(body_write, bool)
+                        or body_write <= 0):
+                    failures.append("[K81] usage.prompt_tokens_details.cache_write_tokens "
+                                    f"缺失或非正整数，实际={body_write!r}")
+                elif header_write is not None and header_write > 0 and body_write != header_write:
+                    failures.append(f"[K81] 缓存写入头体不一致: {header_name}={header_write}, "
+                                    f"usage.prompt_tokens_details.cache_write_tokens={body_write}")
+
+        if failures:
+            test_logger.info("客户问题整改验证失败（软收集汇总）: 共 %s 项断言未过，逐条如下:", len(failures))
+            for failure in failures:
+                test_logger.info("  - %s", failure)
+        assert not failures, (
+            f"K81 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
+            + "\n".join(f"  - {item}" for item in failures))
+        test_logger.info("客户问题整改验证通过: 目标异常提前结束形态可复现，缓存写入响应头与最终 usage 非零且一致")

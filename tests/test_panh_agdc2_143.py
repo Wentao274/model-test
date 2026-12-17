@@ -1,24 +1,29 @@
-"""磐桓工单 AGDC2-143 官号行为一致性核验套件（6 用例）。
+"""磐桓工单 AGDC2-143 官号行为一致性核验套件（7 用例）。
 
 来源：WARN复测与双网关对比报告_20261203.md 与产品经理 9 组官 key
 截图反馈。原始报告的 EsenCloud 结论不直接作为契约，按产品经理最新
 官号实测口径执行：
-- FUNC-012 未实现端点矩阵：/v1/embeddings 参数错误 400/空 body 200，
-  无版本段错误基址 405；moderations 405、images/generation 400、
-  audio/transcriptions 500、fine_tuning/jobs 404、不存在路径 404、
-  models/{model}/xxx 200；两个 count_tokens 别名均 404；
+- FUNC-012 未实现端点矩阵（image3/image4 智普官方口径）：/v1/embeddings
+  参数错误 400/空 body 200，embeddings 与 chat/completions 无版本段错误基址
+  均 405；moderations 400、images/generation 500、audio/transcriptions 400、
+  fine_tuning/jobs 404、不存在路径 404、models/{model}/xxx 200；两个
+  count_tokens 别名均 404；
+- BILL-010 同一用例对比两个输出预算字段：max_completion_tokens=8 按官 key
+  不限制生成，要求 stop、completion_tokens>8 且正文非空；max_tokens=8 才限制
+  正文+思考总量，要求 length 且 completion_tokens=8；
 - FUNC-046 logprobs 官号 200 静默不处理（与客户原期望不同，但仍按
   官号对齐）；
 - FUNC-052 官号三轮均 high 思考量 > low，内部同构三轮复现；
 - FUNC-067 约 115 万汉字超窗口输入应 1s 内 400，error.code=1261、
   message=Prompt 超长。
 
-明确不纳入（产品经理「当前 case 不修改」）：BILL-010、FUNC-040
+明确不纳入（产品经理「当前 case 不修改」）：FUNC-040
 temperature 越界、top_p 越界、非流式 stop 丢正文、seed+temp0 幂等、
 FUNC-065 双 token 字段优先级；原报告其余 WARN 未获新增口径，不扩展。
 路径映射只取协议等价关系：OpenAI 走 api_prefix（默认 /v1），Anthropic
-走 base_url/anthropic，不硬编码官号 /api/paas/v4；/embeddings 不带版本
-段用于复现截图中的错误基址 405。
+走 base_url/anthropic，不硬编码官号 /api/paas/v4；/embeddings 与
+/chat/completions 不带版本段用于复现截图中的错误基址 405，正常
+/v1/chat/completions 仍按可用端点执行，不混入该负例。
 
 报告与 Jenkins 逻辑参考 weiy_agdc2_141：全轮次录制 _PANH_RECORDER，
 conftest 会话末导出 panh_records.json 并调用
@@ -44,8 +49,10 @@ _CURRENT_SCENE: str = ""
 
 
 def _full_url(api_client: ModelAPIClient, path: str,
-              anthropic: bool = False) -> str:
+              anthropic: bool = False, unversioned: bool = False) -> str:
     if anthropic:
+        return f"{api_client.base_url}/{path.lstrip('/')}"
+    if unversioned:
         return f"{api_client.base_url}/{path.lstrip('/')}"
     if path == "embeddings":
         # 截图中的错误基址：故意不带 /v1 版本段，与正确路由区分。
@@ -86,8 +93,8 @@ def _append_round(path: str, payload: Any, out: Dict[str, Any]) -> None:
 def _request(api_client: ModelAPIClient, path: str,
              payload: Any = None, raw: Optional[str] = None,
              content_type: str = "application/json", method: str = "POST",
-             timeout: int = 60, anthropic: bool = False,
-             log_full: bool = True) -> Dict[str, Any]:
+              timeout: int = 60, anthropic: bool = False,
+              log_full: bool = True, unversioned: bool = False) -> Dict[str, Any]:
     """直发协议等价路径，支持原始 body、自定义 Content-Type 与 GET。"""
     headers = {"Content-Type": content_type}
     if anthropic:
@@ -96,7 +103,8 @@ def _request(api_client: ModelAPIClient, path: str,
             headers["x-api-key"] = api_client.api_key
     elif api_client.api_key:
         headers["Authorization"] = f"Bearer {api_client.api_key}"
-    url = _full_url(api_client, path, anthropic=anthropic)
+    url = _full_url(api_client, path, anthropic=anthropic,
+                    unversioned=unversioned)
     if log_full and isinstance(payload, dict):
         TestLogger.log_request(
             _CURRENT_LOGGER,
@@ -209,12 +217,14 @@ def _run_scenario(api_client: ModelAPIClient, test_logger, failures: List[str],
                   tag: str, path: str, expected: int,
                   payload: Any = None, raw: Optional[str] = None,
                   method: str = "POST", anthropic: bool = False,
-                  require_json_error: bool = False) -> None:
+                  require_json_error: bool = False,
+                  unversioned: bool = False) -> None:
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = tag
     _CURRENT_LOGGER = test_logger
     result = _request(api_client, path, payload=payload, raw=raw,
-                      method=method, anthropic=anthropic)
+                      method=method, anthropic=anthropic,
+                      unversioned=unversioned)
     test_logger.info(f"[{tag}] HTTP {result['status']}，"
                      f"耗时={result['elapsed']:.3f}s，"
                      f"响应截300={result['text'][:300]!r}")
@@ -227,12 +237,12 @@ def _run_scenario(api_client: ModelAPIClient, test_logger, failures: List[str],
 
 
 class TestPanhAGDC2_143:
-    """磐桓 AGDC2-143 官号行为一致性核验（6 用例）。"""
+    """磐桓 AGDC2-143 官号行为一致性核验（7 用例）。"""
 
     @pytest.mark.panh_agdc2_143
     def test_01_func012_embeddings_official_matrix(self, api_client,
                                                    test_logger):
-        """P01：embeddings 参数错误 400/空 body 200/错误基址 405。"""
+        """P01：embeddings 矩阵及 chat/embeddings 无版本段错误基址 405。"""
         fail: List[str] = []
         base = {"model": api_client.model_name, "input": "hello",
                 "max_tokens": 16}
@@ -247,23 +257,29 @@ class TestPanhAGDC2_143:
         _run_scenario(api_client, test_logger, fail,
                       "P01 embeddings 无版本段错误基址", "embeddings", 405,
                       payload=base)
+        _run_scenario(api_client, test_logger, fail,
+                      "P01 chat 无版本段错误基址", "chat/completions", 405,
+                      payload={"model": api_client.model_name,
+                               "messages": [{"role": "user", "content": "hello"}]},
+                      unversioned=True)
         _finish("P01", "FUNC-012 未实现端点矩阵",
-                "embeddings 参数错误 400/空 body 200/错误基址 405", "chat",
-                "/v1/embeddings（错误基址 /embeddings）",
-                "messages+input 400、messages=[] 400、空 body 200、错误基址 405",
+                "embeddings 矩阵及 chat/embeddings 无版本段错误基址 405", "chat",
+                "/v1/embeddings（错误基址 /embeddings、/chat/completions）",
+                "messages+input 400、messages=[] 400、空 body 200、"
+                "embeddings/chat 无版本段错误基址均 405",
                 fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
     def test_02_func012_other_unimplemented_endpoints(self, api_client,
                                                       test_logger):
-        """P02：其他未实现端点 405/400/500/404 与模型子路径 200。"""
+        """P02：其他未实现端点 400/500/400/404 与模型子路径 200。"""
         fail: List[str] = []
         scenarios = [
-            ("moderations", "moderations", 405,
+            ("moderations", "moderations", 400,
              {"model": api_client.model_name, "input": "hello"}),
-            ("images/generation", "images/generation", 400,
+            ("images/generation", "images/generation", 500,
              {"model": api_client.model_name, "prompt": "a cat"}),
-            ("audio/transcriptions", "audio/transcriptions", 500,
+            ("audio/transcriptions", "audio/transcriptions", 400,
              {"model": api_client.model_name, "file": "x"}),
             ("fine_tuning/jobs", "fine_tuning/jobs", 404,
              {"model": api_client.model_name, "training_file": "file-x"}),
@@ -278,7 +294,7 @@ class TestPanhAGDC2_143:
                       method="GET")
         _finish("P02", "FUNC-012 未实现端点矩阵",
                 "其他未实现端点状态码与模型子路径对照", "chat", "/v1/*",
-                "moderations 405、images 400、audio 500、fine_tuning 404、"
+                "moderations 400、images 500、audio 400、fine_tuning 404、"
                 "不存在路径 404、模型子路径 200", fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
@@ -321,9 +337,12 @@ class TestPanhAGDC2_143:
             if not choices:
                 fail.append("[P04] HTTP 200 但 choices 为空")
             else:
-                value = (choices[0].get("message") or {}).get("logprobs")
-                if value is not None:
-                    fail.append(f"[P04] logprobs 未静默忽略，实得={value!r}")
+                choice_value = choices[0].get("logprobs")
+                message_value = (choices[0].get("message") or {}).get("logprobs")
+                if choice_value is not None or message_value is not None:
+                    fail.append(f"[P04] logprobs 未按官 key 静默忽略："
+                                f"choices[0].logprobs={choice_value!r}，"
+                                f"message.logprobs={message_value!r}")
         _finish("P04", "FUNC-046 logprobs 支持情况",
                 "logprobs=true 官号 200 静默不处理", "chat",
                 "/v1/chat/completions", "HTTP 200 且 logprobs 缺失或为 null",
@@ -407,4 +426,55 @@ class TestPanhAGDC2_143:
                 "约 115 万汉字输入应 1s 内 400 code=1261", "chat",
                 "/v1/chat/completions",
                 "1s 内 HTTP 400，error.code=1261、message 含 Prompt 超长",
+                fail, test_logger)
+
+    @pytest.mark.panh_agdc2_143
+    def test_07_bill010_token_limit_aliases_official_behavior(
+            self, api_client, test_logger):
+        """P07：max_completion_tokens 不限制，max_tokens 限制总输出。"""
+        fail: List[str] = []
+        global _CURRENT_SCENE, _CURRENT_LOGGER
+        base_payload = {
+            "model": api_client.model_name,
+            "messages": [{"role": "user", "content": "请写一首诗，以雪天为主题"}],
+            "temperature": 1.0,
+            "stream": False,
+        }
+        for field in ("max_completion_tokens", "max_tokens"):
+            _CURRENT_SCENE = f"P07 {field}=8"
+            _CURRENT_LOGGER = test_logger
+            result = _request(api_client, "chat/completions",
+                              dict(base_payload, **{field: 8}), timeout=180)
+            tag = f"P07 {field}"
+            _expect_status(fail, tag, result, 200)
+            usage = result["usage"]
+            completion_tokens = usage.get("completion_tokens")
+            reasoning_tokens = (usage.get("completion_tokens_details") or {}).get(
+                "reasoning_tokens")
+            finish = result["finish"]
+            content = result["content"]
+            test_logger.info(f"[{tag}] finish={finish!r}, "
+                             f"completion_tokens={completion_tokens!r}, "
+                             f"reasoning_tokens={reasoning_tokens!r}, "
+                             f"正文字符数={len(content)}")
+            if field == "max_completion_tokens":
+                if finish != "stop":
+                    fail.append(f"[{tag}] finish_reason={finish!r}（官 key 不限制时应 stop）")
+                if type(completion_tokens) is not int or completion_tokens <= 8:
+                    fail.append(f"[{tag}] completion_tokens={completion_tokens!r}"
+                                "（官 key 不限制时应 >8）")
+                if not content:
+                    fail.append(f"[{tag}] 官 key 不限制时应自然完成并输出非空正文")
+            else:
+                if finish != "length":
+                    fail.append(f"[{tag}] finish_reason={finish!r}"
+                                "（max_tokens=8 限制时应 length）")
+                if completion_tokens != 8 or type(completion_tokens) is not int:
+                    fail.append(f"[{tag}] completion_tokens={completion_tokens!r}"
+                                "（max_tokens=8 正文+思考总量应恰为 8）")
+        _finish("P07", "BILL-010 输出预算字段官方行为差异",
+                "max_completion_tokens 不限制，max_tokens 限制正文+思考总量", "chat",
+                "/v1/chat/completions",
+                "max_completion_tokens=8 时 stop、completion_tokens>8 且正文非空；"
+                "max_tokens=8 时 length 且 completion_tokens=8",
                 fail, test_logger)
