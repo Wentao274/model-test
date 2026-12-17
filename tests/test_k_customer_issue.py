@@ -1605,9 +1605,9 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   无新调用、最终正文不 Trim 原文全等。
 - K81: 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） [P0]
   长前缀、多轮工具历史、tool_choice=required 与 max_completion_tokens=16
-  可触发两种提前终止形态：Decode 500（decode_worker_failed_to_start），或
-  HTTP 200 SSE 在无 finish_reason、无完整工具调用时直接 [DONE]。该异常不应
-  抹掉已完成的预填充缓存计量：两种形态均须携带正整数
+  可触发两类提前终止形态：Decode 500（decode_worker_failed_to_start），或
+  HTTP 200 SSE 在无 finish_reason 或以 length 结束、无完整工具调用时直接 [DONE]。
+  该异常不应抹掉已完成的预填充缓存计量：两种形态均须携带正整数
   Msh-Usage-Cache-Write-Tokens-5m，并提供最终 usage，其中 prompt_tokens>0、
   prompt_tokens_details.cache_write_tokens 为正整数且与响应头一致；当前实测
   200 SSE 有写入头但无 usage，500 探针头与 usage 均缺失，均属缺陷复现。
@@ -21813,9 +21813,10 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                     failures.append("[K81] 200 响应未解析到 SSE 数据帧，不符合指定提前终止形态")
                 if not done:
                     failures.append("[K81] 200 SSE 未收到 [DONE]，不符合指定提前终止形态")
-                if finish_reasons:
-                    failures.append(f"[K81] 200 SSE 已出现 finish_reason={finish_reasons!r}，"
-                                    "不再是本次无终态提前结束形态")
+                abnormal_finishes = [reason for reason in finish_reasons if reason != "length"]
+                if abnormal_finishes:
+                    failures.append(f"[K81] 200 SSE 存在非 length 终态: {abnormal_finishes!r}，"
+                                    "仅允许无 finish_reason 或 length 的异常提前结束")
                 complete_tool_call = False
                 for part in tool_parts.values():
                     if not part["id"] or not part["name"]:

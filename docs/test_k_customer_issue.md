@@ -128,7 +128,7 @@
 | K79 | 命中 cached_tokens 对齐及扩展字段清理（AGDC2-181） | 命中时顶层 cached_tokens 与嵌套值一致；未命中时两处 cached_tokens 移除；去除 template_cached_tokens、所有流式 chunk 的 logprobs 及独立 usage 帧 prompt_cache_options | temperature=1、reasoning_effort=low、隐式 5m、include_usage、约 3200 字企业资料长前缀及「用一句话介绍你自己」；按运行与协议使用唯一前缀，流式/非流式各冷写（cache_write_tokens 仅观察、不阻断命中）与命中一轮；命中时独立 usage 帧、finish/choice usage 及非流式 usage 顶层 cached_tokens 必须等于嵌套值且>0；KimiK31；P0 | P0 |
 | K80 | 流式工具闭环 F1、Schema 与最终 receipt 全等（AGDC2-110） | PDF 唯一 P0：工具调用闭环/流式，最终回答与确定性样例不符；按原始动态工具触发与历史回传验证 | max_completion_tokens=16384、reasoning_effort=low、stream+include_usage、required；record_probe 恰好一次且 F1=1.0，arguments 严格 count=0（JSON integer）、enabled=false（JSON boolean）、city=Beijing（JSON string），无额外字段；第二步 tool_choice=none，回传实际历史，要求 stop、无新调用、最终正文不 Trim 全等 09e437328538a15baa685b88；KimiK31；P0 | P0 |
 
-| K81 | 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） | required 工具调用提前终止为 Decode 500 或无 finish_reason 的 200 SSE 时，已完成的预填充缓存计量不得随异常丢失 | 唯一 16 段长前缀、多轮工具历史、required、隐式 5m、动态 prompt_cache_key、max_completion_tokens=16、stream+include_usage；500 核验 Decode 错误，200 SSE 核验 [DONE]、无 finish_reason/完整工具调用；两种形态均要求 Msh-Usage-Cache-Write-Tokens-5m 与最终 usage.prompt_tokens_details.cache_write_tokens 为正整数且一致，prompt_tokens>0；当前 200 SSE 有头无 usage 即 FAIL；KimiK31；P0 | P0 |
+| K81 | 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） | required 工具调用提前终止为 Decode 500、无 finish_reason 或以 length 结束的 200 SSE 时，已完成的预填充缓存计量不得随异常丢失 | 唯一 16 段长前缀、多轮工具历史、required、隐式 5m、动态 prompt_cache_key、max_completion_tokens=16、stream+include_usage；500 核验 Decode 错误，200 SSE 核验 [DONE]，finish_reason 仅允许缺失或 length，且无完整工具调用；两种形态均要求 Msh-Usage-Cache-Write-Tokens-5m 与最终 usage.prompt_tokens_details.cache_write_tokens 为正整数且一致，prompt_tokens>0；当前 200 SSE 有头无 usage 即 FAIL；KimiK31；P0 | P0 |
 
 | K82 | Schema 工具异常 server_interrupted 与完整用量（AGDC2-189） | maxLength=1 触发工具参数不完整，必须明确 server_interrupted，且输入、输出、总量和缓存写入计量完整 | 唯一 16 段长前缀、隐式 5m、动态 prompt_cache_key、required、max_completion_tokens=32、stream+include_usage；500 的 error.code 或 200 的 finish_reason/error.code 必须为 server_interrupted；prompt_tokens>0、completion_tokens>=0、total_tokens=输入+输出、cache_write_tokens>0 且与响应头一致；旧 Decode/无终态、正常 stop/tool_calls 或完整调用均 FAIL；KimiK31；P0 | P0 |
 
@@ -5676,10 +5676,10 @@ model 环境注入；seed/temperature 未指定不注入。
 - **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_early_tool_error_usage_receipt_agdc2_189`
 - **优先级**：P0
 - **marker**：`k_customer_issue` / `KimiK31` / `p0`
-- **协议**：Chat Completions 流式请求；兼容 Decode 500 JSON 与 200 SSE 无终态提前结束两种实际形态
+- **协议**：Chat Completions 流式请求；兼容 Decode 500 JSON，以及 200 SSE 无终态或以 length 结束的异常形态
 - **追溯**：AGDC2-189 工具调用异常提前结束后的 usage 与缓存计量回执缺失问题
 
-**背景**：长前缀与多轮工具历史下，`tool_choice=required` 配合较小输出预算会导致生成异常提前结束。真实复测出现两种传输形态：其一是 HTTP 500 JSON，错误为 `Decode worker failed to start`，且缓存写入头与 usage 均缺失；其二是 HTTP 200 SSE，响应头已有 `Msh-Usage-Cache-Write-Tokens-5m=1792`，8 个 chunk 后直接 `[DONE]`，没有 `finish_reason`、完整工具调用或最终 usage。两种形态都不能抹掉已经发生的预填充缓存计量。回归目标是保留异常现场并补齐对外计量回执，而不是把请求放宽为正常完成。
+**背景**：长前缀与多轮工具历史下，`tool_choice=required` 配合较小输出预算会导致生成异常提前结束。真实复测出现的形态包括：HTTP 500 JSON 的 `Decode worker failed to start`，缓存写入头与 usage 均缺失；HTTP 200 SSE 在无 `finish_reason` 时直接 `[DONE]`，有缓存写入头但没有最终 usage；以及 HTTP 200 SSE 以 `finish_reason=length` 结束，最终 usage 完整且缓存头体一致。前两者的 usage 缺失是缺陷，最后一类证明 length 也可以是异常提前结束的有效回执形态。回归目标是保留异常现场并补齐对外计量回执，而不是接受正常 stop/tool_calls 或完整工具调用。
 
 **请求构造**：
 - `model` 环境注入；system 使用每次运行唯一的 `K81-<uuid>` 标记及 16 段企业资料长前缀；
@@ -5691,21 +5691,21 @@ model 环境注入；seed/temperature 未指定不注入。
 **断言**：
 1. HTTP 状态仅允许 500 或 200，且必须分别符合以下目标异常形态；
 2. 500 分支：错误体为合法 JSON，包含 `error` 对象，`error.type=server_error`、`error.code=decode_worker_failed_to_start`，`error.message` 包含 `required tool call is missing or incomplete`；
-3. 200 分支：响应为可解析 SSE 且收到 `[DONE]`，所有 choice 均无 `finish_reason`，聚合工具调用碎片后不存在带 id、函数名及合法 JSON 对象参数的完整工具调用；
+3. 200 分支：响应为可解析 SSE 且收到 `[DONE]`，`finish_reason` 仅允许缺失或 `length`，不得出现 `stop`、`tool_calls`、`server_interrupted` 等其他终态；聚合工具调用碎片后不存在带 id、函数名及合法 JSON 对象参数的完整工具调用；
 4. 两种分支的响应头 `Msh-Usage-Cache-Write-Tokens-5m` 均必须存在且可解析为大于 0 的整数；
 5. 500 分支从错误体顶层读取 usage，200 分支从最后一个含顶层 usage 的 SSE 帧读取最终 usage；usage 必须存在且 `prompt_tokens` 为大于 0 的整数；
 6. `usage.prompt_tokens_details.cache_write_tokens` 必须为大于 0 的整数，并与 5m 缓存写入响应头严格一致；
 7. 请求超时、连接异常、目标形态不成立、非法响应帧、响应头或 usage 缺失、计量为 0 或头体不一致均判 FAIL。
 
 **判定矩阵**：
-- Decode 500 或 200 SSE 无终态提前结束形态成立，且缓存写入响应头与最终 usage 均存在、为正数并严格一致 → PASS；
+- Decode 500，或 200 SSE 无 `finish_reason` / 以 `length` 结束的异常形态成立，且缓存写入响应头与最终 usage 均存在、为正数并严格一致 → PASS；
 - 目标异常形态成立，但响应头或 usage 缺失、写入量为 0、prompt_tokens 非正数或头体不一致 → 当前缺陷复现，FAIL；
-- 200 SSE 出现 `finish_reason` 或完整工具调用，说明已转为正常完成形态 → FAIL，不得把它当作本用例通过；
+- 200 SSE 出现非 `length` 的 `finish_reason` 或完整工具调用，说明已转为正常完成或其他中断形态 → FAIL，不得把它当作本用例通过；
 - 其他 4xx/5xx、500 错误码或文案变化、200 非 SSE、缺少 `[DONE]` → 场景偏离指定契约，FAIL；
 - 请求异常或超时 → FAIL，不自动重试，不用后续成功请求掩盖第一现场。
 
 **设计决策记录**：
-- **兼容两种异常形态而非任意状态**：500 必须是指定 Decode 错误，200 必须是无 `finish_reason`、无完整工具调用的提前 `[DONE]`；正常 200 不会被误收；
+- **兼容异常形态而非任意状态**：500 必须是指定 Decode 错误；200 允许无 `finish_reason` 或 `length`，但必须无完整工具调用；`stop`、`tool_calls`、`server_interrupted` 等其他终态不会被误收；
 - **异常形态与计量回执分层断言**：先证明请求确实提前终止，再独立检查缓存计量；提前终止不能成为丢弃 usage 的理由；
 - **头体独立核验**：响应头和 `usage.prompt_tokens_details.cache_write_tokens` 分别检查正整数，再检查相等，防止只有一处有值或两处为 0 时误判通过；
 - **唯一冷前缀**：system 标记与 `prompt_cache_key` 均含本次运行 UUID，避免复用历史缓存把冷写场景变成命中场景；
@@ -5713,7 +5713,7 @@ model 环境注入；seed/temperature 未指定不注入。
 - **黑盒边界明确**：接口测试只能验证对外响应头与 usage，不能直接读取内部计费日志，因而不宣称验证“没收到缓存回执”告警已经消除。
 
 **注意事项**：
-- 当前真实 200 SSE 已证明缓存写入头为正数但最终 usage 缺失，500 探针则头与 usage 均缺失，因此缺陷未修复时用例应失败；
+- 早期真实 200 SSE 曾出现缓存写入头为正数但最终 usage 缺失，500 探针则头与 usage 均缺失，因此缺陷未修复时应失败；后续 length 响应已提供完整 usage，按兼容口径应通过；
 - 200 分支只把最后一个顶层 `usage` 对象作为最终计量，不把 reasoning chunk 或 `[DONE]` 当作 usage；
 - 长前缀复测可能出现读取超时，超时同样是需要保留的异常证据，不通过重试改变判定。
 

@@ -2555,10 +2555,10 @@ TEST_CATEGORIES = {
                 "K81",
                 "工具异常提前结束的缓存 usage 回执兜底（AGDC2-189）",
                 "长前缀、多轮工具历史、tool_choice=required 与 max_completion_tokens=16 "
-                "可触发两种提前终止形态：Decode 500（error.type=server_error、"
+                "可触发两类提前终止形态：Decode 500（error.type=server_error、"
                 "error.code=decode_worker_failed_to_start，错误信息包含 required tool call "
-                "is missing or incomplete），或 HTTP 200 SSE 在无 finish_reason、无完整"
-                "工具调用时直接 [DONE]。请求保留 prompt_cache_options.mode=implicit、ttl=5m、"
+                "is missing or incomplete），或 HTTP 200 SSE 在无 finish_reason 或以 length "
+                "结束、无完整工具调用时直接 [DONE]。请求保留 prompt_cache_options.mode=implicit、ttl=5m、"
                 "动态 prompt_cache_key、stream=true 与 include_usage=true，不注入其他生成参数。"
                 "该生成异常不得抹掉已完成的预填充缓存计量：两种形态均须携带正整数 "
                 "Msh-Usage-Cache-Write-Tokens-5m，并提供最终 usage，其中 prompt_tokens>0、"

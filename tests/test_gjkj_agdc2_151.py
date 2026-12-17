@@ -4,15 +4,15 @@
 及产品经理后续反馈。请求体按客户原报告构造，仅 model 由环境注入；Messages
 使用原报告 /v1/messages，不改写为其他路径。每项只采用产品经理最新预期：
 
-1. Responses created/completed：补齐 completed_at、background、conversation、
+1. Responses created/completed：均须包含 completed_at、background、conversation、
    max_tool_calls、presence_penalty、frequency_penalty、top_logprobs、
-   prompt_cache_key、safety_identifier、service_tier；created 保留 user，
-   completed 保留 user 和 prompt_cache_options，其他多余字段不去除。
+   prompt_cache_key、safety_identifier、service_tier 共 10 个字段；user、
+   prompt_cache_options 等多余字段应移除，已移除时不得误判为缺失。
 2. Messages 流式：首帧 message_start.usage 与尾帧 message_delta.usage 均含
    cache_creation，且含 ephemeral_5m/1h 两档整数明细。
-3. Chat 流式：finish 帧后紧邻的最终数据帧应为独立 usage-only 帧
-   （choices=[]），全流任意帧不得根级和 choices[] 同时携带 usage；最终 usage 帧去除
-   prompt_cache_options，流中不新增 system_fingerprint。
+3. Chat 流式：最后一个 finish 帧的 choices[0].usage 必须存在且全流仅此一处，
+   对齐官方实测形态；prompt_cache_options 不得出现；cached_tokens 不一致不比对；
+   system_fingerprint 与官方一致不纳入判定。
 4. Chat 不支持的 video_url：按官 key 与产品经理口径返回 HTTP 400。
 5. Chat tool_choice=allowed_tools：HTTP 200 且 message.tool_calls 非空。
 
@@ -298,9 +298,9 @@ class TestGjkjAGDC2_151:
     @pytest.mark.gjkj_agdc2_151
     def test_01_responses_documented_attributes_created_and_completed(
             self, api_client: ModelAPIClient, test_logger):
-        title = "D05 Responses created/completed 补齐文档属性并保留扩展字段"
-        expect = ("created/completed 均含 10 个指定属性；created 保留 user，"
-                  "completed 保留 user 和 prompt_cache_options；其他多余字段不去除")
+        title = "D05 Responses created/completed 补齐文档属性并移除多余字段"
+        expect = ("created/completed 均含 10 个指定属性；user、"
+                  "prompt_cache_options 等多余字段应移除，已移除时不得判失败")
         payload = {
             "model": api_client.model_name,
             "max_output_tokens": 1024,
@@ -326,14 +326,9 @@ class TestGjkjAGDC2_151:
                        if key not in response_obj]
             if missing:
                 failures.append(f"[{title}] {label}.response 缺字段: {missing}")
-        if created is not None and "user" not in (created.get("response") or {}):
-            failures.append(f"[{title}] response.created 不应删除扩展字段 user")
-        if completed is not None:
-            response_obj = completed.get("response") or {}
             for key in ("user", "prompt_cache_options"):
-                if key not in response_obj:
-                    failures.append(
-                        f"[{title}] response.completed 不应删除扩展字段 {key}")
+                if key in response_obj:
+                    failures.append(f"[{title}] {label}.response 不应保留多余字段 {key}")
         _finish(title, failures, test_logger, "AGDC2-151 D05 / image3-image4", expect)
 
     @pytest.mark.gjkj_agdc2_151
@@ -377,9 +372,9 @@ class TestGjkjAGDC2_151:
     def test_03_chat_stream_usage_split_final_frames(
             self, api_client: ModelAPIClient, test_logger):
         title = "D07 Chat 流式终帧 usage 拆帧与字段形态校验"
-        expect = ("finish 后紧邻的最终数据帧为独立 usage-only 帧 choices=[]；"
-                  "全流任意帧不得根级与 choices[] 双 usage；最终 usage 帧无 "
-                  "prompt_cache_options，流中无 system_fingerprint")
+        expect = ("最后一个 finish 帧的 choices[0].usage 必须存在且全流仅此一处；"
+                  "prompt_cache_options 不得出现；cached_tokens 不一致不比对；"
+                  "system_fingerprint 不纳入判定（官方亦无）")
         payload = {
             "model": api_client.model_name,
             "max_tokens": 1024,
@@ -393,7 +388,7 @@ class TestGjkjAGDC2_151:
         failures = _status_failure(result, 200, title) + _parse_failures(result, title)
         events = result["events"]
         finish_indexes = []
-        usage_indexes = []
+        usage_locations = []
         for index, event in enumerate(events):
             choices = event.get("choices") or []
             if any(isinstance(choice, dict)
@@ -401,37 +396,36 @@ class TestGjkjAGDC2_151:
                    for choice in choices):
                 finish_indexes.append(index)
             if isinstance(event.get("usage"), dict):
-                usage_indexes.append(index)
-            choice_has_usage = any(
-                isinstance(choice, dict) and isinstance(choice.get("usage"), dict)
-                for choice in choices)
-            if isinstance(event.get("usage"), dict) and choice_has_usage:
-                failures.append(
-                    f"[{title}] 第 {index} 帧根级与 choices[] 不得同时含 usage")
-            if "system_fingerprint" in event:
-                failures.append(f"[{title}] 第 {index} 帧不应新增 system_fingerprint")
+                usage_locations.append((index, "root", None))
+            for choice in choices:
+                if isinstance(choice, dict) and isinstance(choice.get("usage"), dict):
+                    usage_locations.append((index, "choice", choice.get("index", 0)))
+                    if "prompt_cache_options" in choice["usage"]:
+                        failures.append(
+                            f"[{title}] 第 {index} 帧 choices[] usage 内不应保留 prompt_cache_options")
+            if "prompt_cache_options" in event:
+                failures.append(f"[{title}] 第 {index} 帧不应保留 prompt_cache_options")
+            usage = event.get("usage")
+            if isinstance(usage, dict) and "prompt_cache_options" in usage:
+                failures.append(f"[{title}] 第 {index} 帧 usage 内不应保留 prompt_cache_options")
         if not finish_indexes:
             failures.append(f"[{title}] 未找到 finish_reason 帧")
-        if not usage_indexes:
-            failures.append(f"[{title}] 未找到根级 usage 帧")
-        if finish_indexes and usage_indexes:
-            finish_index = finish_indexes[-1]
-            usage_index = usage_indexes[-1]
-            if usage_index != finish_index + 1:
-                failures.append(
-                    f"[{title}] usage-only 帧必须紧邻 finish 帧之后："
-                    f"finish_index={finish_index}, usage_index={usage_index}")
-            if usage_index != len(events) - 1:
-                failures.append(
-                    f"[{title}] usage-only 帧必须是最后一个数据帧，"
-                    f"实际最后索引={len(events) - 1}, usage_index={usage_index}")
-            usage_frame = events[usage_index]
-            if usage_frame.get("choices") != []:
-                failures.append(
-                    f"[{title}] 最终 usage-only 帧 choices 应为 []，"
-                    f"实际={usage_frame.get('choices')!r}")
-            if "prompt_cache_options" in usage_frame:
-                failures.append(f"[{title}] 最终 usage 帧应去除 prompt_cache_options")
+        elif finish_indexes[-1] != len(events) - 1:
+            failures.append(f"[{title}] finish 帧应为最后一个数据帧："
+                            f"finish_index={finish_indexes[-1]}, 总帧数={len(events)}")
+        if len(usage_locations) != 1:
+            failures.append(f"[{title}] 全流应恰好一处 usage（官方为 finish 的 choices[0]），"
+                            f"实际={usage_locations!r}")
+        else:
+            usage_index, usage_kind, choice_index = usage_locations[0]
+            if usage_kind != "choice" or choice_index != 0:
+                failures.append(f"[{title}] 唯一 usage 应位于 finish 的 choices[0]，"
+                                f"实际={usage_locations[0]!r}")
+            elif finish_indexes and usage_index != finish_indexes[-1]:
+                failures.append(f"[{title}] 唯一 usage 应位于最后 finish 帧："
+                                f"usage_index={usage_index}, finish_index={finish_indexes[-1]}")
+            elif not (events[usage_index]["choices"][0].get("usage") or {}):
+                failures.append(f"[{title}] finish 的 choices[0].usage 不能为空对象")
         _finish(title, failures, test_logger, "AGDC2-151 D07 / image6", expect)
 
     @pytest.mark.gjkj_agdc2_151
