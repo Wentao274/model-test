@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -756,6 +756,10 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.lty_agdc2_177)
         elif "test_lxy_agdc2_158" in item.nodeid:
             item.add_marker(pytest.mark.lxy_agdc2_158)
+        elif "test_longh_agdc2_188" in item.nodeid:
+            item.add_marker(pytest.mark.longh_agdc2_188)
+        elif "test_chxi_agdc2_196" in item.nodeid:
+            item.add_marker(pytest.mark.chxi_agdc2_196)
         elif "test_ymkj_agdc2_156" in item.nodeid:
             item.add_marker(pytest.mark.ymkj_agdc2_156)
         elif "test_ylkj_agdc2_155" in item.nodeid:
@@ -937,6 +941,26 @@ def pytest_collection_modifyitems(config, items):
     if not lxy158_explicit:
         items[:] = [
             i for i in items if "test_lxy_agdc2_158" not in i.nodeid
+        ]
+
+    # 珑琥 AGDC2-188 图片输入独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    longh188_explicit = "longh_agdc2_188" in markexpr or any(
+        "test_longh_agdc2_188" in str(a) for a in (config.args or [])
+    )
+    if not longh188_explicit:
+        items[:] = [
+            i for i in items if "test_longh_agdc2_188" not in i.nodeid
+        ]
+
+    # 辰希科技 AGDC2-196 平台差异独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    chxi196_explicit = "chxi_agdc2_196" in markexpr or any(
+        "test_chxi_agdc2_196" in str(a) for a in (config.args or [])
+    )
+    if not chxi196_explicit:
+        items[:] = [
+            i for i in items if "test_chxi_agdc2_196" not in i.nodeid
         ]
 
     # 永沐科技 AGDC2-156 非 TTL 独立套件默认排除：
@@ -1202,6 +1226,14 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "lxy_agdc2_158: 杭州灵通云 AGDC2-158 三场景独立套件 3 用例（RESP-014/HS1E-031/HS1E-048；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "longh_agdc2_188: 珑琥 AGDC2-188 图片输入兼容性官方行为复验 14 用例（OpenAI Chat user/tool 字符串及 HEIC 对象输入；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "chxi_agdc2_196: 辰希科技 AGDC2-196 平台差异官方行为复验 6 用例（Messages 同名工具/Responses 缓存键与字段/Chat 字段/Messages thinking+usage/380s 缓存过期重建；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2004,6 +2036,100 @@ def _generate_lxy158_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_LXY158_RECORDER, file, ensure_ascii=False, indent=1)
     from base.lxy_agdc2_158_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_longh188_reports(terminalreporter, config, cfg, chip_name,
+                               model_name):
+    """珑琥 AGDC2-188 图片输入独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_longh_agdc2_188")
+        for r in ran
+    ):
+        return None
+    from tests.test_longh_agdc2_188 import _LONGH188_RECORDER
+    if len(_LONGH188_RECORDER) != 14:
+        _LONGH188_RECORDER.append({
+            "cid": "I00", "rule": "AGDC2-188 报告完整性保护",
+            "title": "部分图片场景未生成有效记录",
+            "protocol": "chat", "path": "/v1/chat/completions",
+            "expect": "14 个场景均应生成用例记录", "verdict": "FAIL",
+            "failures": ["实际执行节点存在，但 recorder 数量不等于 14，可能存在执行异常"],
+            "observations": [], "rounds": [], "endpoint": "chat",
+            "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "longh_agdc2_188_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_LONGH188_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.longh_agdc2_188_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_chxi196_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """辰希科技 AGDC2-196 平台差异独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_chxi_agdc2_196")
+        for r in ran
+    ):
+        return None
+    from tests.test_chxi_agdc2_196 import _CHXI196_RECORDER
+    if len(_CHXI196_RECORDER) != 6:
+        _CHXI196_RECORDER.append({
+            "cid": "C00", "rule": "AGDC2-196 报告完整性保护",
+            "title": "部分平台差异场景未生成有效记录",
+            "protocol": "chat", "path": "/v1/chat/completions",
+            "expect": "6 个场景均应生成用例记录", "verdict": "FAIL",
+            "failures": ["实际执行节点存在，但 recorder 数量不等于 6，可能存在执行异常"],
+            "observations": [], "rounds": [], "endpoint": "chat",
+            "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "chxi_agdc2_196_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_CHXI196_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.chxi_agdc2_196_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3033,6 +3159,22 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"杭州灵通云 AGDC2-158 套件报告生成失败: {e}")
 
+    longh188_report = None
+    try:
+        longh188_report = _generate_longh188_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"珑琥 AGDC2-188 套件报告生成失败: {e}")
+
+    chxi196_report = None
+    try:
+        chxi196_report = _generate_chxi196_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"辰希科技 AGDC2-196 套件报告生成失败: {e}")
+
     ymkj156_report = None
     try:
         ymkj156_report = _generate_ymkj156_reports(
@@ -3237,6 +3379,18 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "杭州灵通云 AGDC2-158 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if longh188_report:
+            html_path, md_path = longh188_report
+            terminalreporter.write_sep(
+                "=", "珑琥 AGDC2-188 图片输入套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if chxi196_report:
+            html_path, md_path = chxi196_report
+            terminalreporter.write_sep(
+                "=", "辰希科技 AGDC2-196 平台差异套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if ymkj156_report:
             html_path, md_path = ymkj156_report
             terminalreporter.write_sep(
@@ -3353,7 +3507,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or lty177_report or lxy158_report or ymkj156_report
+                or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or shsh_report
