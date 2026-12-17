@@ -31,7 +31,8 @@ _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协�
 _SUITE_INTRO = ("本报告合并 AGDC2-160 与 AGDC2-161 的重复问题，逐轮保留 Chat、\n"
                 "Messages、Responses 请求与完整响应。U10 按客户侧问题登记 SKIP；\n"
                 "U26 验证 Responses 5m 的 360 秒过期，U24 验证 Messages 默认 5m\n"
-                "过期；U21-U23 按官方流式样本执行 S8/F6 形态硬断言。")
+                "过期；U21-U23 按官方流式样本执行 S8/F6 形态断言，"
+                "U22 charset 缺失仅软提示。")
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
