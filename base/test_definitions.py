@@ -2587,6 +2587,35 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证受限工具参数触发异常时明确返回 server_interrupted，且输入、输出、总量和缓存写入计量完整一致",
             ),
+            (
+                "K83",
+                "Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119）",
+                "图片原始约定为 Kimi K3.1 不支持 Responses input_file(PDF)，应返回 400；"
+                "渠道曾返回 200 且 input_tokens=98，附件未进入上下文。Kimi 官方当前实测 "
+                "kimi-k3.1-pro 同样返回 HTTP 400，error.type 与 error.code 均为 "
+                "invalid_request_error，message 包含 responses: unknown content part type: "
+                "\"input_file\"。使用带 AGDC2-119 标记的最小合法 PDF 与最小阅读提示，"
+                "model 环境注入，不注入 max_output_tokens、stream 或采样参数；断言 HTTP 400 及 "
+                "error.type/code=invalid_request_error，error.message 仅留证不判，"
+                "HTTP 200 一律 FAIL。KimiK31；P0",
+                "responses_input_file_pdf_rejected_agdc2_119",
+                "P0",
+                "验证 Responses 的 PDF input_file 返回 400 和 invalid_request_error，错误文案仅留证",
+            ),
+            (
+                "K84",
+                "Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119）",
+                "图片中 n=0 偏离固定值 1 应拒绝，与开发回复 n=0/n=1 均 200 存在冲突。"
+                "Kimi 官方当前实测两种取值均 HTTP 200，均返回恰好 1 个 choice、"
+                "message.content 为非空字符串且 finish_reason=stop，因此按官方行为验收，"
+                "不再要求 n=0=400。两种取值分别单发，请求仅保留 model、messages 与 n，"
+                "model 环境注入，不注入 token 预算、stream 或采样参数；逐项断言 HTTP 200、"
+                "合法 Chat JSON、choices 长度 1、content 为字符串且非空、finish=stop，"
+                "content 缺失、null、空串、数组、choices 数量异常或非 200 均 FAIL。KimiK31；P0",
+                "chat_n_zero_and_n_one_accepted_agdc2_119",
+                "P0",
+                "分别验证 n=0 与 n=1 均返回 200、单个 choice、非空字符串正文和 stop",
+            ),
         ],
     },
 }

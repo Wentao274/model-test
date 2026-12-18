@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -131,6 +131,8 @@
 | K81 | 工具异常提前结束的缓存 usage 回执兜底（AGDC2-189） | required 工具调用提前终止为 Decode 500、无 finish_reason 或以 length 结束的 200 SSE 时，已完成的预填充缓存计量不得随异常丢失 | 唯一 16 段长前缀、多轮工具历史、required、隐式 5m、动态 prompt_cache_key、max_completion_tokens=16、stream+include_usage；500 核验 Decode 错误，200 SSE 核验 [DONE]，finish_reason 仅允许缺失或 length，且无完整工具调用；两种形态均要求 Msh-Usage-Cache-Write-Tokens-5m 与最终 usage.prompt_tokens_details.cache_write_tokens 为正整数且一致，prompt_tokens>0；当前 200 SSE 有头无 usage 即 FAIL；KimiK31；P0 | P0 |
 
 | K82 | Schema 工具异常 server_interrupted 与完整用量（AGDC2-189） | maxLength=1 触发工具参数不完整，必须明确 server_interrupted，且输入、输出、总量和缓存写入计量完整 | 唯一 16 段长前缀、隐式 5m、动态 prompt_cache_key、required、max_completion_tokens=32、stream+include_usage；500 的 error.code 或 200 的 finish_reason/error.code 必须为 server_interrupted；prompt_tokens>0、completion_tokens>=0、total_tokens=输入+输出、cache_write_tokens>0 且与响应头一致；旧 Decode/无终态、正常 stop/tool_calls 或完整调用均 FAIL；KimiK31；P0 | P0 |
+| K83 | Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119） | Kimi 官方当前实测返回 400 invalid_request_error；渠道 200 静默丢弃附件不得通过 | 内存构造带 AGDC2-119 标记的最小合法 PDF，input_file+input_text，model 环境注入；断言 HTTP 400 及 error.type/code=invalid_request_error，error.message 仅留证不判；KimiK31；P0 | P0 |
+| K84 | Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119） | 图片要求 n=0 应拒绝，但官方当前实测 n=0/n=1 均 200、均返回 1 个 choice 和 OK 字符串，故按官方验收 | 两种取值分别单发，仅保留 model、messages 与 n；断言 HTTP 200、合法 JSON、choices 长度 1、content 为非空字符串、finish=stop；KimiK31；P0 | P0 |
 
 
 ## 运行方式
@@ -5762,4 +5764,84 @@ model 环境注入；seed/temperature 未指定不注入。
 - 当前用例面向合入 K31 主干后的新行为，旧环境应因缺少 `server_interrupted` 或完整用量而 FAIL；
 - mock 验证只用于证明断言逻辑，真实修复仍需由目标环境响应确认；
 - 不通过重复请求制造通过结果，异常未触发或传输超时均不能作为修复通过证据。
+
+### test_responses_input_file_pdf_rejected_agdc2_119 (K83)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_responses_input_file_pdf_rejected_agdc2_119`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：Responses 非流式请求
+- **追溯**：AGDC2-119 图片原始约定及 Kimi 官方当前实测
+
+**背景**：图片原始约定为 Kimi K3.1 不支持 `responses.input_file(PDF)`，应返回 400；渠道曾返回 HTTP 200，且 `input_tokens=98`，附件未进入上下文。使用带 `AGDC2-119 PDF marker` 的最小合法 PDF 请求 Kimi 官方 `kimi-k3.1-pro`，当前实测同样为 HTTP 400，错误类型与错误码均为 `invalid_request_error`，错误信息包含 `responses: unknown content part type: "input_file"`。因此本例以官方 400 为唯一通过形态。
+
+**请求构造**：
+- `model` 由运行环境注入，不在代码中保存官方地址或密钥；
+- 内存构造最小合法单页 PDF，正文含 `AGDC2-119 PDF marker`，不产生临时附件；
+- `input` 为单条 user 消息，内容包含 `input_file(filename=agdc2_119.pdf, file_data=data:application/pdf;base64,...)` 和最小 `input_text` 阅读提示；
+- 不注入 `max_output_tokens`、`stream`、temperature、top_p、seed 或其他未提供参数。
+
+**断言**：
+1. HTTP 必须为 400；HTTP 200 即使附件被静默丢弃也不接受；
+2. 响应必须为合法 JSON 对象，`error.type=invalid_request_error`；
+3. `error.code=invalid_request_error`；
+4. `error.message` 仅记录原文，不作硬断言，允许不同模型服务使用不同文案；
+5. 若返回 200，记录 `usage.input_tokens` 和响应摘要作为附件未进入上下文的辅助证据，但仍判 FAIL。
+
+**判定矩阵**：
+- 400 + `error.type/code=invalid_request_error`，无论错误文案是否逐字等于官方 → PASS；
+- 200 且仅返回少量输入 token、附件未进入上下文 → FAIL；
+- 200 且声称已读取附件 → 仍与官方拒绝行为不一致，FAIL；
+- 其他 4xx/5xx 或错误类型/错误码不符 → FAIL。
+
+**设计决策记录**：
+- 使用最小合法 PDF 验证内容块类型校验，不依赖原始客户附件是否可解码；
+- 不以“返回 200”替代官方契约，也不把静默忽略附件当作兼容；
+- 错误文案仅作排查证据，避免不同模型服务的措辞差异造成误报；
+- 官方验证与用例执行分离：官方结果用于确定预期，测试请求发送到运行环境指定的目标服务。
+
+**注意事项**：
+- 未提供原始 PDF 和原始提示词，因此采用最小合法附件和最小阅读提示，未补造其他请求参数；
+- 官方当前行为可能随版本变化，后续若官方正式支持 PDF，需要重新评审本例预期，不得直接放宽为 200。
+
+### test_chat_n_zero_and_n_one_accepted_agdc2_119 (K84)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_n_zero_and_n_one_accepted_agdc2_119`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK31` / `p0`
+- **协议**：Chat Completions 非流式请求
+- **追溯**：AGDC2-119 图片约定、开发回复及 Kimi 官方当前实测
+
+**背景**：图片中 `n=0` 的原始约定为偏离固定值 1、应拒绝；开发回复则称最终与官方统一，`n=0` 和 `n=1` 均应返回 200。Kimi 官方当前实测结果为：`n=0` 与 `n=1` 均 HTTP 200，均返回恰好 1 个 choice，`message.content="OK"` 且为字符串，`finish_reason="stop"`。因此图片中 `n=0=400` 的旧约定与当前官方不一致，开发回复得到实测支持，本例按官方当前行为验收。
+
+**请求构造**：
+- 分别构造 `n=0` 和 `n=1` 两个独立请求；
+- 每个请求仅包含 `model`、单条 user 消息 `Reply only OK.` 和 `n`；
+- `model` 由运行环境注入；不注入 token 预算、`stream`、temperature、top_p、seed 或其他参数；
+- 两种取值均执行，即使 `n=0` 已失败也继续记录 `n=1`，最后统一汇总断言。
+
+**断言**：
+1. 两种取值均必须 HTTP 200；
+2. 响应必须为合法 Chat JSON 对象；
+3. `choices` 必须恰好包含 1 个元素，与官方两种取值均返回单 choice 一致；
+4. `choices[0].message.content` 必须为字符串且去除空白后非空，拒绝缺失、`null`、空串、数组或其他类型；
+5. `finish_reason=stop`；
+6. 任一取值失败不影响另一取值留证，最终任一失败即整个 K84 FAIL。
+
+**判定矩阵**：
+- `n=0`：200 + 单 choice + 非空字符串正文 + `stop` → PASS；
+- `n=1`：200 + 单 choice + 非空字符串正文 + `stop` → PASS；
+- 任一取值返回 400，即使图片旧约定曾要求拒绝 → 与当前官方不一致，FAIL；
+- 200 但 `choices=[]`、`content=null`、空正文或正文为数组 → FAIL。
+
+**设计决策记录**：
+- 以官方当前实测而不是图片或开发回复单方表述作为最终依据；
+- `n=0` 不按旧图片要求 400，避免把历史约定误当永久协议；
+- 同时验证 `n=1`，防止修复 `n=0` 时破坏唯一标准合法值；
+- 不断言具体 token 数、缓存计量或思考内容，这些不属于当前问题。
+
+**注意事项**：
+- 官方实测中两种取值均返回字符串 `OK`，用例只要求非空字符串正文和 `stop`，不额外限制思考内容或 token 数；
+- 若目标服务把 `n=0` 当成 0 个 choice，仍与官方当前返回 1 个 choice 的行为不符，应判 FAIL；
+- 后续如官方协议重新限制 `n>=1`，需要重新取得官方证据后再修改本例。
 

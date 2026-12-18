@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1621,6 +1621,18 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   completion_tokens、相等的 total_tokens，以及正数 cache_write_tokens 并与
   Msh-Usage-Cache-Write-Tokens-5m 一致；正常 stop/tool_calls 或完整工具调用
   不得通过。K81 保持原有用例不变。KimiK31。
+- K83: Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119） [P0]
+  图片原始约定为 Kimi K3.1 不支持 Responses input_file(PDF)，应返回 400；
+  渠道曾返回 200 且 input_tokens 仅 98，附件未进入上下文。Kimi 官方当前实测
+  同样返回 400 invalid_request_error，错误信息包含 responses: unknown content
+  part type: "input_file"。以最小合法 PDF 和最小阅读提示验证 HTTP 400 及
+  error.type/code=invalid_request_error；error.message 仅留证不判，200 一律 FAIL。
+- K84: Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119） [P0]
+  图片中 n=0 应拒绝与开发回复均 200 存在冲突。Kimi 官方当前实测两种取值均
+  HTTP 200，均返回恰好 1 个 choice、message.content 为非空字符串且
+  finish_reason=stop，故不再按旧图片要求 n=0=400。两种取值分别单发，逐项
+  断言 HTTP 200、合法 Chat JSON、choices 长度 1、content 为字符串且非空、
+  finish=stop；content 缺失、null、空串、数组或非 200 均 FAIL。
 """
 
 import base64
@@ -22080,3 +22092,150 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
             f"K82 汇总断言失败: 共 {len(failures)} 项断言未过（任一失败即用例 FAIL）:\n"
             + "\n".join(f"  - {item}" for item in failures))
         test_logger.info("客户问题整改验证通过: server_interrupted 明确，输入/输出/缓存用量完整且头体一致")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_responses_input_file_pdf_rejected_agdc2_119(
+            self, api_client: ModelAPIClient, test_logger):
+        """K83 [P0]: Responses input_file(PDF) 应按官方 400 拒绝。"""
+        test_logger.info("=== 测试开始: K83 Responses input_file(PDF) 官方 400（AGDC2-119）===")
+        failures: List[str] = []
+
+        def _minimal_pdf() -> bytes:
+            stream = b"BT /F1 18 Tf 72 720 Td (AGDC2-119 PDF marker) Tj ET"
+            objects = [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                 b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"),
+                b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ]
+            output = bytearray(b"%PDF-1.4\n")
+            offsets = []
+            for index, body in enumerate(objects, 1):
+                offsets.append(len(output))
+                output += b"%d 0 obj\n%s\nendobj\n" % (index, body)
+            xref_at = len(output)
+            output += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+            for offset in offsets:
+                output += b"%010d 00000 n \n" % offset
+            output += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n"
+                       b"%%%%EOF\n" % (len(objects) + 1, xref_at))
+            return bytes(output)
+
+        pdf_data = "data:application/pdf;base64," + base64.b64encode(
+            _minimal_pdf()).decode("ascii")
+        payload = {
+            "model": api_client.model_name,
+            "input": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_file",
+                        "filename": "agdc2_119.pdf",
+                        "file_data": pdf_data,
+                    },
+                    {
+                        "type": "input_text",
+                        "text": "Read the attached PDF and summarize its marker.",
+                    },
+                ],
+            }],
+        }
+        TestLogger.log_request(
+            test_logger,
+            [{"role": "user", "content": "input_file(PDF) + input_text（最小合法 PDF，内存构造）"}],
+            {"endpoint": "/v1/responses", "stream": False,
+             "scene": "K83 Responses input_file(PDF) 应 400"},
+        )
+        started = time.time()
+        response = api_client._post_with_retry(
+            f"{api_client.api_prefix}/responses", payload, stream=False)
+        elapsed = time.time() - started
+        body_text = response.text or ""
+        test_logger.info("[K83] HTTP %s, elapsed=%.3fs, 响应截1000=%s",
+                         response.status_code, elapsed, body_text[:1000])
+        try:
+            data = response.json()
+        except (ValueError, TypeError) as exc:
+            data = None
+            failures.append(f"[K83] 响应不是合法 JSON: {exc}; 响应截500={body_text[:500]!r}")
+        if response.status_code != 400:
+            failures.append(f"[K83] HTTP {response.status_code}（官方应 400；200 静默丢弃附件不接受）")
+        if isinstance(data, dict):
+            error = data.get("error") or {}
+            if not isinstance(error, dict):
+                failures.append(f"[K83] error 不是对象: {error!r}")
+            else:
+                if error.get("type") != "invalid_request_error":
+                    failures.append(f"[K83] error.type={error.get('type')!r}（应 invalid_request_error）")
+                if error.get("code") != "invalid_request_error":
+                    failures.append(f"[K83] error.code={error.get('code')!r}（应 invalid_request_error）")
+                message = str(error.get("message") or "")
+                test_logger.info("[K83] error.message（仅留证，不作硬断言）: %s", message)
+        elif data is not None:
+            failures.append("[K83] 响应 JSON 顶层不是对象")
+        if response.status_code == 200 and isinstance(data, dict):
+            usage = data.get("usage") or {}
+            test_logger.info("[K83] 缺陷形态：HTTP 200，input_tokens=%r（附件可能未进入上下文）",
+                             usage.get("input_tokens") if isinstance(usage, dict) else None)
+        assert not failures, "K83 汇总断言失败:\n" + "\n".join(failures)
+        test_logger.info("客户问题整改验证通过: Responses input_file(PDF) 按官方 400 拒绝")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK31
+    @pytest.mark.p0
+    def test_chat_n_zero_and_n_one_accepted_agdc2_119(
+            self, api_client: ModelAPIClient, test_logger):
+        """K84 [P0]: n=0 与 n=1 均按官方返回 200 和正常字符串正文。"""
+        test_logger.info("=== 测试开始: K84 Chat n=0/1 官方均 200（AGDC2-119）===")
+        failures: List[str] = []
+        for n_value in (0, 1):
+            payload = {
+                "model": api_client.model_name,
+                "messages": [{"role": "user", "content": "Reply only OK."}],
+                "n": n_value,
+            }
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": False,
+                 "scene": f"K84 n={n_value} 应 200 且正文为字符串"},
+            )
+            started = time.time()
+            response = api_client._post_with_retry(
+                f"{api_client.api_prefix}/chat/completions", payload, stream=False)
+            elapsed = time.time() - started
+            body_text = response.text or ""
+            test_logger.info("[K84 n=%s] HTTP %s, elapsed=%.3fs, 响应截800=%s",
+                             n_value, response.status_code, elapsed, body_text[:800])
+            if response.status_code != 200:
+                failures.append(f"[K84 n={n_value}] HTTP {response.status_code}（官方应 200）")
+                continue
+            try:
+                data = response.json()
+            except (ValueError, TypeError) as exc:
+                failures.append(f"[K84 n={n_value}] 200 响应不是合法 JSON: {exc}")
+                continue
+            if not isinstance(data, dict):
+                failures.append(f"[K84 n={n_value}] 响应 JSON 顶层不是对象")
+                continue
+            choices = data.get("choices")
+            if not isinstance(choices, list) or len(choices) != 1:
+                failures.append(f"[K84 n={n_value}] choices 应恰好 1 个，实际={choices!r}")
+                continue
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                failures.append(f"[K84 n={n_value}] choices[0] 不是对象: {choice!r}")
+                continue
+            message = choice.get("message") or {}
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, str):
+                failures.append(f"[K84 n={n_value}] message.content 应为字符串，实际={content!r}")
+            elif not content.strip():
+                failures.append(f"[K84 n={n_value}] message.content 不得为空字符串或纯空白")
+            if choice.get("finish_reason") != "stop":
+                failures.append(f"[K84 n={n_value}] finish_reason={choice.get('finish_reason')!r}（应 stop）")
+        assert not failures, "K84 汇总断言失败:\n" + "\n".join(failures)
+        test_logger.info("客户问题整改验证通过: n=0 与 n=1 均按官方 200 返回正常字符串正文")
