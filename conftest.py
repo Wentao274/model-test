@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -738,6 +738,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.lexin_agdc2_65)
         elif "test_zjxm_" in item.nodeid:
             item.add_marker(pytest.mark.zjxm_agdc2_61)
+        elif "test_sksn_agdc2_112" in item.nodeid:
+            item.add_marker(pytest.mark.sksn_agdc2_112)
         elif "test_sksn_agdc2_171" in item.nodeid:
             item.add_marker(pytest.mark.sksn_agdc2_171)
         elif "test_sksn_" in item.nodeid:
@@ -855,6 +857,14 @@ def pytest_collection_modifyitems(config, items):
     )
     if not sksn171_explicit:
         items[:] = [i for i in items if "test_sksn_agdc2_171" not in i.nodeid]
+
+    # 深空数能 AGDC2-112 独立套件默认排除：仅显式 marker/文件/节点执行，
+    # 不进 SPECIFIC_TEST；与 sksn_agdc2_57/171 分别识别。
+    sksn112_explicit = "sksn_agdc2_112" in markexpr or any(
+        "test_sksn_agdc2_112" in str(a) for a in (config.args or [])
+    )
+    if not sksn112_explicit:
+        items[:] = [i for i in items if "test_sksn_agdc2_112" not in i.nodeid]
 
     # yqzl 套件（test_yqzl_agdc2_75）默认排除口径（用户指定 2026-11-23，
     # 同 L/Z/S 套件双保险）：无显式点名时不收集 yqzl 用例——仅当 -m 表达式
@@ -1169,9 +1179,9 @@ def pytest_collection_modifyitems(config, items):
 
     # cache_ttl 专项套件默认排除：仅当 -m 表达式含 cache_ttl/quick_ttl
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选 MARKER_CACHE_TTL/
-    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 27 个专项及 2 个热读回放、本地
-    # -m cache_ttl/quick_ttl/指定路径均属显式；3 个 AGDC2-108 分类与 87 个
-    # 报告检查项不进 SPECIFIC_TEST）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
+    # MARKER_QUICK_TTL 或在 SPECIFIC_TEST 点名 3 个 AGDC2-108 分类、27 个专项
+    # 及 2 个热读回放、本地 -m cache_ttl/quick_ttl/指定路径均属显式；87 个
+    # 报告检查项仍仅 MARKER_CACHE_TTL 全量执行）。quick_ttl 仅给不含 1h 的节点加标，混合 1h 也排除。
     cache_ttl_explicit = any(name in markexpr for name in ("cache_ttl", "quick_ttl")) or any(
         "test_cache_ttl" in str(a) for a in (config.args or [])
     )
@@ -1230,6 +1240,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "sksn_agdc2_171: S171类测试 - 深空数能工单 AGDC2-171 prediction 参数校验 17 用例（11 个整改场景 + 6 个官 key 实测补充：null/未知字段 200、模型不存在 404、合法 prediction 与对照 200 无预测计量；专属 HTML+MD，不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "sksn_agdc2_112: SKSN112类测试 - 深空数能 AGDC2-112 强制工具、Partial Mode 与 Responses 校验 9 节点（6 个强制工具场景各 3 轮、2 个 partial 后缀、1 个非法 summary 400；排除视频输入；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1795,6 +1809,53 @@ def _generate_sksn171_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_SKSN171_RECORDER, file, ensure_ascii=False, indent=1)
     from base.sksn_agdc2_171_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_sksn112_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """深空数能 AGDC2-112 独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_sksn_agdc2_112")
+        for r in ran
+    ):
+        return None
+    from tests.test_sksn_agdc2_112 import _SKSN112_RECORDER
+    if len(_SKSN112_RECORDER) != 9:
+        _SKSN112_RECORDER.append({
+            "cid": "S00", "rule": "AGDC2-112 报告完整性保护",
+            "title": "部分强制工具、Partial 或 Responses 场景未生成有效记录",
+            "protocol": "chat", "path": "/v1/chat/completions",
+            "expect": "9 个场景均应生成用例记录", "verdict": "FAIL",
+            "failures": ["实际执行节点存在，但 recorder 数量不等于 9，可能存在执行异常"],
+            "observations": [], "rounds": [], "endpoint": "chat",
+            "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "sksn_agdc2_112_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_SKSN112_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.sksn_agdc2_112_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3294,6 +3355,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"深空数能 AGDC2-171 套件报告生成失败: {e}")
 
+    sksn112_report = None
+    try:
+        sksn112_report = _generate_sksn112_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"深空数能 AGDC2-112 套件报告生成失败: {e}")
+
     yqzl_report = None
     try:
         yqzl_report = _generate_yqzl_reports(
@@ -3558,6 +3627,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "深空数能 AGDC2-171 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if sksn112_report:
+            html_path, md_path = sksn112_report
+            terminalreporter.write_sep(
+                "=", "深空数能 AGDC2-112 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if yqzl_report:
             html_path, md_path = yqzl_report
             terminalreporter.write_sep("=", "杭州耘擎智联 yqzl 套件测试报告已生成")
@@ -3736,7 +3811,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "VM 类视频理解核验套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
-        if (lexin_report or zjxm_report or sksn_report or sksn171_report
+        if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj185_report or altx186_report or xyg184_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report

@@ -67,8 +67,9 @@ cache_creation 双分档字段；任意一轮字段缺失或类型非法即失�
 
 报告：全轮次 recorder，conftest 会话末导出 cache_ttl_records.json，并由
 base/cache_ttl_html_report.py 生成 CYTS 同款专属 HTML+MD。Jenkins 支持
-MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 27 个专项及 2 个热读回放；
-3 个 AGDC2-108 分类与 87 个报告检查项不进 SPECIFIC_TEST；TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
+MARKER_CACHE_TTL 全量执行及 SPECIFIC_TEST 点名 3 个 AGDC2-108 分类、
+27 个专项及 2 个热读回放；87 个报告检查项仍仅 MARKER_CACHE_TTL 全量执行；
+TTL_API_KEY 供多用户隔离场景使用，TTL_API_KEY_3 仅第
 17 场景使用。调用方须保证各 Key 属于不同租户，字符串不同不等于租户不同。
 报告只用 key1/key2/key3 和 $API_KEY/$TTL_API_KEY/
 $TTL_API_KEY_3/$INVALID_API_KEY 别名，不保存真实鉴权头。
