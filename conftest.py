@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -736,6 +736,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.k_customer_issue)
         elif "test_lexin_" in item.nodeid:
             item.add_marker(pytest.mark.lexin_agdc2_65)
+        elif "test_zjxm_agdc2_183" in item.nodeid:
+            item.add_marker(pytest.mark.zjxm_agdc2_183)
         elif "test_zjxm_" in item.nodeid:
             item.add_marker(pytest.mark.zjxm_agdc2_61)
         elif "test_sksn_agdc2_112" in item.nodeid:
@@ -977,6 +979,16 @@ def pytest_collection_modifyitems(config, items):
     if not chxi196_explicit:
         items[:] = [
             i for i in items if "test_chxi_agdc2_196" not in i.nodeid
+        ]
+
+    # 浙江讯盟 AGDC2-183 XTML 独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    zj183_explicit = "zjxm_agdc2_183" in markexpr or any(
+        "test_zjxm_agdc2_183" in str(a) for a in (config.args or [])
+    )
+    if not zj183_explicit:
+        items[:] = [
+            i for i in items if "test_zjxm_agdc2_183" not in i.nodeid
         ]
 
     # AGDC2-185 缓存写入计量独立套件默认排除：
@@ -1284,6 +1296,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "chxi_agdc2_196: 辰希科技 AGDC2-196 平台差异官方行为复验 6 用例（Messages 同名工具/Responses 缓存键与字段/Chat 字段/Messages thinking+usage/380s 缓存过期重建；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "zjxm_agdc2_183: 浙江讯盟 AGDC2-183 XTML 流式工具参数整改复验 1 用例 4 轮（官方实测工具调用与正文两分支；完整 JSON/正文完整标记、正常 finish、非零 usage、异常可见；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2239,6 +2255,53 @@ def _generate_chxi196_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_CHXI196_RECORDER, file, ensure_ascii=False, indent=1)
     from base.chxi_agdc2_196_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_zj183_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """浙江讯盟 AGDC2-183 XTML 独立套件专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_zjxm_agdc2_183")
+        for r in ran
+    ):
+        return None
+    from tests.test_zjxm_agdc2_183 import _ZJ183_RECORDER
+    if len(_ZJ183_RECORDER) != 1:
+        _ZJ183_RECORDER.append({
+            "cid": "Z00", "rule": "AGDC2-183 报告完整性保护",
+            "title": "XTML 整改场景未生成有效记录",
+            "protocol": "chat", "path": "/v1/chat/completions",
+            "expect": "1 个用例应生成包含 4 轮请求的记录", "verdict": "FAIL",
+            "failures": ["实际执行节点存在，但 recorder 数量不等于 1，可能存在执行异常"],
+            "observations": [], "rounds": [], "endpoint": "chat",
+            "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "zjxm_agdc2_183_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_ZJ183_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.zjxm_agdc2_183_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3433,6 +3496,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"辰希科技 AGDC2-196 套件报告生成失败: {e}")
 
+    zj183_report = None
+    try:
+        zj183_report = _generate_zj183_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"浙江讯盟 AGDC2-183 XTML 套件报告生成失败: {e}")
+
     zj185_report = None
     try:
         zj185_report = _generate_zj185_reports(
@@ -3679,6 +3750,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "辰希科技 AGDC2-196 平台差异套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if zj183_report:
+            html_path, md_path = zj183_report
+            terminalreporter.write_sep(
+                "=", "浙江讯盟 AGDC2-183 XTML 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if zj185_report:
             html_path, md_path = zj185_report
             terminalreporter.write_sep(
@@ -3813,7 +3890,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj185_report or altx186_report or xyg184_report or ymkj156_report
+                or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or shsh_report
