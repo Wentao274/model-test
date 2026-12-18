@@ -1299,7 +1299,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "zjxm_agdc2_183: 浙江讯盟 AGDC2-183 XTML 流式工具参数整改复验 1 用例 4 轮（官方实测工具调用与正文两分支；完整 JSON/正文完整标记、正常 finish、非零 usage、异常可见；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "zjxm_agdc2_183: 浙江讯盟 AGDC2-183 XTML 流式工具参数整改复验 1 用例 4 轮（官方实测工具调用与正文两分支；完整 JSON/正文仅留证、正常 finish、非零 usage、异常可见；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

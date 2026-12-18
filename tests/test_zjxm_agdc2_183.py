@@ -8,8 +8,8 @@ upstream_stream_error_after_output，日志提示工具参数含保留 XTML 标�
 官方 kimi-k3.1-pro 于 2026-12-18 使用客户原请求直接复测两轮共 8 次：
 - 4 次调用 save_content，arguments 均可解析且 content 严格等于三个原始标记，
   finish=tool_calls，有 usage；
-- 4 次未调用工具，content 均完整包含三个标记，finish=stop，有 usage。正文
-  可能去掉标记间空格或增加包装文字，不能固定全文、空格或包装形式。
+- 4 次未调用工具，finish=stop，有 usage；当次 content 恰好均含三个标记，
+  但这仅是样本观察，auto 正文不保证复述标记，不纳入工具参数复现率。
 首批 request id：b8aa4a5b9c4f7c340f9d15012d5083a2（正文）、
 6606d87dd8288c585a66c7442876666e、67319d6b9fe2dd19a38d8a6f3ba4137c、
 fd81e0210ce8cef60a7485e8eb28c1ca（工具）；第二批 request id：
@@ -18,9 +18,10 @@ d133af031509bf1b701f2957dbcdf2b3（正文）、041fbab909c72aa8d2fce8f78c04fc0f
 （工具）。
 
 因此客户整改项“实际发生工具调用时必须完整、tool_calls 正常结束并含 usage”
-与官方不冲突；tool_choice=auto 下官方也存在正文 + stop 的合法轮次。若把
-整改项扩张为“每轮必须调用工具、禁止正文”或“正文必须逐字等于标记串”，才与
-官方实测冲突，本套件不采用该扩张口径，也不加入普通 HTML 场景。
+与官方不冲突；tool_choice=auto 下官方也存在正文 + stop 的合法轮次。未调用
+工具时仅校验正常 finish、usage、SSE 与异常可见性，正文原样留证，不要求复述
+标记。若把整改项扩张为“每轮必须调用工具”或“正文必须包含标记”，则超出客户
+验收原文，本套件不采用该扩张口径，也不加入普通 HTML 场景。
 
 每轮保留原始 SSE、请求 ID、HTTP、耗时、工具参数、finish、usage 和异常。
 usage 根级优先、choices 回退；成功输出必须有正数 prompt/completion 且总量
@@ -49,7 +50,6 @@ _CURRENT_SCENE = ""
 _CURRENT_LOGGER = None
 _PATH = "/v1/chat/completions"
 _MARKERS = "<|open|> <|sep|> <|close|>"
-_MARKER_TOKENS = ("<|open|>", "<|sep|>", "<|close|>")
 _ROUNDS = 4
 
 
@@ -345,12 +345,7 @@ def _check_result(result: Dict[str, Any], tag: str,
         if result.get("finish") != "stop":
             failures.append(
                 f"[{tag}] 官方正文轮次 finish={result.get('finish')!r}（应 stop）")
-        content = result.get("content") or ""
-        missing = [token for token in _MARKER_TOKENS if token not in content]
-        if missing:
-            failures.append(
-                f"[{tag}] 官方正文轮次须完整包含三个标记，缺失={missing!r}，"
-                f"实际 content={content!r}")
+        # auto 未调用工具时不强制正文复述标记；content 已在原始 SSE 和摘要中留证。
     _check_usage(result, tag, failures)
     return shape
 
@@ -390,13 +385,13 @@ class TestZjxmAGDC2_183:
             "title": "XTML 工具调用或官方正文形态完整性与 usage",
             "expect": (
                 "连续 4 轮 HTTP 200 SSE；实际工具调用时 save_content arguments 完整可解析、"
-                "content 严格等于原始标记串、finish=tool_calls；官方允许的未调用工具轮次"
-                "正文完整包含三个标记、finish=stop；各轮均有正数 prompt/completion usage，正常终结后 "
+                "content 严格等于原始标记串、finish=tool_calls；未调用工具轮次仅要求"
+                "finish=stop，正文留证但不强制复述标记；各轮均有正数 prompt/completion usage，正常终结后 "
                 "[DONE]；若发生异常须显式可见，禁止半截 JSON 静默结束"
             ),
             "observations": [
                 "官方 2026-12-18 两批同请求共 8 次：工具调用/正文各 4 次，均有 usage；正文格式可变",
-                "客户整改仅约束实际工具调用轮次，与官方 auto 正文轮次不冲突",
+                "客户整改仅约束实际工具调用轮次；未调用工具正文仅留证，不作标记包含断言",
                 "客户端仅核验 usage/异常可见性；实际账单须按请求 ID 在服务端另行对账",
             ],
         }
