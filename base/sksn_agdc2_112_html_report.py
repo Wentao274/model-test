@@ -29,7 +29,7 @@ _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协�
                "及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。")
 _SKSN112_INTRO = ("本报告排除视频输入，覆盖强制工具参数完整性、Partial Mode 纯后缀续写及\n"
                   "Responses 非法 reasoning.summary 校验。每个工具场景连续执行 3 轮，\n"
-                  "逐轮保留精确参数、控制符、结束原因和 token 计量证据。")
+                  "逐轮保留精确参数、控制符、结束原因和 token 计量证据；差值仅作软提示。")
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
