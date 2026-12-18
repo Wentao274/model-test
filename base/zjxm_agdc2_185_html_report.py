@@ -27,13 +27,15 @@ _TITLE = "AGDC2-185 缓存写入计量官方行为复验报告"
 _WEIY_TITLE = "AGDC2-141 唯元协议工具与缓存 TTL 问题核验报告"
 _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协议工具调用、缓存写入/回读\n"
                "及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。")
-_ZJ185_INTRO = ("本报告核对 OpenAI Chat 与 Anthropic Messages 的缓存写入头体一致性及\n"
-                "全新前缀 256-token 边界块。不使用 ×4/3 修账；整块写入按 tokens/256 向下取整。")
+_ZJ185_INTRO = (
+    "本报告核对 Chat 与 Messages 的独立 5m/1h 冷写、二次请求、跨块追加及头体一致性。\n"
+    "Chat 按 prompt_tokens 动态 floor；Messages 校验第3/4块，官方 1h 冷写同样归 5m。")
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
                chip_name: str, engine: str) -> str:
-    return (_build_weiy_html(records, model_name, base_url, chip_name, engine)
+    return (_build_weiy_html(records, model_name, base_url, chip_name, engine,
+                             support_non_gate=True)
             .replace(_WEIY_TITLE, _TITLE)
             .replace(_WEIY_INTRO, _ZJ185_INTRO))
 
@@ -41,8 +43,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 def build_markdown(records: List[dict], model_name: str, base_url: str,
                    chip_name: str, engine: str) -> str:
     return _build_weiy_markdown(
-        records, model_name, base_url, chip_name, engine).replace(
-            _WEIY_TITLE, _TITLE)
+        records, model_name, base_url, chip_name, engine,
+        support_non_gate=True).replace(_WEIY_TITLE, _TITLE)
 
 
 def generate_reports(alluredir: str, records_path: str,

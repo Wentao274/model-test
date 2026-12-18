@@ -1303,7 +1303,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "zjxm_agdc2_185: AGDC2-185 缓存写入计量官方行为复验 4 用例（OpenAI Chat 与 Anthropic Messages 头体写入量一致、全新前缀 floor(prompt_tokens/256)×256 或 floor(input_tokens/256)×256 整块写入；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "zjxm_agdc2_185: AGDC2-185 缓存计量官方行为复验 4 用例（5m/1h 独立前缀，冷写/二次请求/跨块追加，Chat 按 prompt_tokens 动态 floor 校验第3/4块，Messages 官方1h归5m且全量输入留证，前置不满足记REVIEW；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
