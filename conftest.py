@@ -1275,7 +1275,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cyb_agdc2_165: CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 35 用例（previous_response_id 官方400纳入；G01=1048577官方200及G02-G04参数契约、input_audio、独立 usage 帧、三协议结构化输出（启用/未启用 json_schema）、Messages 用量一致、流式/非流式缓存热读、F9 SSE响应头/字段及F10键序/块序；专属 HTML+MD，不进 SPECIFIC_TEST）",
+        "cyb_agdc2_165: CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 35 用例（previous_response_id 官方400纳入；G01=1048577供应商400及G02-G04参数契约、input_audio、独立 usage 帧、三协议结构化输出（启用/未启用 json_schema）、Messages 用量一致、流式/非流式缓存热读、F9 SSE响应头/字段（W19/W43/W44强制charset=utf-8）及F10键序/块序；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

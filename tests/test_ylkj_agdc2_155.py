@@ -5,7 +5,7 @@
 编号对应关系：01/02 为两个 1000000 token 预算字段；
 04 为 Chat 独立 usage 帧；05/06 为
 Responses 有效 WAV 非流式/流式；07 为 Chat 远程 video_url；08 为 Messages
-精确 256 暖发；09-15 为 Responses/Chat 思考开关与档位；16/17/18 为
+冷/暖流式首末包输入与缓存用量一致（不硬编码 token 数）；09-15 为 Responses/Chat 思考开关与档位；16/17/18 为
 Chat/Responses/Messages temperature=0.0；19 为三协议默认 5m TTL 合并场景；
 20 为 Messages 连续两个 Warm 的 warm 路由场景。
 
@@ -593,6 +593,48 @@ def _message_warm_read(out: Dict[str, Any]) -> Optional[float]:
         out.get("message_delta_usage") or {}, "cache_read_input_tokens")
 
 
+def _message_usage_consistency_total(label: str, out: Dict[str, Any]) -> Optional[float]:
+    """校验单次 Messages 流式首末包口径，返回动态总输入量。"""
+    start = out.get("message_start_usage")
+    delta = out.get("message_delta_usage")
+    _check(isinstance(start, dict) and isinstance(delta, dict),
+           f"[{label}] message_start/message_delta 均须包含 usage，"
+           f"实际 start={start!r}, delta={delta!r}")
+    if not isinstance(start, dict) or not isinstance(delta, dict):
+        return None
+    for key in ("input_tokens", "cache_creation_input_tokens",
+                "cache_read_input_tokens", "cache_creation"):
+        _check(start.get(key) == delta.get(key),
+               f"[{label}] start/delta {key} 不一致："
+               f"{start.get(key)!r} != {delta.get(key)!r}")
+    totals = []
+    for side_name, usage in (("start", start), ("delta", delta)):
+        values = []
+        for key in ("input_tokens", "cache_creation_input_tokens",
+                    "cache_read_input_tokens"):
+            value = _direct_number(usage, key)
+            _check(value is not None and value >= 0,
+                   f"[{label}] {side_name}.{key} 应为非负数值，实际={value!r}")
+            values.append(value)
+        creation = usage.get("cache_creation")
+        _check(isinstance(creation, dict),
+               f"[{label}] {side_name}.cache_creation 应为对象，实际={creation!r}")
+        if isinstance(creation, dict):
+            for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+                value = _direct_number(creation, key)
+                _check(value is not None and value >= 0,
+                       f"[{label}] {side_name}.cache_creation.{key} 应为非负数值，"
+                       f"实际={value!r}")
+        if all(value is not None for value in values):
+            totals.append(sum(values))
+    if len(totals) == 2:
+        _check(totals[0] == totals[1],
+               f"[{label}] start/delta 总输入不一致："
+               f"input+cache_read+cache_creation={totals[0]} != {totals[1]}")
+        return totals[1]
+    return None
+
+
 def _contains_not_supported(out: Dict[str, Any]) -> bool:
     text = (out.get("text") or "").lower()
     compact = " ".join(text.replace("_", " ").replace("-", " ").split())
@@ -845,14 +887,13 @@ class TestYlkjAgdc2155:
         _expect_chat_400_without_choices(out, cid)
         _finish()
 
-    def test_08_messages_warm_exact_256_cache_read(self, api_client):
+    def test_08_messages_start_delta_usage_consistent(self, api_client):
         cid = "YLKJ155-08"
-        _begin(cid, "messages", "Messages 相同 89 Clause 前缀冷写后精确暖读 256",
-               "冷写后同前缀 stream=true 暖发 HTTP 200 + message_stop；"
-               "message_start.message.usage.cache_read_input_tokens=256；"
-               "message_delta.usage.cache_read_input_tokens=256；"
-               "start/delta input_tokens 均存在且一致")
-        _, prefix = _clause_prefix("warm-256")
+        _begin(cid, "messages", "Messages 冷/暖流式首末包输入与缓存用量一致",
+               "冷写与暖发均 HTTP 200 + message_stop；每轮 message_start/message_delta 的 "
+               "input_tokens、缓存读写总量及 cache_creation 分档一致，总输入一致；"
+               "冷写 creation>0/read=0，暖发 read>0/creation=0；不硬编码 token 数")
+        _, prefix = _clause_prefix("warm-usage-consistency")
         payload = _messages_cache_payload(api_client, prefix, stream=True)
         cold = _post(api_client, "messages", payload, "Cold · 89 Clause + UUID")
         warm = _post(api_client, "messages", payload, "Warm · 相同前缀")
@@ -862,22 +903,28 @@ class TestYlkjAgdc2155:
         _expect_status(warm, cid, 200)
         _check(warm.get("done") is True,
                f"[{cid}] 暖发流式响应应包含 message_stop")
-        start = warm.get("message_start_usage")
-        delta = warm.get("message_delta_usage")
-        start_read = _direct_number(start, "cache_read_input_tokens")
-        delta_read = _direct_number(delta, "cache_read_input_tokens")
-        _check(start_read == 256,
-               f"[{cid}] message_start.message.usage.cache_read_input_tokens="
-               f"{start_read!r}（应 256）")
-        _check(delta_read == 256,
-               f"[{cid}] message_delta.usage.cache_read_input_tokens="
-               f"{delta_read!r}（应 256）")
-        start_input = _direct_number(start, "input_tokens")
-        delta_input = _direct_number(delta, "input_tokens")
-        _check(start_input is not None and delta_input is not None
-               and start_input == delta_input,
-               f"[{cid}] start/delta input_tokens 应均存在且一致，"
-               f"实际 start={start_input!r}, delta={delta_input!r}")
+        totals = {}
+        for label, out in (("Cold", cold), ("Warm", warm)):
+            total = _message_usage_consistency_total(label, out)
+            if total is not None:
+                totals[label] = total
+            delta = out.get("message_delta_usage") or {}
+            created = _direct_number(delta, "cache_creation_input_tokens")
+            read = _direct_number(delta, "cache_read_input_tokens")
+            if label == "Cold":
+                _check(created is not None and created > 0,
+                       f"[{cid}] 冷写 cache_creation_input_tokens 应>0，实际={created!r}")
+                _check(read == 0,
+                       f"[{cid}] 冷写 cache_read_input_tokens 应=0，实际={read!r}")
+            else:
+                _check(read is not None and read > 0,
+                       f"[{cid}] 暖发 cache_read_input_tokens 应>0，实际={read!r}")
+                _check(created == 0,
+                       f"[{cid}] 暖发 cache_creation_input_tokens 应=0，实际={created!r}")
+        if len(totals) == 2:
+            _check(totals["Cold"] == totals["Warm"],
+                   f"[{cid}] 相同请求冷写/暖发总输入应一致："
+                   f"{totals['Cold']} != {totals['Warm']}")
         _finish()
 
     def test_09_responses_thinking_disabled_still_reasons(self, api_client):

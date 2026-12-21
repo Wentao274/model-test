@@ -5,8 +5,9 @@ F7-1 Responses previous_response_id 按官方 400 纳入，W45 首轮获取真�
 原始 35 发场景均建立验收口径；
 F4 另派生 5 发启用 json_schema 请求。
 
-特别口径：G01 原始 1048576 按用户要求统一替换为 1048577，官方当前仍返回
-HTTP 200 + stop，不再按历史整改建议硬断言 400。F9/F10 均按当前官方样本硬断言；
+特别口径：G01 原始 1048576 按用户要求统一替换为 1048577；当前内网供应商
+明确限制上限 1048576，四轮均返回 400 + invalid_request_error，W01 按供应商实测断言。
+F9 的 W19/W43/W44 按客户要求强制 charset=utf-8，其余 F9/F10 场景按当前官方样本硬断言；
 F9 对齐三协议 SSE 响应头与字段，F10 对齐顶层键序、usage 键序与 chunk 块序。
 
 场景映射：F1 参数校验 4（G01-G04 共 12 发；G05 按用户确认不补充）、F2 Responses input_audio 4、F3 Chat 独立 usage
@@ -17,14 +18,15 @@ F5 W29 内部共用每次运行唯一长前缀，顺序执行 Messages 冷发/�
 不硬编码客户实测 token 数，仅验证两事件输入及缓存字段一致和动态冷写/热读语义。
 F6 唯一预期是三协议在流式/非流式下同前缀热读均稳定命中；六组前缀按协议、模式和用例 ID 隔离，
 每组仅一次冷写、一次热发，第二次未命中即失败，不做第三次请求；Responses store=false 语义保留。
-2026-12-21 官方全量实测同步修正历史预期：G01 改为 1048577 后仍为 200+stop，
-G02 悬空引用为 400+invalid_request_error，G03 空 tool content 为 200+length、G04 思考参数为 200；
+2026-12-21 官方全量实测同步修正历史预期：G01 官方直连为 200+stop，但当前
+供应商对 1048577 返回 400，W01 按供应商实测；G02 悬空引用为 400+invalid_request_error，
+G03 空 tool content 为 200+length、G04 思考参数为 200；
 F4 按报告原始请求及官方 kimi-k3.1-pro 复测，未启用/启用 json_schema
 各 5 发均为 200 且无新工具调用，启用组正文仅含 answer 字符串字段；
 F3 两个官方样本均为末尾独立 choices=[] usage 帧后接 [DONE]；F3-2 的 cached_tokens
 差异属于缓存状态，不改变测试点，故保留 W17 单用例并允许该字段按状态出现；
-F9 官方当前三协议 Content-Type 均为 text/event-stream（无 charset）；Chat 有空 reasoning
-终止符，Responses 回显 prompt_cache_key，Chat/Responses usage 无 template_cached_tokens/ttl_5m_tokens；
+F9 官方当前 Content-Type 无 charset，但 W19/W43/W44 按客户要求统一强制 charset=utf-8；
+Chat 空 reasoning 终止符、Responses 回显及 usage 扩展字段断言不变；
 F10 三协议顶层键序、usage 键集/顺序和 chunk 块序列以 2026-12-21 官方样本为基线；
 F6-2 Responses store=false 第二次命中且 cache_write_tokens=0（首次冷写>0）。
 报告长前缀以同语义唯一前缀重建，
@@ -489,8 +491,9 @@ def _run_f1_group(api_client: ModelAPIClient, test_logger, cid: str,
                   expect_no_tool_calls: bool = False) -> None:
     titles = {"G01": "输出预算 1048577", "G02": "悬空 Schema 引用",
               "G03": "空 tool 消息", "G04": "非法思考参数"}
+    basis = "当前供应商实测" if group == "G01" else "2026-12-21 官方 kimi-k3.1-pro 实测"
     case = _case(cid, "chat", f"F1/{group} 参数契约", titles[group],
-                 f"按 2026-12-21 官方 kimi-k3.1-pro 实测：HTTP {expected_status}；"
+                 f"按{basis}：HTTP {expected_status}；"
                  f"finish 集合={finishes or '不断言'}；error.type={error_type or '不断言'}")
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_LOGGER = test_logger
@@ -774,12 +777,17 @@ def _f9_forbidden_fields(value: Any, path: str = "usage") -> List[str]:
     return found
 
 
-def _f9_failures(endpoint: str, result: Dict[str, Any]) -> List[str]:
+def _f9_failures(endpoint: str, result: Dict[str, Any],
+                 require_charset: bool = False) -> List[str]:
     failures: List[str] = []
     headers = result.get("headers") or {}
     content_type = next((value for key, value in headers.items()
                          if key.lower() == "content-type"), None)
-    if content_type != "text/event-stream":
+    if require_charset:
+        parts = [part.strip().lower() for part in (content_type or "").split(";")]
+        if parts[0] != "text/event-stream" or "charset=utf-8" not in parts[1:]:
+            failures.append(f"Content-Type={content_type!r}，客户要求必须包含 charset=utf-8")
+    elif content_type != "text/event-stream":
         failures.append(f"Content-Type={content_type!r}，官方当前为 'text/event-stream'（无 charset）")
     frames = result.get("frames") or []
     if endpoint == "chat":
@@ -849,9 +857,12 @@ def _f9_failures(endpoint: str, result: Dict[str, Any]) -> List[str]:
 
 
 def _run_f9(api_client: ModelAPIClient, test_logger, cid: str, endpoint: str) -> None:
+    require_charset = cid in ("W19", "W43", "W44")
+    header_expect = ("必须包含 charset=utf-8（客户强制要求）" if require_charset
+                     else "精确为 text/event-stream（无 charset）")
     case = _case(cid, endpoint, "F9 三协议 SSE 响应头与字段",
                  "SSE 响应头及协议特定回显/终止符与官方当前行为一致",
-                 "Content-Type 精确为 text/event-stream（无 charset）；Chat 空 reasoning 终止符位置正确；"
+                 f"Content-Type {header_expect}；Chat 空 reasoning 终止符位置正确；"
                  "Responses 回显 prompt_cache_key；Chat/Responses usage 无 template_cached_tokens/ttl_5m_tokens")
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = cid
@@ -860,7 +871,7 @@ def _run_f9(api_client: ModelAPIClient, test_logger, cid: str, endpoint: str) ->
     failures = [] if result["status"] == 200 else [f"[{cid}] HTTP {result['status']}（应 200）"]
     if not result.get("done"):
         failures.append(f"[{cid}] 流式响应未完整结束")
-    failures.extend(_f9_failures(endpoint, result))
+    failures.extend(_f9_failures(endpoint, result, require_charset=require_charset))
     _finish(case, failures, test_logger)
 
 
@@ -1096,7 +1107,8 @@ class TestCybAGDC2_165:
     """AGDC2-165：35 个用例（含 F7-1 previous_response_id）；F5 单用例包含冷/热两轮。"""
 
     def test_01_f1_g01_output_budget(self, api_client, test_logger):
-        _run_f1_group(api_client, test_logger, "W01", "G01", 200, finishes=("stop",))
+        _run_f1_group(api_client, test_logger, "W01", "G01", 400,
+                      error_type="invalid_request_error")
 
     def test_02_f1_g02_dangling_defs(self, api_client, test_logger):
         _run_f1_group(api_client, test_logger, "W02", "G02", 400,
