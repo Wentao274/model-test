@@ -16,8 +16,8 @@ scripts 提取自报告原文（tests/data/shjb_k31_agdc2_87_cases.json——程
 - 缓存 TTL：回读命中−写入侧前置命中==写入量（K54 已验证语义——报
   告失败「命中 5504≠写入 5440」即 +64 前置命中同口径）；
 - 403「无可用渠道」：即为用例失败（渠道未开通缺陷复现证据）；
-- 评估子条目（报告「无逐请求记录」）：pytest.skip 标注（33/34/39/40；
-  35/41 经镜像构造转可回放，见下）。
+- 评估子条目（报告「无逐请求记录」）：idx35/41 按流式蓝本、idx33/34/39/40
+  按非流式蓝本镜像构造，全部转为可回放，不再设置 pytest.skip。
 
 断言口径修订（2026-12-02 复测后按原报告实测逐条校准，用户确认
 2026-12-02，原则：与客户原始报告断言尽量一致）：
@@ -122,10 +122,10 @@ with open(_CASES_PATH, encoding="utf-8") as _f:
     _CASES: List[Dict[str, Any]] = json.load(_f)
 _BY_IDX: Dict[int, Dict[str, Any]] = {c["idx"]: c for c in _CASES}
 
-# 报告「无逐请求记录」评估条目（通过）——无请求体可重放，skip 标注。
-# 注：idx35/41 原属此类，经用户批准 2026-12-02 按 idx28 蓝本镜像构造
-# 协议原生请求体（提取器 _mirror_ttl_stream_requests），转为可回放。
-_SKIP_IDX = {33, 34, 39, 40}
+# 原报告「无逐请求记录」评估条目：idx35/41 已按 idx28 流式蓝本镜像；
+# idx33/34/39/40 已按 idx26/27 非流式蓝本镜像（用户确认 2026-12-21），
+# 全部转为可执行，不再保留跳过集合。
+_SKIP_IDX = set()
 _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时回读）
 
 # 原文实测/官号对齐口径预期 HTTP 400 的负向校验请求（原文判通过或矩阵
@@ -146,7 +146,8 @@ _CACHE_WAIT_SECONDS = 10  # 缓存回读等待（报告口径：写入后短时�
 #   reasoning.summary=none 均参数级拒绝（AGDC2-114 R7/R18 官方预期
 #   400）。
 _EXPECTED_400_REQUESTS = {
-    3: {3}, 15: {5}, 27: {2, 4}, 31: {5, 6, 7, 8}, 37: {1, 2, 3, 4, 5},
+    3: {3}, 15: {5}, 27: {2, 4}, 34: {2, 4}, 40: {2, 4},
+    31: {5, 6, 7, 8}, 37: {1, 2, 3, 4, 5},
     45: {2}, 47: {1, 2},
 }
 # 正文可为空的用例（原文实测小 max_tokens 截断、正文为空仍判通过——
@@ -161,7 +162,7 @@ _BUDGET_RETRY_IDX = {1, 2, 5, 10}
 # idx26/28 避免与上一轮 1h 档余温撞缓存（轮⑤实测 cached=5376 热读
 # 致写入头=0 误判）。idx26 写读对共用同标签保证回读命中。
 _COLD_PREFIX_PLACEHOLDER = "__COLD_PREFIX__"
-_COLD_PREFIX_IDX = {26, 28, 35, 41}
+_COLD_PREFIX_IDX = {26, 28, 33, 35, 39, 41}
 
 # 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
 # 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
@@ -346,28 +347,33 @@ def _header_int(headers: Dict[str, Any], name: str) -> Optional[int]:
 
 
 def _cached_tokens(usage: Dict[str, Any], endpoint: str) -> int:
-    if endpoint == "chat":
-        pd = usage.get("prompt_tokens_details")
-        if isinstance(pd, dict) and isinstance(pd.get("cached_tokens"), int):
-            return pd["cached_tokens"]
+    detail_key = ("prompt_tokens_details" if endpoint == "chat"
+                  else "input_tokens_details" if endpoint == "responses" else None)
+    if detail_key:
+        details = usage.get(detail_key)
+        if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
+            return details["cached_tokens"]
         return 0
-    v = usage.get("cache_read_input_tokens")
-    return v if isinstance(v, int) else 0
+    value = usage.get("cache_read_input_tokens")
+    return value if isinstance(value, int) else 0
 
 
-def _cache_write_body(usage: Dict[str, Any], endpoint: str) -> Optional[int]:
-    if endpoint == "chat":
-        pd = usage.get("prompt_tokens_details")
-        if isinstance(pd, dict) and isinstance(pd.get("cache_write_tokens"), int):
-            return pd["cache_write_tokens"]
+def _cache_write_body(usage: Dict[str, Any], endpoint: str,
+                      ttl: str = "5m") -> Optional[int]:
+    detail_key = ("prompt_tokens_details" if endpoint == "chat"
+                  else "input_tokens_details" if endpoint == "responses" else None)
+    if detail_key:
+        details = usage.get(detail_key)
+        if isinstance(details, dict) and isinstance(details.get("cache_write_tokens"), int):
+            return details["cache_write_tokens"]
         return None
-    cc = usage.get("cache_creation")
-    if isinstance(cc, dict):
-        v = cc.get("ephemeral_5m_input_tokens")
-        if isinstance(v, int):
-            return v
-    v = usage.get("cache_creation_input_tokens")
-    return v if isinstance(v, int) else None
+    creation = usage.get("cache_creation")
+    if isinstance(creation, dict):
+        value = creation.get(f"ephemeral_{ttl}_input_tokens")
+        if isinstance(value, int):
+            return value
+    value = usage.get("cache_creation_input_tokens")
+    return value if isinstance(value, int) else None
 
 
 def _thinking_present(r: Dict[str, Any]) -> bool:
@@ -553,6 +559,7 @@ def _kind_token_evidence(case, results, fail):
 def _kind_cache_ttl(case, api_client, test_logger):
     """缓存 TTL：写入头存在+正整数；回读命中−前置命中==写入量。"""
     failures: List[str] = []
+    endpoint = case.get("endpoint") or "chat"
     payloads = case["requests"]
     pairs = [(payloads[i], payloads[i + 1]) for i in range(0, len(payloads) - 1, 2)]
     for pn, (w_payload, r_payload) in enumerate(pairs, 1):
@@ -563,12 +570,12 @@ def _kind_cache_ttl(case, api_client, test_logger):
                                            pair_tag)
             r_payload = _apply_cold_prefix(case, r_payload, 2 * pn,
                                            pair_tag)
-        ttl = (w_payload.get("prompt_cache_options") or {}).get("ttl", "5m")
+        ttl = _payload_ttl(w_payload)
         tag = f"{case['slug']} 参数{ttl}"
-        TestLogger.log_request(test_logger, w_payload.get("messages") or [],
-                               {"endpoint": "/v1/chat/completions",
-                                "stream": False, "ttl": ttl})
-        w = _send(api_client, "chat", w_payload, False)
+        TestLogger.log_request(
+            test_logger, w_payload.get("messages") or w_payload.get("input") or [],
+            {"endpoint": _url(endpoint, api_client), "stream": False, "ttl": ttl})
+        w = _send(api_client, endpoint, w_payload, False)
         header_name = f"Msh-Usage-Cache-Write-Tokens-{ttl}"
         write_amt = _header_int(w["headers"], header_name)
         test_logger.info(f"[{tag} 写入] HTTP {w['status']}, {header_name}="
@@ -581,16 +588,16 @@ def _kind_cache_ttl(case, api_client, test_logger):
                 f"[{tag}] 写入检查失败: 响应头 {header_name} 缺失或非正整"
                 f"数（实测 {write_amt!r}——缺陷复现），跳过回读")
             continue
-        pre_hit = _cached_tokens(w["usage"], "chat")
-        body_write = _cache_write_body(w["usage"], "chat")
+        pre_hit = _cached_tokens(w["usage"], endpoint)
+        body_write = _cache_write_body(w["usage"], endpoint, ttl)
         test_logger.info(f"[{tag}] 前置命中={pre_hit}, 体计量={body_write!r}")
         time.sleep(_CACHE_WAIT_SECONDS)
-        rr = _send(api_client, "chat", r_payload, False)
+        rr = _send(api_client, endpoint, r_payload, False)
         test_logger.info(f"[{tag} 回读] HTTP {rr['status']}, usage={rr['usage']!r}")
         if rr["status"] != 200:
             failures.append(f"[{tag}] 回读 HTTP {rr['status']}（应 200）")
             continue
-        hit = _cached_tokens(rr["usage"], "chat")
+        hit = _cached_tokens(rr["usage"], endpoint)
         net = hit - pre_hit
         if net != write_amt:
             failures.append(
@@ -633,6 +640,9 @@ def _payload_ttl(payload: Dict[str, Any]) -> str:
     ttl = (payload.get("prompt_cache_options") or {}).get("ttl")
     if isinstance(ttl, str):
         return ttl
+    top_cache_control = payload.get("cache_control") or {}
+    if isinstance(top_cache_control.get("ttl"), str):
+        return top_cache_control["ttl"]
     for msg in payload.get("messages") or []:
         content = msg.get("content")
         if isinstance(content, list):
@@ -696,34 +706,59 @@ def _kind_cache_ttl_stream(case, api_client, test_logger):
 
 
 def _kind_cache_metering(case, results, fail):
-    """响应须返回缓存计量字段（报告失败原因：未返回）。字段按协议形
-    态：chat→prompt_tokens_details；responses→input_tokens_details；
-    anthropic→cache_read_input_tokens/cache_creation_input_tokens/
-    cache_creation（原文协议形态）。"""
+    """按冷/热阶段校验缓存计量：冷发写入量>0、热发命中量>0；
+    另一字段可缺省，但出现的缓存字段必须为非负整数。"""
+    def valid(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
     for n, r in enumerate(results, 1):
         if r["status"] != 200:
             continue
         ep = case.get("endpoint")
         if ep == "anthropic":
-            u = r["usage"]
-            ok = (isinstance(u.get("cache_read_input_tokens"), int)
-                  or isinstance(u.get("cache_creation_input_tokens"), int)
-                  or isinstance(u.get("cache_creation"), dict))
-            if not ok:
-                fail.append("请求%d 响应未返回缓存计量字段"
-                            "（cache_read_input_tokens/"
-                            "cache_creation_input_tokens——缺陷复现）" % n)
+            usage = r["usage"]
+            created = usage.get("cache_creation_input_tokens")
+            read = usage.get("cache_read_input_tokens")
+            for key in ("cache_creation_input_tokens", "cache_read_input_tokens"):
+                if key in usage and not valid(usage[key]):
+                    fail.append("请求%d %s 应为非负整数，实际=%r"
+                                % (n, key, usage[key]))
+            creation = usage.get("cache_creation")
+            if creation is not None and not isinstance(creation, dict):
+                fail.append("请求%d cache_creation 应为对象，实际=%r"
+                            % (n, creation))
+            elif isinstance(creation, dict):
+                for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+                    if key in creation and not valid(creation[key]):
+                        fail.append("请求%d cache_creation.%s 应为非负整数，实际=%r"
+                                    % (n, key, creation[key]))
+            created_positive = valid(created) and created > 0
+            read_positive = valid(read) and read > 0
+            if not created_positive and not read_positive:
+                fail.append("请求%d 冷/热发缺少有效缓存写入或读取量，"
+                            "无法评估命中率（created=%r, read=%r）"
+                            % (n, created, read))
             continue
         detail_key = ("input_tokens_details"
                       if ep == "responses"
                       else "prompt_tokens_details")
-        pd = r["usage"].get(detail_key)
-        ok = isinstance(pd, dict) and (
-            "cache_write_tokens" in pd or "cached_tokens" in pd)
-        if not ok:
-            fail.append("请求%d 响应未返回缓存计量字段"
-                        "（%s.cache_write_tokens/"
-                        "cached_tokens——缺陷复现）" % (n, detail_key))
+        details = r["usage"].get(detail_key)
+        if not isinstance(details, dict):
+            fail.append("请求%d 响应缺少 %s，无法评估缓存命中率"
+                        % (n, detail_key))
+            continue
+        write = details.get("cache_write_tokens")
+        read = details.get("cached_tokens")
+        for key, value in (("cache_write_tokens", write), ("cached_tokens", read)):
+            if key in details and not valid(value):
+                fail.append("请求%d %s.%s 应为非负整数，实际=%r"
+                            % (n, detail_key, key, value))
+        write_positive = valid(write) and write > 0
+        read_positive = valid(read) and read > 0
+        if not write_positive and not read_positive:
+            fail.append("请求%d 冷/热发缺少有效缓存写入或读取量，"
+                        "无法评估命中率（write=%r, cached=%r）"
+                        % (n, write, read))
 
 
 def _kind_thinking_switch(case, results, fail):
@@ -1027,7 +1062,8 @@ def _post_for(case):
         7: _kind_token_growth,
         19: _kind_finish_length,
         20: _kind_video,
-        32: _kind_cache_metering, 38: _kind_cache_metering,
+        32: _kind_cache_metering, 34: _kind_cache_metering,
+        38: _kind_cache_metering, 40: _kind_cache_metering,
         37: _kind_tool_choice_matrix,
         30: _kind_protocol_compat, 36: _kind_protocol_compat,
         42: _kind_thinking_switch, 45: _kind_thinking_switch,
@@ -1050,7 +1086,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
         f"{case['conclusion_text'] or case['conclusion']}）===")
     started = datetime.now()
     try:
-        if idx == 26:
+        if idx in (26, 33, 39):
             failures = _kind_cache_ttl(case, api_client, test_logger)
             results = []
         elif idx in (28, 35, 41):

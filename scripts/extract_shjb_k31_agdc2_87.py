@@ -359,6 +359,85 @@ def _mirror_ttl_stream_requests():
 
 _mirror_ttl_stream_requests()
 
+# idx33/34/39/40 非流式缓存镜像（用户确认 2026-12-21）：原报告这四项
+# 仅标记“通过”且明确“无逐请求记录”，不能提取原请求体。沿用同报告
+# idx26（5m/1h 非流式写入/回读）与 idx27（合法/非法缓存参数）蓝本，
+# 按协议原生字段补齐，覆盖相同测试点而不冒充原文请求。
+def _mirror_ttl_nonstream_requests():
+    by_idx = {c["idx"]: c for c in cases}
+    src_write = by_idx[26]
+    src_params = by_idx[27]
+    for idx, endpoint in ((33, "anthropic"), (39, "responses")):
+        case = by_idx[idx]
+        if case["requests"]:
+            continue
+        mirrored = []
+        for payload in src_write["requests"]:
+            ttl = payload["prompt_cache_options"]["ttl"]
+            text = payload["messages"][0]["content"]
+            if endpoint == "anthropic":
+                mirrored.append({
+                    "model": payload["model"],
+                    "max_tokens": payload["max_tokens"],
+                    "stream": False,
+                    "system": [{"type": "text", "text": text}],
+                    "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
+                    "cache_control": {"type": "ephemeral", "ttl": ttl},
+                })
+            else:
+                mirrored.append({
+                    "model": payload["model"],
+                    "max_output_tokens": payload["max_tokens"],
+                    "stream": False,
+                    "store": False,
+                    "prompt_cache_options": {"mode": "implicit", "ttl": ttl},
+                    "input": [{"role": "system", "content": text},
+                              {"role": "user", "content": "Reply with exactly: OK"}],
+                })
+        case["requests"] = mirrored
+        case["stream"] = False
+
+    for idx, endpoint in ((34, "anthropic"), (40, "responses")):
+        case = by_idx[idx]
+        if case["requests"]:
+            continue
+        mirrored = []
+        for payload in src_params["requests"]:
+            options = payload.get("prompt_cache_options") or {}
+            ttl = options.get("ttl", "5m")
+            mode = options.get("mode", "implicit")
+            text = payload["messages"][0]["content"]
+            if endpoint == "anthropic":
+                cache_control = {"type": "ephemeral", "ttl": ttl}
+                if mode != "implicit":
+                    cache_control["type"] = "not-a-mode"
+                mirrored.append({
+                    "model": payload["model"],
+                    "max_tokens": payload.get("max_completion_tokens", 4096),
+                    "stream": False,
+                    "system": [{"type": "text", "text": text}],
+                    "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
+                    "cache_control": cache_control,
+                })
+            else:
+                invalid_options = dict(options)
+                if mode != "implicit":
+                    invalid_options["mode"] = "not-a-mode"
+                mirrored.append({
+                    "model": payload["model"],
+                    "max_output_tokens": payload.get("max_completion_tokens", 4096),
+                    "stream": False,
+                    "store": False,
+                    "prompt_cache_options": invalid_options,
+                    "input": [{"role": "system", "content": text},
+                              {"role": "user", "content": "Reply with exactly: OK"}],
+                })
+        case["requests"] = mirrored
+        case["stream"] = False
+
+
+_mirror_ttl_nonstream_requests()
+
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w", encoding="utf-8", newline="\n") as f:
     json.dump(cases, f, ensure_ascii=False, indent=2)
