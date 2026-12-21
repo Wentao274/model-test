@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -776,6 +776,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.ymkj_agdc2_156)
         elif "test_ylkj_agdc2_155" in item.nodeid:
             item.add_marker(pytest.mark.ylkj_agdc2_155)
+        elif "test_cyts_agdc2_178" in item.nodeid:
+            item.add_marker(pytest.mark.cyts_agdc2_178)
         elif "test_cyts_agdc2_154" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_154)
         elif "test_gjkj_agdc2_151" in item.nodeid:
@@ -1065,6 +1067,14 @@ def pytest_collection_modifyitems(config, items):
     if not cyts_154_explicit:
         items[:] = [i for i in items if "test_cyts_agdc2_154" not in i.nodeid]
 
+    # 词元探索 AGDC2-178 独立套件默认排除：仅显式 marker/文件/节点执行，
+    # 不进 SPECIFIC_TEST；与 98/154 使用独立识别，避免互相误标。
+    cyts_178_explicit = "cyts_agdc2_178" in markexpr or any(
+        "test_cyts_agdc2_178" in str(a) for a in (config.args or [])
+    )
+    if not cyts_178_explicit:
+        items[:] = [i for i in items if "test_cyts_agdc2_178" not in i.nodeid]
+
     # gjkj AGDC2-151 套件默认排除：仅当 -m 表达式含 gjkj_agdc2_151
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选
     # MARKER_GJKJ_AGDC2_151、本地 -m gjkj_agdc2_151/指定路径均属显式；
@@ -1349,6 +1359,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "cyts_agdc2_154: CY类测试 - 词元探索工单 AGDC2-154 kimi-k3.1 对接问题回放 6 用例（非法 content list/developer 角色/tool_calls 缺工具结果应 400/422；Messages json_schema 非流式与流式严格生效；专属 HTML+MD 邮件附件；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "cyts_agdc2_178: 词元探索AGDC2-178协议兼容性18项失败场景复验（专属 HTML+MD，默认收集排除，仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2699,6 +2713,67 @@ def _generate_cyts_agdc2_154_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_cyts_agdc2_178_reports(terminalreporter, config, cfg, chip_name,
+                                     model_name):
+    """词元探索 AGDC2-178 专属 HTML + MD 与全轮次录制 JSON。
+
+    仅实际运行 test_cyts_agdc2_178 节点时生成； recorder 数量按本次实际
+    执行节点数核对，完整套件为 18 项，同时兼容单节点或部分节点运行。
+    """
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    ran_nodeids = {
+        getattr(r, "nodeid", "") for r in ran
+        if getattr(r, "nodeid", "").startswith("tests/test_cyts_agdc2_178")
+    }
+    if not ran_nodeids:
+        return None
+    from tests.test_cyts_agdc2_178 import _CYTS178_RECORDER
+    recorder_count = len(_CYTS178_RECORDER)
+    if len(ran_nodeids) != recorder_count:
+        _CYTS178_RECORDER.append({
+            "title": "AGDC2-178 套件执行结果不完整",
+            "ref": "pytest terminal stats / recorder 数量核对",
+            "expect": "每个实际执行的套件节点均应有对应 recorder 结果（完整套件共 18 项）",
+            "verdict": "FAIL",
+            "failures": [
+                f"pytest 实际执行 {len(ran_nodeids)} 个节点，但 recorder 仅有 "
+                f"{recorder_count} 条；可能存在跳过、fixture 异常或用例在记录前中断"
+            ],
+            "rounds": [],
+            "endpoint": "chat",
+            "req_body": None,
+            "resp_body": {},
+            "status": None,
+            "elapsed": None,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "cyts_agdc2_178_records.json"
+    )
+    with open(records_path, "w", encoding="utf-8") as file_obj:
+        json.dump(_CYTS178_RECORDER, file_obj, ensure_ascii=False, indent=1)
+    from base.cyts_agdc2_178_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_gjkj_agdc2_151_reports(terminalreporter, config, cfg, chip_name,
                                      model_name):
     """共济科技 AGDC2-151 套件专属 HTML + MD 与全轮次录制 JSON。
@@ -3501,7 +3576,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     # 辰希科技 cxkj 套件报告（用户指定 2026-12-01，同 zjxm 构造口径）：
     # 纯 cxkj 运行顶替通用报告；混合运行时通用报告照旧，cxkj HTML/MD
     # 额外追加。
-    # 词元探索 cyts AGDC2-98/154、共济科技 gjkj AGDC2-151 / 北京九章
+    # 词元探索 cyts AGDC2-98/154/178、共济科技 gjkj AGDC2-151 / 北京九章
     # shjb_k31/shjb_k3 套件报告（同口径 2026-12-01）：纯套件运行顶替通用
     # 报告；混合运行时通用报告照旧，各套件 HTML/MD 额外追加。AGDC2-154
     # 与 AGDC2-151 于 2026-12-10 按同风格接入。
@@ -3691,6 +3766,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(
             f"词元探索 AGDC2-154 套件报告生成失败: {e}")
+
+    cyts_178_report = None
+    try:
+        cyts_178_report = _generate_cyts_agdc2_178_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"词元探索 AGDC2-178 套件报告生成失败: {e}")
 
     gjkj_151_report = None
     try:
@@ -3943,6 +4026,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "词元探索 AGDC2-154 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if cyts_178_report:
+            html_path, md_path = cyts_178_report
+            terminalreporter.write_sep(
+                "=", "词元探索 AGDC2-178 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if gjkj_151_report:
             html_path, md_path = gjkj_151_report
             terminalreporter.write_sep(
@@ -4042,7 +4131,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or xyg204_report or ymkj156_report
-                or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
+                or ylkj155_report or cyts_report or cyts_154_report or cyts_178_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or pioy209_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
@@ -4050,7 +4139,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 or whaf175_report or weiy187_report or weiy169_report or weiy_report
                 or panh_report or pioy_report):
             return
-        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/cyts_154/gjkj_151/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
+        # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/cyts_154/cyts_178/gjkj_151/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底
 
     # 使用公共报告生成器 (保留原有的 Markdown 报告)
