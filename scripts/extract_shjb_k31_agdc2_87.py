@@ -6,6 +6,7 @@
 每用例提取：id/title/pipeline/conclusion/reason/endpoint/requests
 （payload 原文+stream）/evidence（各请求 HTTP 状态/usage 摘要/正文预览）。
 """
+import base64
 import json
 import os
 import re
@@ -437,6 +438,24 @@ def _mirror_ttl_nonstream_requests():
 
 
 _mirror_ttl_nonstream_requests()
+
+# idx20 视频素材修复（用户确认 2026-12-21）：原报告 Base64 含折叠省略
+# 标记，不能用于复测。改用仓库内有效 MP4，重新生成完整 data URI。
+def _replace_video_with_fixture():
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                           "fixtures", "videos", "people are walking.mp4")
+    encoded = base64.b64encode(open(fixture, "rb").read()).decode("ascii")
+    case = next(c for c in cases if c["idx"] == 20)
+    for message in case["requests"][0]["messages"]:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "video_url":
+                block["video_url"]["url"] = f"data:video/mp4;base64,{encoded}"
+
+
+_replace_video_with_fixture()
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w", encoding="utf-8", newline="\n") as f:

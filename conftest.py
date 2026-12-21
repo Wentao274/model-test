@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_pioy_agdc2_209.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -798,6 +798,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.weiy_agdc2_141)
         elif "test_panh_" in item.nodeid:
             item.add_marker(pytest.mark.panh_agdc2_143)
+        elif "test_pioy_agdc2_209" in item.nodeid:
+            item.add_marker(pytest.mark.pioy_agdc2_209)
         elif "test_pioy_" in item.nodeid:
             item.add_marker(pytest.mark.pioy_agdc2_148)
         elif "test_xmjh_" in item.nodeid:
@@ -1179,6 +1181,13 @@ def pytest_collection_modifyitems(config, items):
     if not xgyj_explicit:
         items[:] = [i for i in items if "test_xgyj_agdc2_140" not in i.nodeid]
 
+    # 派欧云 AGDC2-209 独立套件默认排除：仅显式 marker/文件/节点执行。
+    pioy209_explicit = "pioy_agdc2_209" in markexpr or any(
+        "test_pioy_agdc2_209" in str(a) for a in (config.args or [])
+    )
+    if not pioy209_explicit:
+        items[:] = [i for i in items if "test_pioy_agdc2_209" not in i.nodeid]
+
     # shsh 套件（test_shsh_agdc2_139.py）默认排除：仅当 -m 表达式含
     # shsh_agdc2_139 或命令行显式指定该文件/节点时收集（Jenkins 勾选
     # MARKER_SHSH_AGDC2_139、本地 -m shsh_agdc2_139/指定路径均属显式；
@@ -1380,6 +1389,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "xgyj_agdc2_140: XG类测试 - 香港云杰 AGDC2-140 全部断言失败场景回放 10 用例（非 TTL 3 + TTL 7：Messages tool_choice=none 禁调用/Chat assistant 前缀严格续写/Chat system.tools 动态 Calculator 应 200，三协议 TTL 写入回读、非法参数及流式 5m 响应头；不进 SPECIFIC_TEST）",
+        "pioy_agdc2_209: 派欧云 AGDC2-209 工具结果 content 兼容性复验 5 用例（空串/null/缺字段续写，纯空白说明无数据并建议重试，正常非空结果保留关键数据；专属全轮次 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2754,6 +2764,44 @@ def _generate_xgyj_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_pioy209_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """派欧云 AGDC2-209 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_pioy_agdc2_209")
+        for r in ran
+    ):
+        return None
+    from tests.test_pioy_agdc2_209 import _PIOY209_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "pioy_agdc2_209_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_PIOY209_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.pioy_agdc2_209_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url,
+        chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
 def _generate_shsh_reports(terminalreporter, config, cfg, chip_name,
                            model_name):
     """数式 shsh 套件报告：导出录制 JSON 并生成专属 HTML + 汇总 MD。
@@ -3582,6 +3630,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except Exception as e:
         terminalreporter.write_line(f"香港云杰 xgyj 套件报告生成失败: {e}")
 
+    pioy209_report = None
+    try:
+        pioy209_report = _generate_pioy209_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"派欧云 AGDC2-209 套件报告生成失败: {e}")
+
     shsh_report = None
     try:
         shsh_report = _generate_shsh_reports(
@@ -3814,6 +3869,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "香港云杰 xgyj 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if pioy209_report:
+            html_path, md_path = pioy209_report
+            terminalreporter.write_sep("=", "派欧云 AGDC2-209 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if shsh_report:
             html_path, md_path = shsh_report
             terminalreporter.write_sep("=", "数式 shsh 套件测试报告已生成")
@@ -3893,7 +3953,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
                 or xmjh174_report
-                or xgyj_report or shsh_report
+                or xgyj_report or pioy209_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
                 or whaf175_report or weiy187_report or weiy169_report or weiy_report
