@@ -1307,7 +1307,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "altx_agdc2_186: 安通联讯 AGDC2-186 图片、OpenClaw 消息与缓存命中复验 20 节点（16 个字符串图片 URL、2 个 HEIF 对象红色识别、81 条 OpenClaw 空 content、流式隐式缓存双处 cached_tokens 命中；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "altx_agdc2_186: 安通联讯 AGDC2-186 图片、OpenClaw 消息与缓存命中复验 21 节点（16 个字符串图片 URL、2 个 HEIF 对象红色识别、OpenClaw-006/021 空 content、流式隐式缓存双处 cached_tokens 命中；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2371,13 +2371,13 @@ def _generate_altx186_reports(terminalreporter, config, cfg, chip_name,
     ):
         return None
     from tests.test_altx_agdc2_186 import _ALTX186_RECORDER
-    if len(_ALTX186_RECORDER) != 20:
+    if len(_ALTX186_RECORDER) != 21:
         _ALTX186_RECORDER.append({
             "cid": "A00", "rule": "AGDC2-186 报告完整性保护",
             "title": "部分图片、消息或缓存场景未生成有效记录",
             "protocol": "chat", "path": "/v1/chat/completions",
-            "expect": "20 个场景均应生成用例记录", "verdict": "FAIL",
-            "failures": ["实际执行节点存在，但 recorder 数量不等于 20，可能存在执行异常"],
+            "expect": "21 个场景均应生成用例记录", "verdict": "FAIL",
+            "failures": ["实际执行节点存在，但 recorder 数量不等于 21，可能存在执行异常"],
             "observations": [], "rounds": [], "endpoint": "chat",
             "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
         })

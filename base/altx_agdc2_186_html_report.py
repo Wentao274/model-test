@@ -27,8 +27,8 @@ _TITLE = "AGDC2-186 安通联讯图片、消息兼容与缓存命中复验报告
 _WEIY_TITLE = "AGDC2-141 唯元协议工具与缓存 TTL 问题核验报告"
 _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协议工具调用、缓存写入/回读\n"
                "及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。")
-_ALTX_INTRO = ("本报告覆盖 20 个 AGDC2-186 场景：字符串图片 URL、HEIF 红色识别、\n"
-               "OpenClaw assistant/tool 空 content 及流式隐式缓存双处 cached_tokens 命中。\n"
+_ALTX_INTRO = ("本报告覆盖 21 个 AGDC2-186 场景：字符串图片 URL、HEIF 红色识别、\n"
+               "OpenClaw-006/021 assistant/tool 空 content 及流式隐式缓存双处 cached_tokens 命中。\n"
                "每轮请求与完整响应均保留，缓存示例数值不作为固定断言。")
 
 

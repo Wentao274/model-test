@@ -1,10 +1,12 @@
-"""安通联讯 AGDC2-186 图片、OpenClaw 消息与缓存命中复验套件（20 节点）。
+"""安通联讯 AGDC2-186 图片、OpenClaw 消息与缓存命中复验套件（21 节点）。
 
 覆盖用户确认的四个专题：
 - A01-A16：user/tool 及原始远程附件中的字符串 image_url 必须支持；
 - A17-A18：user/tool 的 HEIF/HEIC 对象输入应成功解码并回答 red；
-- A19：81 条 OpenClaw 历史消息中的 assistant/tool 空字符串 content 宽容接受，
+- A19：81 条 OpenClaw-006 历史消息中的 assistant/tool 空字符串 content 宽容接受，
   保留原始工具调用关系，单次续写不执行工具；
+- A21：171 条 OpenClaw-021 历史消息、25 个工具及 63 个 assistant/tool 空 content
+  按原始证据独立复验，finish=tool_calls 且参数符合原 Schema，不执行工具；
 - A20：不带 prompt_cache_options 的流式隐式缓存，同前缀第二次请求的
   usage.cached_tokens 与 usage.prompt_tokens_details.cached_tokens 均须一致且大于 0，
   并按官方行为上报 cache_write_tokens=0。示例中的 9728 仅作证据，不写死。
@@ -33,6 +35,10 @@ from base.logger import TestLogger
 
 _DATA = json.loads(
     (Path(__file__).parent / "data" / "altx_agdc2_186_cases.json")
+    .read_text(encoding="utf-8")
+)
+_OPENCLAW_021 = json.loads(
+    (Path(__file__).parent / "data" / "altx_agdc2_186_openclaw_021.json")
     .read_text(encoding="utf-8")
 )
 _IMAGE_CASES = sorted(_DATA["image_cases"], key=lambda case: case["cid"])
@@ -419,7 +425,7 @@ def _cache_payload(payload: Dict[str, Any], original_nonce: str,
 
 @pytest.mark.altx_agdc2_186
 class TestAltxAGDC2_186:
-    """AGDC2-186：20 个按最新客户与官方口径验收的独立节点。"""
+    """AGDC2-186：21 个按最新客户与官方口径验收的独立节点。"""
 
     @pytest.mark.parametrize("case", _STRING_CASES, ids=[case["cid"] for case in _STRING_CASES])
     def test_01_string_image_url(self, api_client, test_logger, case):
@@ -450,6 +456,25 @@ class TestAltxAGDC2_186:
             index for index, message in enumerate(payload["messages"])
             if message.get("content") == "" and message.get("role") in ("assistant", "tool")
         ]
+        assert empty_indices == source["empty_content_indices"]
+        result = _run(
+            api_client, test_logger, registered, payload,
+            preserve_model=True,
+        )
+        failures: List[str] = []
+        if _check_chat_200(result, registered, failures):
+            _check_tool_calls(result, payload, registered, failures)
+        _finish(registered, failures, test_logger)
+
+    def test_03b_openclaw_021_empty_content(self, api_client, test_logger):
+        source = _OPENCLAW_021
+        registered = _case(source, "AGDC2-186 OpenClaw 空 content 官方兼容")
+        payload = source["payload"]
+        empty_indices = [
+            index for index, message in enumerate(payload["messages"])
+            if message.get("content") == "" and message.get("role") in ("assistant", "tool")
+        ]
+        assert len(payload["messages"]) == 171
         assert empty_indices == source["empty_content_indices"]
         result = _run(
             api_client, test_logger, registered, payload,
