@@ -1379,7 +1379,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "xgyj_agdc2_140: XG类测试 - 香港云杰 AGDC2-140 非 TTL 失败用例回放 3 用例（Messages tool_choice=none 禁调用/Chat assistant 前缀严格续写/Chat system.tools 动态 Calculator 应 200；不进 SPECIFIC_TEST）",
+        "xgyj_agdc2_140: XG类测试 - 香港云杰 AGDC2-140 全部断言失败场景回放 10 用例（非 TTL 3 + TTL 7：Messages tool_choice=none 禁调用/Chat assistant 前缀严格续写/Chat system.tools 动态 Calculator 应 200，三协议 TTL 写入回读、非法参数及流式 5m 响应头；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

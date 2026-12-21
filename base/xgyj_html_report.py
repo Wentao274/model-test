@@ -237,11 +237,11 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 + "".join(toc_links) + "</nav>")
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>香港云杰 AGDC2-140 非 TTL 失败用例回放报告</title>
+<title>香港云杰 AGDC2-140 全部断言失败场景回放报告</title>
 <style>{_CSS}</style></head><body><main>
 <div class="layout">{toc_html}
 <div class="content">
-<h1>香港云杰 AGDC2-140 非 TTL 失败用例回放报告</h1>
+<h1>香港云杰 AGDC2-140 全部断言失败场景回放报告</h1>
 <p class="meta">测试时间：{now} ｜ 芯片平台：{_esc(chip_name)} ｜ 模型：
 {_esc(model_name)} ｜ 推理框架：{_esc(engine)} ｜ 接入点：{_esc(base_url)}</p>
 <section id="top"><h2>总体结论</h2>
@@ -251,7 +251,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 <div class="metric"><b class="FAIL">{failed}</b>未通过</div>
 <div class="metric"><b>{overall}</b></div>
 </div>
-<p>本次共包含 {total} 个非 TTL 失败用例回放；其中
+<p>本次共包含 {total} 个全部断言失败场景回放；其中
 {passed} 个通过、{failed} 个未通过。</p>
 </section>
 <section><h2>用例结果总览</h2>
@@ -270,10 +270,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
     passed = sum(1 for r in records if r.get("verdict") == "PASS")
     failed = total - passed
     lines = [
-        "# 香港云杰 AGDC2-140 非 TTL 失败用例回放报告",
+        "# 香港云杰 AGDC2-140 全部断言失败场景回放报告",
         "",
         f"- 测试时间：{now}（北京时间）",
-        "- 测试批次：香港云杰 AGDC2-140 非 TTL 失败用例回放"
+        "- 测试批次：香港云杰 AGDC2-140 全部断言失败场景回放"
         "（tests/test_xgyj_agdc2_140.py）",
         f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}",
         f"- 测试模型：{model_name}",
@@ -282,7 +282,7 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         "",
         "## 总体结论",
         "",
-        f"本次共包含 {total} 个非 TTL 失败用例回放；其中 {passed} 个通过、"
+        f"本次共包含 {total} 个全部断言失败场景回放；其中 {passed} 个通过、"
         f"{failed} 个未通过。",
         "",
         "## 未通过用例",
@@ -369,7 +369,7 @@ def generate_reports(alluredir: str, records_path: str,
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(
         description="香港云杰 AGDC2-140 xgyj 套件 HTML/Markdown 报告生成器"
-                    "（非 TTL 失败用例回放，离线可重生成）")
+                    "（全部断言失败场景回放，离线可重生成）")
     p.add_argument("--alluredir", required=True,
                    help="allure-results 目录")
     p.add_argument("--records", default=None,
