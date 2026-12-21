@@ -167,8 +167,9 @@ _COLD_PREFIX_IDX = {26, 28, 33, 35, 39, 41}
 # 全量请求录制（报告数据源）：每用例一条，内存态；conftest 在会话末
 # 导出 JSON 并生成 HTML/MD 报告（base/shjb_k31_html_report.py）。
 _SHJB_K31_RECORDER: List[Dict[str, Any]] = []
-# 最近一次收发的快照（_send 每次调用更新；录制时快照入记录）
+# 最近一次收发的快照（旧报告兼容）；_EXCHANGES 保存当前用例全部实际请求/响应。
 _LAST_EXCHANGE: Dict[str, Any] = {}
+_EXCHANGES: List[Dict[str, Any]] = []
 
 
 # ---------------------------------------------------------------- 引擎
@@ -183,29 +184,41 @@ def _url(endpoint: str, api_client: ModelAPIClient) -> str:
 
 def _snapshot_exchange(endpoint: str, payload: Dict[str, Any],
                        out: Dict[str, Any]) -> None:
-    """快照最近一次收发（录制时随记录留证）。"""
-    _LAST_EXCHANGE.clear()
-    _LAST_EXCHANGE.update({
+    """逐次保存实际请求与完整响应；旧记录字段仍保留最后一次快照。"""
+    safe_headers = {
+        key: value for key, value in (out.get("headers") or {}).items()
+        if key.lower().startswith("msh-")
+        or key.lower() in ("x-request-id", "content-type")
+    }
+    exchange = {
+        "exchange": len(_EXCHANGES) + 1,
         "endpoint": endpoint,
-        "req_body": payload,
+        "stream": bool(payload.get("stream", False)),
+        "req_body": json.loads(json.dumps(payload, ensure_ascii=False)),
         "resp_body": {
             "status": out.get("status"),
+            "headers": safe_headers,
             "finish": out.get("finish"),
             "block_types": out.get("block_types"),
             "usage": out.get("usage"),
             "content": (out.get("content") or "")[:600],
             "reasoning": (out.get("reasoning") or "")[:300],
+            "tool_calls": out.get("tool_calls"),
             "text_head": (out.get("text") or "")[:400],
             "raw_response": out.get("text") or "",
         },
         "status": out.get("status"),
         "elapsed": round(out.get("elapsed") or 0, 2),
-    })
+    }
+    _EXCHANGES.append(exchange)
+    _LAST_EXCHANGE.clear()
+    _LAST_EXCHANGE.update(exchange)
 
 
 def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
           stream: bool) -> Dict[str, Any]:
-    """发送单请求并聚合：非流式 JSON / chat SSE / anthropic SSE。"""
+    """按当前请求自身的 stream 聚合，混流用例不再统一按用例级标志解析。"""
+    stream = bool(payload.get("stream", stream))
     headers = {"Content-Type": "application/json"}
     if endpoint == "anthropic":
         headers["anthropic-version"] = "2023-06-01"
@@ -463,7 +476,9 @@ def _retry_budget_exhausted(case, payload, r, api_client, test_logger, n):
         f"[{case['slug']} 请求{n}] 思考耗尽原预算 {original_budget}，"
         f"按 4 倍提升为 {new_budget} 后重试一次")
     case["requests"][n - 1] = retry_payload  # 报告记录实际重试请求体
-    retried = _send(api_client, case["endpoint"], retry_payload, case["stream"])
+    retried = _send(
+        api_client, case["endpoint"], retry_payload,
+        bool(retry_payload.get("stream", case["stream"])))
     retried["budget_retry"] = {"from": original_budget, "to": new_budget}
     return retry_payload, retried
 
@@ -480,12 +495,13 @@ def _run_basic(api_client, test_logger, case, extra=None):
     content_optional = case["idx"] in _CONTENT_OPTIONAL_IDX
     for n, payload in enumerate(case["requests"], 1):
         tag = f"{case['slug']} 请求{n}"
+        actual_stream = bool(payload.get("stream", case["stream"]))
         TestLogger.log_request(
             test_logger,
             payload.get("messages") or payload.get("input") or [payload],
             {"endpoint": _url(case["endpoint"], api_client),
-             "stream": case["stream"]})
-        r = _send(api_client, case["endpoint"], payload, case["stream"])
+             "stream": actual_stream})
+        r = _send(api_client, case["endpoint"], payload, actual_stream)
         payload, r = _retry_budget_exhausted(
             case, payload, r, api_client, test_logger, n)
         results.append(r)
@@ -1076,6 +1092,8 @@ def _post_for(case):
 
 
 def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
+    _LAST_EXCHANGE.clear()
+    _EXCHANGES.clear()
     case = _BY_IDX[idx]
     if idx in _SKIP_IDX:
         pytest.skip(
@@ -1116,6 +1134,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, idx: int) -> None:
         "started": started.isoformat(timespec="seconds"),
         "finished": finished.isoformat(timespec="seconds"),
         "req_bodies": case.get("requests") or [],
+        "rounds": list(_EXCHANGES),
         "resp_body": _LAST_EXCHANGE.get("resp_body"),
         "status": _LAST_EXCHANGE.get("status"),
         "elapsed": _LAST_EXCHANGE.get("elapsed"),
