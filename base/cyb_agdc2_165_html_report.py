@@ -29,7 +29,7 @@ _WEIY_TITLE = "AGDC2-141 唯元协议工具与缓存 TTL 问题核验报告"
 _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协议工具调用、缓存写入/回读\n"
                "及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。")
 _CYB165_INTRO = ("本报告按用例完整保留各请求轮次，用于核对参数校验、媒体拒绝、流式\n"
-                 "帧序、结构化工具参数、用量一致性与缓存热读；previous_response_id 不纳入。")
+                 "帧序、三协议结构化输出、用量一致性与流式/非流式缓存热读；previous_response_id 官方400纳入。")
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,

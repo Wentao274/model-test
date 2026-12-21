@@ -9,8 +9,9 @@
 - 3.3 Messages 非流式长前缀复用未命中：与官 key 一致，不添加；
 - 3.4 Chat 多轮长前缀缓存隔离：与官 key 一致，不添加；
 - 1.2 Chat PDF type=file：与官 key 一致，不添加；
-- 4.1 Messages 非法参数：HTML 的 thinking.type=zqx_bogus_thinking 仍需 400，
-  纳入 W02；产品经理另明确 top_p=2 改为 200，新增 W01，二者不混淆；
+- 4.1 Messages 非法参数：原报告要求 thinking.type=zqx_bogus_thinking 返回 400，
+  但 2026-12-21 官方当前实测为 HTTP 200、end_turn、content=OK；W02 按当前
+  官方行为改为预期 200，并校验正常 Messages 结构，top_p=2 的 W01 独立不混淆；
 - 1.3 Chat 不支持的视频 URL：错误码改为 400，按报告 3 发请求纳入 W03-W05；
 - 4.2 Chat 非法参数错误归因：与官 key 一致，不添加；
 - 5.1 Responses previous_response_id：与官 key 一致，不添加；
@@ -23,7 +24,8 @@
   不要求整改，不添加。
 
 W01 使用 Messages 合法基础请求并设置 top_p=2，按产品经理口径仅要求
-HTTP 200；W02 原样保留 HTML 的非法 thinking 请求并要求 400。W03-W05
+HTTP 200；W02 原样保留 HTML 的非法 thinking 请求，按当前官方行为要求
+HTTP 200、stop_reason=end_turn 且正文 OK。W03-W05
 均为 Chat 非流式，不自行扩展 Messages 变体。报告 Base64 被脱敏截断，W03
 改为读取与 HTML 1.3-1 长度及前后缀完全匹配的
 fixtures/videos/Big_Buck_Bunny_360_10s_1MB.mp4 并在运行时编码 Base64；
@@ -40,7 +42,7 @@ import copy
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 import requests
@@ -171,7 +173,8 @@ def _finish(case: Dict[str, Any], failures: List[str], test_logger) -> None:
 def _run_case(api_client: ModelAPIClient, test_logger, cid: str,
               endpoint: str, rule: str, title: str,
               payload: Dict[str, Any], expected_status: int,
-              expect: str) -> None:
+              expect: str, expected_content: Optional[str] = None,
+              expected_stop: Optional[str] = None) -> None:
     global _CURRENT_SCENE, _CURRENT_LOGGER
     case = {"cid": cid, "endpoint": endpoint,
             "path": f"/v1/{'chat/completions' if endpoint == 'chat' else endpoint}",
@@ -185,6 +188,10 @@ def _run_case(api_client: ModelAPIClient, test_logger, cid: str,
     if result["status"] != expected_status:
         failures.append(f"[{cid}] HTTP {result['status']}（应 {expected_status}），"
                         f"响应截400={result['text'][:400]!r}")
+    if expected_content is not None and result.get("content") != expected_content:
+        failures.append(f"[{cid}] 正文={result.get('content')!r}（应 {expected_content!r}）")
+    if expected_stop is not None and result.get("finish") != expected_stop:
+        failures.append(f"[{cid}] stop_reason={result.get('finish')!r}（应 {expected_stop!r}）")
     _finish(case, failures, test_logger)
 
 
@@ -203,15 +210,16 @@ class TestWeiyAGDC2_169:
                    "messages": [{"role": "user", "content": "Reply with exactly: OK"}]},
                   200, "HTTP 200（top_p=2 按产品经理口径接受）")
 
-    def test_02_messages_invalid_thinking_type_rejected(self, api_client,
-                                                        test_logger):
-        """W02：HTML 4.1 非法 thinking.type 应返回 400。"""
+    def test_02_messages_bogus_thinking_type_accepted(self, api_client,
+                                                       test_logger):
+        """W02：当前官方接受 zqx_bogus_thinking，返回 200、end_turn、OK。"""
         _run_case(api_client, test_logger, "W02", "messages", "HTML 4.1 非法 thinking",
-                  "Messages thinking.type=zqx_bogus_thinking 应返回 400",
+                  "Messages thinking.type=zqx_bogus_thinking 按当前官方行为返回 200",
                   {"max_tokens": 2048,
                    "thinking": {"type": "zqx_bogus_thinking", "budget_tokens": 1024},
                    "messages": [{"role": "user", "content": "Reply with exactly: OK"}]},
-                  400, "HTTP 400（HTML 非法 thinking.type 校验）")
+                  200, "HTTP 200（当前官方接受 zqx_bogus_thinking）",
+                  expected_content="OK", expected_stop="end_turn")
 
     def test_03_chat_data_video_url_rejected(self, api_client, test_logger):
         """W03：HTML 1.3-1 data:video/mp4 URL 应返回 400。"""

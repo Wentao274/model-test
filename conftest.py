@@ -1275,7 +1275,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "cyb_agdc2_165: CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 34 用例（previous_response_id 排除；合法 1M 上限、input_audio、独立 usage 帧、结构化工具参数、Messages 用量一致、缓存热读及非门禁观测；专属 HTML+MD，不进 SPECIFIC_TEST）",
+        "cyb_agdc2_165: CYB类测试 - 词元宝工单 AGDC2-165 渠道准入问题复验 35 用例（previous_response_id 官方400纳入；G01=1048577官方200及G02-G04参数契约、input_audio、独立 usage 帧、三协议结构化输出（启用/未启用 json_schema）、Messages 用量一致、流式/非流式缓存热读、F9 SSE响应头/字段及F10键序/块序；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1359,7 +1359,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "weiy_agdc2_169: W169类测试 - 唯元工单 AGDC2-169 参数与媒体 URL 整改核验 5 用例（Messages top_p=2 返回 200、非法 thinking.type 返回 400、Chat 三项视频 URL 返回 400；其余官 key 一致和告知项不添加；专属 HTML+MD，不进 SPECIFIC_TEST）",
+        "weiy_agdc2_169: W169类测试 - 唯元工单 AGDC2-169 参数与媒体 URL 整改核验 5 用例（Messages top_p=2 返回 200、zqx_bogus_thinking 按当前官方行为返回 200+end_turn+OK、Chat 三项视频 URL 返回 400；其余官 key 一致和告知项不添加；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

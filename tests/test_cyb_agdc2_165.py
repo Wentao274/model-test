@@ -1,17 +1,33 @@
-"""词元宝 AGDC2-165 渠道准入问题复验套件（34 用例）。
+"""词元宝 AGDC2-165 渠道准入问题复验套件（35 用例）。
 
 来源：ones工单/词元宝/AGDC2-165/kimi-k3.1-pro整改交接单.html。报告共 35 发，
-F7-1 Responses previous_response_id 按产品经理“与官 key 一致、不修改”排除；
-其余 34 个请求场景全部覆盖。
+F7-1 Responses previous_response_id 按官方 400 纳入，W45 首轮获取真实响应 id、次轮串联验证；
+原始 35 发场景均建立验收口径；
+F4 另派生 5 发启用 json_schema 请求。
 
-特别口径：G01 的 max_tokens/max_completion_tokens=1048576 是合法上限，按报告
-更正要求验证 HTTP 200，不误判为非法值。F9（响应头/字段告知）和 F10（流式
-键序/块序观察）仅记录完整报文，不将告知/观察升级为发布门禁。
+特别口径：G01 原始 1048576 按用户要求统一替换为 1048577，官方当前仍返回
+HTTP 200 + stop，不再按历史整改建议硬断言 400。F9/F10 均按当前官方样本硬断言；
+F9 对齐三协议 SSE 响应头与字段，F10 对齐顶层键序、usage 键序与 chunk 块序。
 
-场景映射：F1 参数校验 12、F2 Responses input_audio 4、F3 Chat 独立 usage
-帧 2、F9 响应头观测 1、F10 三协议流式观测 3、F4 结构化工具参数 5、
-F8 Messages JSON 合法性 1、F5 message_start/message_delta 用量一致 2、
-F6 冷写热读 3、F7-2 非法 thinking 1。报告长前缀以同语义唯一前缀重建，
+场景映射：F1 参数校验 4（G01-G04 共 12 发；G05 按用户确认不补充）、F2 Responses input_audio 4、F3 Chat 独立 usage
+帧 1（两个原始请求仅 OK1/OK2 不同，测试点相同）、F9 三协议 SSE 响应头/字段 3、F10 三协议键序/块序 3、F4 三协议结构化输出 10（原始 5 + 启用 json_schema 5）、
+F8 Messages JSON 合法性 1、F5 message_start/message_delta 用量一致 1（冷/热两轮）、
+F6 三协议流式冷写热读 3、非流式冷写热读 3（W35-W37）、F7 参数契约 2（Responses previous_response_id 400、Messages 非法 thinking 200/end_turn/OK）。
+F5 W29 内部共用每次运行唯一长前缀，顺序执行 Messages 冷发/热发两轮；
+不硬编码客户实测 token 数，仅验证两事件输入及缓存字段一致和动态冷写/热读语义。
+F6 唯一预期是三协议在流式/非流式下同前缀热读均稳定命中；六组前缀按协议、模式和用例 ID 隔离，
+每组仅一次冷写、一次热发，第二次未命中即失败，不做第三次请求；Responses store=false 语义保留。
+2026-12-21 官方全量实测同步修正历史预期：G01 改为 1048577 后仍为 200+stop，
+G02 悬空引用为 400+invalid_request_error，G03 空 tool content 为 200+length、G04 思考参数为 200；
+F4 按报告原始请求及官方 kimi-k3.1-pro 复测，未启用/启用 json_schema
+各 5 发均为 200 且无新工具调用，启用组正文仅含 answer 字符串字段；
+F3 两个官方样本均为末尾独立 choices=[] usage 帧后接 [DONE]；F3-2 的 cached_tokens
+差异属于缓存状态，不改变测试点，故保留 W17 单用例并允许该字段按状态出现；
+F9 官方当前三协议 Content-Type 均为 text/event-stream（无 charset）；Chat 有空 reasoning
+终止符，Responses 回显 prompt_cache_key，Chat/Responses usage 无 template_cached_tokens/ttl_5m_tokens；
+F10 三协议顶层键序、usage 键集/顺序和 chunk 块序列以 2026-12-21 官方样本为基线；
+F6-2 Responses store=false 第二次命中且 cache_write_tokens=0（首次冷写>0）。
+报告长前缀以同语义唯一前缀重建，
 保留稳定复用与流式字段语义；WAV 由标准库内存生成，不落临时文件。
 
 报告：全轮次 recorder 保存请求、响应摘要、完整原始 JSON/SSE、HTTP 和耗时，
@@ -27,7 +43,7 @@ import math
 import struct
 import time
 import wave
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 import requests
@@ -101,7 +117,7 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
         resp = api_client.session.post(
             url, json=payload, headers=headers,
             timeout=api_client.timeout, stream=stream)
-        text = resp.text or ""
+        text = resp.content.decode("utf-8", errors="replace") if resp.content else ""
         status = resp.status_code
         response_headers = dict(resp.headers)
     except requests.RequestException as exc:
@@ -127,6 +143,7 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
         data = None
     if isinstance(data, dict):
         out["json"] = data
+        out["error"] = data.get("error")
         out["usage"] = data.get("usage") or {}
         out["finish"] = data.get("stop_reason") or data.get("status")
         if case["endpoint"] == "chat":
@@ -265,7 +282,11 @@ def _finish(case: Dict[str, Any], failures: List[str], test_logger) -> None:
 
 
 def _run(api_client: ModelAPIClient, test_logger, case: Dict[str, Any],
-         payload: Dict[str, Any], expected_status: int) -> None:
+         payload: Dict[str, Any], expected_status: int,
+         expected_content: Optional[str] = None,
+         expected_stop: Optional[str] = None,
+         expected_error_type: Optional[str] = None,
+         expect_no_tool_calls: bool = False) -> None:
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = f"{case['cid']} {case['title']}"
     _CURRENT_LOGGER = test_logger
@@ -275,6 +296,20 @@ def _run(api_client: ModelAPIClient, test_logger, case: Dict[str, Any],
     failures = [] if result["status"] == expected_status else [
         f"[{case['cid']}] HTTP {result['status']}（应 {expected_status}），"
         f"响应截400={result['text'][:400]!r}"]
+    if expected_content is not None and result.get("content") != expected_content:
+        failures.append(
+            f"[{case['cid']}] 正文={result.get('content')!r}（应 {expected_content!r}）")
+    if expected_stop is not None and result.get("finish") != expected_stop:
+        failures.append(
+            f"[{case['cid']}] stop_reason={result.get('finish')!r}（应 {expected_stop!r}）")
+    if expected_error_type is not None:
+        error = result.get("error")
+        if not isinstance(error, dict) or error.get("type") != expected_error_type:
+            failures.append(
+                f"[{case['cid']}] error.type={error!r}（应 {expected_error_type!r}）")
+    if expect_no_tool_calls and result.get("function_calls"):
+        failures.append(
+            f"[{case['cid']}] 官方当前未发起工具调用，实际工具调用={result['function_calls']!r}")
     _finish(case, failures, test_logger)
 
 
@@ -288,12 +323,72 @@ def _chat_base(api_client: ModelAPIClient, prompt: str = "hi") -> Dict[str, Any]
 
 def _responses_base(api_client: ModelAPIClient) -> Dict[str, Any]:
     return {"model": api_client.model_name, "max_output_tokens": 2048,
-            "input": "Reply with exactly: OK"}
+            "input": [{"role": "user", "content": "Reply with exactly: OK"}]}
+
+
+def _f7_previous_response_payload(api_client: ModelAPIClient,
+                                  previous_response_id: Optional[str] = None) -> Dict[str, Any]:
+    payload = {"model": api_client.model_name, "max_output_tokens": 1024,
+               "input": "Reply with exactly: OK"}
+    if previous_response_id is not None:
+        payload["previous_response_id"] = previous_response_id
+    return payload
 
 
 def _messages_base(api_client: ModelAPIClient, prompt: str = "Reply with exactly: OK") -> Dict[str, Any]:
     return {"model": api_client.model_name, "max_tokens": 2048,
             "messages": [{"role": "user", "content": prompt}]}
+
+
+def _f1_payloads(api_client: ModelAPIClient) -> Dict[str, List[Tuple[str, Dict[str, Any]]]]:
+    g01_second = dict(_chat_base(api_client), max_completion_tokens=1048577)
+    g01_second.pop("max_tokens", None)
+    g01_fourth = dict(_chat_base(api_client), max_completion_tokens=1048577,
+                      stream=True, stream_options={"include_usage": True})
+    g01_fourth.pop("max_tokens", None)
+    g02_tool = {"type": "function", "function": {
+        "name": "set_cookies", "description": "Set browser cookies",
+        "parameters": {"type": "object", "properties": {"cookies": {"type": "array", "items": {
+            "$ref": "#/$defs/SetCookieParam"}}}, "required": ["cookies"]}}}
+    g03_messages = [
+        {"role": "user", "content": "What time is it?"},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call_empty_check_1", "type": "function",
+            "function": {"name": "get_time", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call_empty_check_1", "content": ""},
+    ]
+    g03_tools = [{"type": "function", "function": {
+        "name": "get_time", "description": "Get current time",
+        "parameters": {"type": "object", "properties": {}}}}]
+    return {
+        "G01": [
+            ("F1-1", dict(_chat_base(api_client), max_tokens=1048577)),
+            ("F1-2", g01_second),
+            ("F1-3", dict(_chat_base(api_client), max_tokens=1048577,
+                          stream=True, stream_options={"include_usage": True})),
+            ("F1-4", g01_fourth),
+        ],
+        "G02": [
+            ("F1-5", dict(_chat_base(api_client, "check cookie"), tools=[g02_tool])),
+            ("F1-6", dict(_chat_base(api_client, "check cookie"), tools=[g02_tool],
+                          stream=True, stream_options={"include_usage": True})),
+        ],
+        "G03": [
+            ("F1-7", dict(_chat_base(api_client), max_tokens=64, stream=False,
+                          tools=g03_tools, messages=copy.deepcopy(g03_messages))),
+            ("F1-8", dict(_chat_base(api_client), max_tokens=64, stream=True,
+                          stream_options={"include_usage": True}, tools=g03_tools,
+                          messages=copy.deepcopy(g03_messages))),
+        ],
+        "G04": [
+            ("F1-9", dict(_chat_base(api_client, "1+1=?"), reasoning_effort="medium")),
+            ("F1-10", dict(_chat_base(api_client, "1+1=?"), thinking={"type": "disabled"})),
+            ("F1-11", dict(_chat_base(api_client, "1+1=?"), reasoning_effort="medium",
+                           stream=True, stream_options={"include_usage": True})),
+            ("F1-12", dict(_chat_base(api_client, "1+1=?"), thinking={"type": "disabled"},
+                           stream=True, stream_options={"include_usage": True})),
+        ],
+    }
 
 
 def _audio_payload(api_client: ModelAPIClient, valid: bool, stream: bool) -> Dict[str, Any]:
@@ -363,14 +458,14 @@ def _structured_payloads(api_client: ModelAPIClient) -> List[Dict[str, Any]]:
                       {"type": "function_call_output", "call_id": "fc_1", "output": '{"temp_c":23}'}],
             "tools": [tool_responses], "tool_choice": "auto"})),
         ("chat", dict(_chat_base(api_client, "你好，今天过得怎么样？"),
-                      tools=[tool_chat], tool_choice="auto")),
+                      max_tokens=2048, tools=[tool_chat], tool_choice="auto")),
         ("messages", dict(_messages_base(api_client, "你好，今天过得怎么样？"),
                           tools=[tool_messages], tool_choice={"type": "auto"})),
         ("responses", dict(_responses_base(api_client), **{
             "input": [{"role": "user", "content": "你好，今天过得怎么样？"}],
             "tools": [tool_responses], "tool_choice": "auto"})),
         ("chat", dict(_chat_base(api_client, "杭州现在多少度？请用工具查。"),
-                      tools=[tool_chat],
+                      max_tokens=2048, tools=[tool_chat],
                       messages=[{"role": "user", "content": "杭州现在多少度？请用工具查。"},
                                 {"role": "assistant", "content": None, "tool_calls": [
                                     {"id": "dup_1", "type": "function", "function": {
@@ -387,100 +482,236 @@ def _structured_payloads(api_client: ModelAPIClient) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------- 专用断言
 
 
-def _run_usage_frame(api_client: ModelAPIClient, test_logger, cid: str,
-                     prompt: str) -> None:
-    case = _case(cid, "chat", "F3 独立 usage 帧", "末尾必须有 choices=[] 的独立 usage 帧",
-                 "HTTP 200；[DONE] 前最后一条数据帧 choices=[] 且 usage 为完整对象")
+def _run_f1_group(api_client: ModelAPIClient, test_logger, cid: str,
+                  group: str, expected_status: int,
+                  finishes: Tuple[str, ...] = (),
+                  error_type: Optional[str] = None,
+                  expect_no_tool_calls: bool = False) -> None:
+    titles = {"G01": "输出预算 1048577", "G02": "悬空 Schema 引用",
+              "G03": "空 tool 消息", "G04": "非法思考参数"}
+    case = _case(cid, "chat", f"F1/{group} 参数契约", titles[group],
+                 f"按 2026-12-21 官方 kimi-k3.1-pro 实测：HTTP {expected_status}；"
+                 f"finish 集合={finishes or '不断言'}；error.type={error_type or '不断言'}")
     global _CURRENT_SCENE, _CURRENT_LOGGER
-    _CURRENT_SCENE = cid
     _CURRENT_LOGGER = test_logger
-    result = _post(api_client, case, _session_payload(api_client, "chat", "probe-chat_stream-774c8b2120ac", prompt), True)
     failures: List[str] = []
-    if result["status"] != 200:
-        failures.append(f"[{cid}] HTTP {result['status']}（应 200）")
-    frames = result.get("frames") or []
-    if not frames or frames[-1].get("event") != "done":
-        failures.append(f"[{cid}] 未收到 [DONE]")
-    json_frames = [frame for frame in frames if isinstance(frame.get("data"), dict)]
-    if not json_frames:
-        failures.append(f"[{cid}] 没有可解析的 SSE JSON 帧")
-    else:
-        last = json_frames[-1]["data"]
-        if last.get("choices") != [] or not isinstance(last.get("usage"), dict):
-            failures.append(f"[{cid}] 最后一帧不是独立 choices=[] usage 帧：{last!r}")
+    for fid, payload in _f1_payloads(api_client)[group]:
+        _CURRENT_SCENE = f"{cid} {fid}"
+        result = _post(api_client, case, payload, bool(payload.get("stream") is True))
+        if result["status"] != expected_status:
+            failures.append(f"[{cid} {fid}] HTTP {result['status']}（应 {expected_status}），"
+                            f"响应截400={result.get('text', '')[:400]!r}")
+        if expected_status == 200 and not result.get("done"):
+            failures.append(f"[{cid} {fid}] 响应未完整结束")
+        if finishes and result.get("finish") not in finishes:
+            failures.append(f"[{cid} {fid}] finish={result.get('finish')!r}（允许值={finishes!r}）")
+        if error_type is not None:
+            error = result.get("error")
+            if not isinstance(error, dict) or error.get("type") != error_type:
+                failures.append(f"[{cid} {fid}] error.type={error!r}（应 {error_type}）")
+        if expect_no_tool_calls and result.get("function_calls"):
+            failures.append(f"[{cid} {fid}] 不应调用工具，实际={result['function_calls']!r}")
     _finish(case, failures, test_logger)
 
 
-def _run_structured(api_client: ModelAPIClient, test_logger, cid: str,
-                    endpoint: str, payload: Dict[str, Any]) -> None:
-    case = _case(cid, endpoint, "F4 结构化工具参数", "工具调用 arguments 必须为合法 JSON",
-                 "HTTP 200；get_weather 调用 arguments 为合法 JSON 对象且 loc/unit 有效")
+def _f3_usage_frame_failures(frames: List[Dict[str, Any]]) -> List[str]:
+    failures: List[str] = []
+    if not frames or frames[-1].get("event") != "done":
+        failures.append("最后一帧不是 data: [DONE]")
+    json_frames = [frame for frame in frames if isinstance(frame.get("data"), dict)]
+    if not json_frames:
+        return failures + ["没有可解析的 SSE JSON 帧"]
+    last = json_frames[-1]["data"]
+    usage = last.get("usage")
+    if last.get("choices") != [] or not isinstance(usage, dict):
+        failures.append(f"[DONE] 前最后一个 JSON 数据帧不是 choices=[] + usage：{last!r}")
+        return failures
+    independent = [frame["data"] for frame in json_frames
+                   if frame["data"].get("choices") == [] and isinstance(frame["data"].get("usage"), dict)]
+    if len(independent) != 1:
+        failures.append(f"独立 choices=[] usage 帧应恰好 1 个，实际={len(independent)}")
+
+    core_keys = ["prompt_tokens", "completion_tokens", "total_tokens",
+                 "completion_tokens_details", "prompt_tokens_details"]
+    actual_core = [key for key in usage if key in core_keys]
+    if actual_core != core_keys:
+        failures.append(f"usage 核心键缺失或顺序错误：{actual_core!r} != {core_keys!r}")
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = usage.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            failures.append(f"usage.{key} 应为非负整数，实际={value!r}")
+    prompt = usage.get("prompt_tokens")
+    completion = usage.get("completion_tokens")
+    total = usage.get("total_tokens")
+    if all(isinstance(value, int) and not isinstance(value, bool)
+           for value in (prompt, completion, total)) and total != prompt + completion:
+        failures.append(f"total_tokens 应等于 prompt+completion，实际={prompt}+{completion}!={total}")
+    if "cached_tokens" in usage and (
+            not isinstance(usage["cached_tokens"], int) or isinstance(usage["cached_tokens"], bool)
+            or usage["cached_tokens"] < 0):
+        failures.append(f"usage.cached_tokens 应为非负整数，实际={usage['cached_tokens']!r}")
+
+    completion_details = usage.get("completion_tokens_details")
+    if not isinstance(completion_details, dict) or list(completion_details) != ["reasoning_tokens"]:
+        failures.append(f"completion_tokens_details 键集/顺序错误：{completion_details!r}")
+    else:
+        reasoning = completion_details["reasoning_tokens"]
+        if not isinstance(reasoning, int) or isinstance(reasoning, bool) or reasoning < 0:
+            failures.append(f"reasoning_tokens 应为非负整数，实际={reasoning!r}")
+    prompt_details = usage.get("prompt_tokens_details")
+    if not isinstance(prompt_details, dict) or "cache_write_tokens" not in prompt_details:
+        failures.append(f"prompt_tokens_details 缺 cache_write_tokens：{prompt_details!r}")
+    else:
+        for key in ("cache_write_tokens", "cached_tokens"):
+            if key not in prompt_details:
+                continue
+            value = prompt_details[key]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                failures.append(f"prompt_tokens_details.{key} 应为非负整数，实际={value!r}")
+    return failures
+
+
+def _run_usage_frame(api_client: ModelAPIClient, test_logger, cid: str) -> None:
+    case = _case(cid, "chat", "F3 独立 usage 帧", "末尾必须有 choices=[] 的独立完整 usage 帧",
+                 "HTTP 200；[DONE] 前最后一个 JSON 数据帧为 choices=[] + 完整 usage；"
+                 "核心键有序、数值自洽，cached_tokens 按官方缓存状态可选")
     global _CURRENT_SCENE, _CURRENT_LOGGER
     _CURRENT_SCENE = cid
     _CURRENT_LOGGER = test_logger
-    result = _post(api_client, case, payload, bool(payload.get("stream") is True))
+    result = _post(api_client, case, _f9_payload(api_client, "chat"), True)
+    failures = [] if result["status"] == 200 else [f"[{cid}] HTTP {result['status']}（应 200）"]
+    failures.extend(_f3_usage_frame_failures(result.get("frames") or []))
+    _finish(case, failures, test_logger)
+
+
+def _with_structured_format(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """仅在原始请求上增加官方协议对应的 json_schema 配置。"""
+    payload = copy.deepcopy(payload)
+    schema = {"type": "object", "properties": {"answer": {"type": "string"}},
+              "required": ["answer"], "additionalProperties": False}
+    if endpoint == "responses":
+        payload["text"] = {"format": {"type": "json_schema", "name": "structured_answer",
+                                      "schema": schema, "strict": True}}
+    elif endpoint == "messages":
+        payload["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+    else:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "structured_answer", "schema": schema, "strict": True},
+        }
+    return payload
+
+
+def _run_structured(api_client: ModelAPIClient, test_logger, cid: str,
+                    fid: str, endpoint: str, payload: Dict[str, Any],
+                    enabled: bool) -> None:
+    mode = "启用 json_schema" if enabled else "未启用结构化约束"
+    expect = ("HTTP 200、正文非空、无新工具调用；未启用结构化约束，不要求正文为 JSON"
+              if not enabled else
+              "HTTP 200、无新工具调用；正文为仅含 answer 字符串字段且符合 Schema 的 JSON Object")
+    case = _case(cid, endpoint, "F4 三协议结构化输出", f"{fid} {mode}", expect)
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = f"{cid} {fid} {mode}"
+    _CURRENT_LOGGER = test_logger
+    request = _with_structured_format(endpoint, payload) if enabled else copy.deepcopy(payload)
+    request["model"] = api_client.model_name
+    result = _post(api_client, case, request, bool(request.get("stream") is True))
     failures: List[str] = []
     if result["status"] != 200:
         failures.append(f"[{cid}] HTTP {result['status']}（应 200）")
+    content = result.get("content") or ""
+    if not content.strip():
+        failures.append(f"[{cid}] 正文为空")
     calls = result.get("function_calls") or []
-    if not calls:
-        failures.append(f"[{cid}] 未收到 get_weather 工具调用")
-    for call in calls:
-        if call.get("name") != "get_weather":
-            failures.append(f"[{cid}] 工具名错误：{call.get('name')!r}")
-        raw_args = call.get("arguments") or call.get("input")
+    if calls:
+        failures.append(f"[{cid}] 官方当前场景无新工具调用，实际={calls!r}")
+    if enabled and content.strip():
         try:
-            args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            document = json.loads(content)
         except (TypeError, ValueError) as exc:
-            failures.append(f"[{cid}] arguments 非合法 JSON：{exc}")
-            continue
-        if not isinstance(args, dict) or not isinstance(args.get("loc"), str) or args.get("unit") not in ("c", "f"):
-            failures.append(f"[{cid}] arguments 缺 loc 或 unit 非法：{args!r}")
+            failures.append(f"[{cid}] 启用 json_schema 后正文非合法 JSON：{exc}")
+        else:
+            if not isinstance(document, dict) or set(document) != {"answer"}:
+                failures.append(f"[{cid}] JSON 必须仅含 answer 字段，实际={document!r}")
+            elif not isinstance(document["answer"], str):
+                failures.append(f"[{cid}] answer 必须为字符串，实际={document['answer']!r}")
     _finish(case, failures, test_logger)
 
 
 def _run_message_usage_consistency(api_client: ModelAPIClient, test_logger,
-                                   cid: str, prompt: str) -> None:
+                                   cid: str, cold_prompt: str,
+                                   hot_prompt: str) -> None:
     case = _case(cid, "messages", "F5 message_start/message_delta 用量一致",
-                 "message_start 与 message_delta 的输入及缓存用量必须一致",
-                 "input_tokens、cache_creation_input_tokens、cache_read_input_tokens 与 cache_creation 分档字段全一致")
+                 "Messages 流式冷/热发的输入及缓存用量必须一致",
+                 "仅两发：冷发 cache_creation>0/cache_read=0；热发 cache_read>0/cache_creation=0；"
+                 "每轮 HTTP 200、message_start/message_delta 输入及缓存字段全一致并收到 message_stop")
     global _CURRENT_SCENE, _CURRENT_LOGGER
-    _CURRENT_SCENE = cid
     _CURRENT_LOGGER = test_logger
-    result = _post(api_client, case, _session_payload(api_client, "messages", f"session-{cid.lower()}", prompt), True)
-    start = result.get("message_start_usage") or {}
-    delta = result.get("message_delta_usage") or {}
+    session_tag = f"session-f5-{time.time_ns()}"
     failures: List[str] = []
-    if result["status"] != 200:
-        failures.append(f"[{cid}] HTTP {result['status']}（应 200）")
-    if not start or not delta:
-        failures.append(f"[{cid}] 缺少 message_start/message_delta usage：{start!r} / {delta!r}")
-    else:
-        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation"):
-            if start.get(key) != delta.get(key):
-                failures.append(f"[{cid}] {key} 不一致：{start.get(key)!r} != {delta.get(key)!r}")
-    if not result.get("done"):
-        failures.append(f"[{cid}] 未收到 message_stop")
+    rounds = (("冷发", cold_prompt, False), ("热发", hot_prompt, True))
+    for phase, prompt, hot in rounds:
+        _CURRENT_SCENE = f"{cid} {phase}"
+        payload = _session_payload(api_client, "messages", session_tag, prompt)
+        result = _post(api_client, case, payload, True)
+        start = result.get("message_start_usage") or {}
+        delta = result.get("message_delta_usage") or {}
+        label = f"[{cid} {phase}]"
+        if result["status"] != 200:
+            failures.append(f"{label} HTTP {result['status']}（应 200）")
+        if not start or not delta:
+            failures.append(f"{label} 缺少 message_start/message_delta usage：{start!r} / {delta!r}")
+        else:
+            for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation"):
+                if start.get(key) != delta.get(key):
+                    failures.append(f"{label} {key} 不一致：{start.get(key)!r} != {delta.get(key)!r}")
+            created = delta.get("cache_creation_input_tokens")
+            read = delta.get("cache_read_input_tokens")
+            if hot:
+                if not isinstance(read, int) or isinstance(read, bool) or read <= 0:
+                    failures.append(f"{label} cache_read_input_tokens 应>0，实际={read!r}")
+                if not isinstance(created, int) or isinstance(created, bool) or created != 0:
+                    failures.append(f"{label} cache_creation_input_tokens 应=0，实际={created!r}")
+            else:
+                if not isinstance(created, int) or isinstance(created, bool) or created <= 0:
+                    failures.append(f"{label} cache_creation_input_tokens 应>0，实际={created!r}")
+                if not isinstance(read, int) or isinstance(read, bool) or read != 0:
+                    failures.append(f"{label} cache_read_input_tokens 应=0，实际={read!r}")
+        if not result.get("done"):
+            failures.append(f"{label} 未收到 message_stop")
     _finish(case, failures, test_logger)
 
 
 def _run_cache_case(api_client: ModelAPIClient, test_logger, cid: str,
-                    endpoint: str, prompt: str) -> None:
-    case = _case(cid, endpoint, "F6 冷写热读", "同前缀冷写后紧接热读应命中",
-                 "首次写入>0；紧接同请求热读 cached/read tokens>0，且 HTTP 200/SSE 完整")
+                    endpoint: str, prompt: str,
+                    store: Optional[bool] = None,
+                    stream: bool = True) -> None:
+    mode = "流式" if stream else "非流式"
+    case = _case(cid, endpoint, "F6 冷写热读",
+                 f"{mode}同前缀冷写后紧接热读应稳定命中",
+                 "仅两发：首次冷写>0；第二次同前缀热读 cached/read tokens>0；HTTP 200 且响应完整")
     global _CURRENT_SCENE, _CURRENT_LOGGER
-    payload = _session_payload(api_client, endpoint, f"cache-{cid.lower()}", prompt)
+    mode_key = "stream" if stream else "nonstream"
+    # 每次运行、每个协议/流式模式组合均使用全新前缀，保证首发为冷写。
+    prefix = f"cache-{endpoint}-{mode_key}-{cid.lower()}-{time.time_ns()}"
+    payload = _session_payload(api_client, endpoint, prefix, prompt)
+    if store is not None:
+        payload["store"] = store
+    if not stream:
+        payload.pop("stream", None)
+        payload.pop("stream_options", None)
     _CURRENT_SCENE = f"{cid} 冷写"
     _CURRENT_LOGGER = test_logger
-    first = _post(api_client, case, payload, True)
+    first = _post(api_client, case, payload, stream)
     _CURRENT_SCENE = f"{cid} 紧接热读"
-    second = _post(api_client, case, copy.deepcopy(payload), True)
+    second = _post(api_client, case, copy.deepcopy(payload), stream)
     failures: List[str] = []
     for label, result in (("冷写", first), ("热读", second)):
         if result["status"] != 200:
             failures.append(f"[{cid} {label}] HTTP {result['status']}（应 200）")
         if not result.get("done"):
-            failures.append(f"[{cid} {label}] SSE 未完整结束")
+            completion = "SSE 未完整结束" if stream else "非流式响应未完整结束"
+            failures.append(f"[{cid} {label}] {completion}")
     if endpoint == "messages":
         write = (first.get("usage") or {}).get("cache_creation_input_tokens")
         hit = (second.get("usage") or {}).get("cache_read_input_tokens")
@@ -517,17 +748,343 @@ def _run_valid_messages_json(api_client: ModelAPIClient, test_logger) -> None:
     _finish(case, failures, test_logger)
 
 
-def _run_observation(api_client: ModelAPIClient, test_logger, cid: str,
-                     endpoint: str, payload: Dict[str, Any], title: str) -> None:
+_F9_CACHE_KEY = "probe-chat_stream-774c8b2120ac"
+
+
+def _f9_payload(api_client: ModelAPIClient, endpoint: str) -> Dict[str, Any]:
+    payload = _session_payload(
+        api_client, endpoint, "SESSION-774c8b2120ac",
+        "Reply with the single token OK1 only. Do not add punctuation or explanation.")
+    if endpoint in ("chat", "responses"):
+        payload["prompt_cache_key"] = _F9_CACHE_KEY
+    return payload
+
+
+def _f9_forbidden_fields(value: Any, path: str = "usage") -> List[str]:
+    found: List[str] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = f"{path}.{key}"
+            if key in ("template_cached_tokens", "ttl_5m_tokens"):
+                found.append(child_path)
+            found.extend(_f9_forbidden_fields(child, child_path))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            found.extend(_f9_forbidden_fields(child, f"{path}[{index}]"))
+    return found
+
+
+def _f9_failures(endpoint: str, result: Dict[str, Any]) -> List[str]:
+    failures: List[str] = []
+    headers = result.get("headers") or {}
+    content_type = next((value for key, value in headers.items()
+                         if key.lower() == "content-type"), None)
+    if content_type != "text/event-stream":
+        failures.append(f"Content-Type={content_type!r}，官方当前为 'text/event-stream'（无 charset）")
+    frames = result.get("frames") or []
+    if endpoint == "chat":
+        terminators: List[int] = []
+        reasoning_indexes: List[int] = []
+        content_indexes: List[int] = []
+        usages = []
+        for index, frame in enumerate(frames):
+            data = frame.get("data")
+            if not isinstance(data, dict):
+                continue
+            choices = data.get("choices") or []
+            if not choices:
+                if isinstance(data.get("usage"), dict):
+                    usages.append(("独立 usage 帧", data.get("usage")))
+                continue
+            choice = choices[0]
+            delta = choice.get("delta") or {}
+            if delta.get("reasoning_content"):
+                reasoning_indexes.append(index)
+            if "reasoning_content" in delta and delta["reasoning_content"] == "":
+                terminators.append(index)
+            if delta.get("content"):
+                content_indexes.append(index)
+            if choice.get("finish_reason") is not None:
+                usages.append(("finish choices[0].usage", choice.get("usage")))
+        if len(terminators) != 1:
+            failures.append(f"空 reasoning_content 终止符应恰好 1 个，实际位置={terminators}")
+        elif not reasoning_indexes or not content_indexes or not (
+                reasoning_indexes[-1] < terminators[0] < content_indexes[0]):
+            failures.append(f"空 reasoning_content 终止符位置错误：reasoning={reasoning_indexes}，"
+                            f"terminator={terminators}，content={content_indexes}")
+        if len(usages) != 2:
+            failures.append(f"Chat 应有 finish 与独立帧两处 usage，实际={len(usages)} 处")
+        for label, usage in usages:
+            if not isinstance(usage, dict):
+                failures.append(f"Chat {label} 缺少 usage 对象")
+                continue
+            forbidden = _f9_forbidden_fields(usage)
+            if forbidden:
+                failures.append(f"Chat {label} 含官方当前不存在的扩展字段：{forbidden}")
+    elif endpoint == "responses":
+        expected_events = ["response.created", "response.in_progress", "response.completed"]
+        echo_events = []
+        completed_usage = None
+        for frame in frames:
+            data = frame.get("data")
+            if not isinstance(data, dict):
+                continue
+            response = data.get("response")
+            if isinstance(response, dict):
+                event = frame.get("event") or data.get("type")
+                echo_events.append(event)
+                if response.get("prompt_cache_key") != _F9_CACHE_KEY:
+                    failures.append(f"{event} prompt_cache_key 回显错误：{response.get('prompt_cache_key')!r}")
+            if (frame.get("event") or data.get("type")) == "response.completed":
+                completed_usage = response.get("usage") if isinstance(response, dict) else None
+        if echo_events != expected_events:
+            failures.append(f"Responses 含 response 对象的事件序列错误：{echo_events!r} != {expected_events!r}")
+        if not isinstance(completed_usage, dict):
+            failures.append("Responses response.completed 缺少 usage")
+        else:
+            forbidden = _f9_forbidden_fields(completed_usage)
+            if forbidden:
+                failures.append(f"Responses usage 含官方当前不存在的扩展字段：{forbidden}")
+    return failures
+
+
+def _run_f9(api_client: ModelAPIClient, test_logger, cid: str, endpoint: str) -> None:
+    case = _case(cid, endpoint, "F9 三协议 SSE 响应头与字段",
+                 "SSE 响应头及协议特定回显/终止符与官方当前行为一致",
+                 "Content-Type 精确为 text/event-stream（无 charset）；Chat 空 reasoning 终止符位置正确；"
+                 "Responses 回显 prompt_cache_key；Chat/Responses usage 无 template_cached_tokens/ttl_5m_tokens")
     global _CURRENT_SCENE, _CURRENT_LOGGER
-    case = _case(cid, endpoint, "告知/观察（非门禁）", title,
-                 "仅记录完整响应、响应头、键序与块序，不预设状态码，不作为发布门禁")
     _CURRENT_SCENE = cid
     _CURRENT_LOGGER = test_logger
-    payload = copy.deepcopy(payload)
-    payload["model"] = api_client.model_name
-    result = _post(api_client, case, payload, bool(payload.get("stream") is True))
-    failures = [] if result["status"] is not None else [f"[{cid}] 未获得可观测响应"]
+    result = _post(api_client, case, _f9_payload(api_client, endpoint), True)
+    failures = [] if result["status"] == 200 else [f"[{cid}] HTTP {result['status']}（应 200）"]
+    if not result.get("done"):
+        failures.append(f"[{cid}] 流式响应未完整结束")
+    failures.extend(_f9_failures(endpoint, result))
+    _finish(case, failures, test_logger)
+
+
+def _f10_normalized_shapes(endpoint: str, frames: List[Dict[str, Any]]):
+    normalized = []
+    block_types: Dict[Any, str] = {}
+    for frame in frames:
+        data = frame.get("data")
+        event = frame.get("event") or (data.get("type") if isinstance(data, dict) else "")
+        if endpoint == "chat":
+            if event == "done":
+                shape = "done"
+            elif not isinstance(data, dict):
+                shape = "invalid"
+            else:
+                choices = data.get("choices") or []
+                if not choices:
+                    shape = "usage_empty_choices" if isinstance(data.get("usage"), dict) else "empty_choices"
+                else:
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    if choice.get("finish_reason") is not None:
+                        shape = "finish"
+                    elif delta.get("role"):
+                        shape = "role"
+                    elif "reasoning_content" in delta:
+                        shape = "reasoning" if delta["reasoning_content"] else "reasoning_end"
+                    elif "content" in delta:
+                        shape = "content" if delta["content"] else "content_empty"
+                    else:
+                        shape = "empty"
+        elif endpoint == "messages":
+            if not isinstance(data, dict):
+                shape = "invalid"
+            elif event == "content_block_start":
+                index = data.get("index")
+                block_type = (data.get("content_block") or {}).get("type") or "unknown"
+                block_types[index] = block_type
+                shape = f"{block_type}_start"
+            elif event == "content_block_stop":
+                block_type = block_types.get(data.get("index"), "unknown")
+                shape = f"{block_type}_stop"
+            elif event == "content_block_delta":
+                shape = (data.get("delta") or {}).get("type") or "unknown_delta"
+            else:
+                shape = event or "unknown"
+        else:
+            shape = event or "unknown"
+        normalized.append((shape, frame))
+    return normalized
+
+
+def _f10_check_usage(failures: List[str], label: str, usage: Any,
+                     keys: List[str], nested: Dict[str, List[str]]) -> None:
+    if not isinstance(usage, dict):
+        failures.append(f"{label} 缺少 usage 对象：{usage!r}")
+        return
+    if list(usage) != keys:
+        failures.append(f"{label} usage 键集/顺序不符：{list(usage)!r} != {keys!r}")
+    for key, expected in nested.items():
+        value = usage.get(key)
+        if not isinstance(value, dict) or list(value) != expected:
+            actual = list(value) if isinstance(value, dict) else value
+            failures.append(f"{label} {key} 键集/顺序不符：{actual!r} != {expected!r}")
+
+
+def _f10_shape_failures(endpoint: str, frames: List[Dict[str, Any]]) -> List[str]:
+    sequences = {
+        "chat": [("role", False), ("reasoning", True), ("reasoning_end", False),
+                 ("content", True), ("finish", False), ("usage_empty_choices", False), ("done", False)],
+        "messages": [("message_start", False), ("thinking_start", False),
+                     ("thinking_delta", True), ("thinking_stop", False),
+                     ("text_start", False), ("text_delta", True), ("text_stop", False),
+                     ("message_delta", False), ("message_stop", False)],
+        "responses": [("response.created", False), ("response.in_progress", False),
+                      ("response.output_item.added", False), ("response.reasoning_summary_part.added", False),
+                      ("response.reasoning_summary_text.delta", True), ("response.reasoning_summary_text.done", False),
+                      ("response.reasoning_summary_part.done", False), ("response.output_item.done", False),
+                      ("response.output_item.added", False), ("response.content_part.added", False),
+                      ("response.output_text.delta", True), ("response.output_text.done", False),
+                      ("response.content_part.done", False), ("response.output_item.done", False),
+                      ("response.completed", False)],
+    }
+    normalized = _f10_normalized_shapes(endpoint, frames)
+    collapsed = []
+    for shape, _ in normalized:
+        if collapsed and collapsed[-1][0] == shape:
+            collapsed[-1][1] += 1
+        else:
+            collapsed.append([shape, 1])
+    expected = sequences[endpoint]
+    sequence_ok = [item[0] for item in collapsed] == [item[0] for item in expected]
+    if sequence_ok:
+        sequence_ok = all(count >= 1 if repeatable else count == 1
+                          for (_, count), (_, repeatable) in zip(collapsed, expected))
+    failures: List[str] = []
+    if not sequence_ok:
+        actual_text = " -> ".join(f"{name}*{count}" for name, count in collapsed)
+        expected_text = " -> ".join(name + ("+" if repeatable else "*1") for name, repeatable in expected)
+        failures.append(f"chunk 块序列不符：{actual_text}；官方应为 {expected_text}")
+
+    chat_keys = ["id", "object", "created", "model", "choices"]
+    message_keys = {
+        "message_start": ["type", "message"],
+        "content_block_start": ["type", "index", "content_block"],
+        "content_block_delta": ["type", "index", "delta"],
+        "content_block_stop": ["type", "index"],
+        "message_delta": ["type", "delta", "usage"],
+        "message_stop": ["type"],
+    }
+    response_keys = {
+        "response.created": ["type", "sequence_number", "response"],
+        "response.in_progress": ["type", "sequence_number", "response"],
+        "response.output_item.added": ["type", "sequence_number", "output_index", "item"],
+        "response.reasoning_summary_part.added": ["type", "sequence_number", "item_id", "output_index", "summary_index", "part"],
+        "response.reasoning_summary_text.delta": ["type", "sequence_number", "item_id", "output_index", "summary_index", "delta"],
+        "response.reasoning_summary_text.done": ["type", "sequence_number", "item_id", "output_index", "summary_index", "text"],
+        "response.reasoning_summary_part.done": ["type", "sequence_number", "item_id", "output_index", "summary_index", "part"],
+        "response.output_item.done": ["type", "sequence_number", "output_index", "item"],
+        "response.content_part.added": ["type", "sequence_number", "item_id", "output_index", "content_index", "part"],
+        "response.output_text.delta": ["type", "sequence_number", "item_id", "output_index", "content_index", "delta", "logprobs"],
+        "response.output_text.done": ["type", "sequence_number", "item_id", "output_index", "content_index", "text", "logprobs"],
+        "response.content_part.done": ["type", "sequence_number", "item_id", "output_index", "content_index", "part"],
+        "response.completed": ["type", "sequence_number", "response"],
+    }
+    for shape, frame in normalized:
+        data = frame.get("data")
+        if endpoint == "chat":
+            if shape == "done":
+                continue
+            expected_keys = chat_keys + (["usage"] if shape == "usage_empty_choices" else [])
+        else:
+            event = frame.get("event") or (data.get("type") if isinstance(data, dict) else "")
+            expected_keys = (message_keys if endpoint == "messages" else response_keys).get(event)
+        if expected_keys is None:
+            failures.append(f"未知帧类型，无法核对顶层键序：event={frame.get('event')!r}, shape={shape!r}")
+        elif not isinstance(data, dict) or list(data) != expected_keys:
+            actual = list(data) if isinstance(data, dict) else data
+            failures.append(f"{shape} 顶层键集/顺序不符：{actual!r} != {expected_keys!r}")
+
+    chat_usage_keys = ["prompt_tokens", "completion_tokens", "total_tokens",
+                       "completion_tokens_details", "prompt_tokens_details"]
+    chat_nested = {"completion_tokens_details": ["reasoning_tokens"],
+                   "prompt_tokens_details": ["cache_write_tokens"]}
+    message_start_keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+                          "output_tokens", "cache_creation", "service_tier", "inference_geo",
+                          "prompt_tokens", "cached_tokens"]
+    message_delta_keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+                          "output_tokens", "cache_creation", "output_tokens_details", "prompt_tokens",
+                          "completion_tokens", "total_tokens", "cached_tokens"]
+    cache_nested = {"cache_creation": ["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"]}
+    for shape, frame in normalized:
+        data = frame.get("data")
+        if not isinstance(data, dict):
+            continue
+        if endpoint == "chat" and shape == "finish":
+            choices = data.get("choices") or []
+            usage = choices[0].get("usage") if choices else None
+            _f10_check_usage(failures, "Chat finish choices[0].usage", usage, chat_usage_keys, chat_nested)
+        elif endpoint == "chat" and shape == "usage_empty_choices":
+            _f10_check_usage(failures, "Chat 独立 usage 帧", data.get("usage"), chat_usage_keys, chat_nested)
+        elif endpoint == "messages" and shape == "message_start":
+            _f10_check_usage(failures, "Messages message_start", (data.get("message") or {}).get("usage"),
+                             message_start_keys, cache_nested)
+        elif endpoint == "messages" and shape == "message_delta":
+            nested = dict(cache_nested, output_tokens_details=["thinking_tokens"])
+            _f10_check_usage(failures, "Messages message_delta", data.get("usage"), message_delta_keys, nested)
+        elif endpoint == "responses" and shape == "response.completed":
+            keys = ["input_tokens", "input_tokens_details", "output_tokens", "output_tokens_details", "total_tokens"]
+            nested = {"input_tokens_details": ["cache_write_tokens", "cached_tokens"],
+                      "output_tokens_details": ["reasoning_tokens"]}
+            _f10_check_usage(failures, "Responses response.completed", (data.get("response") or {}).get("usage"), keys, nested)
+    return failures
+
+
+def _run_f10_shape(api_client: ModelAPIClient, test_logger, cid: str,
+                   endpoint: str, payload: Dict[str, Any]) -> None:
+    case = _case(cid, endpoint, "F10 三协议流式键序与块序",
+                 "顶层键序、usage 键集/顺序及 chunk 块序列与官方直连一致",
+                 "HTTP 200；按 2026-12-21 官方 kimi-k3.1-pro 原始请求样本逐事件断言键序和阶段序列；delta 数量不固定")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = cid
+    _CURRENT_LOGGER = test_logger
+    request = copy.deepcopy(payload)
+    request["model"] = api_client.model_name
+    result = _post(api_client, case, request, True)
+    failures = [] if result["status"] == 200 else [f"[{cid}] HTTP {result['status']}（应 200）"]
+    if not result.get("done"):
+        failures.append(f"[{cid}] 流式响应未完整结束")
+    failures.extend(_f10_shape_failures(endpoint, result.get("frames") or []))
+    _finish(case, failures, test_logger)
+
+
+def _run_f7_previous_response(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case("W45", "responses", "F7-1 previous_response_id",
+                 "真实 response ID 串联仍按官方 stateless 契约返回 400",
+                 "第一轮普通请求 HTTP 200 并取得真实响应 id；第二轮以其作为 previous_response_id，"
+                 "按官方 stateless 契约返回 HTTP 400 + invalid_request_error")
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_LOGGER = test_logger
+    failures: List[str] = []
+    _CURRENT_SCENE = "W45 获取真实 response_id"
+    first = _post(api_client, case, _f7_previous_response_payload(api_client), False)
+    response_id = None
+    if first["status"] != 200:
+        failures.append(f"[W45 第一轮] HTTP {first['status']}（应 200）")
+    else:
+        data = first.get("json")
+        candidate = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(candidate, str) or not candidate.strip():
+            failures.append(f"[W45 第一轮] 响应 JSON 缺少非空 id：{data!r}")
+        else:
+            response_id = candidate
+    if response_id is None:
+        _finish(case, failures, test_logger)
+        return
+    _CURRENT_SCENE = "W45 使用真实 previous_response_id"
+    second = _post(api_client, case,
+                   _f7_previous_response_payload(api_client, response_id), False)
+    if second["status"] != 400:
+        failures.append(f"[W45 第二轮] HTTP {second['status']}（真实 ID 串联应 400）")
+    error = second.get("error")
+    if not isinstance(error, dict) or error.get("type") != "invalid_request_error":
+        failures.append(f"[W45 第二轮] error.type={error!r}（应 invalid_request_error）")
     _finish(case, failures, test_logger)
 
 
@@ -536,87 +1093,22 @@ def _run_observation(api_client: ModelAPIClient, test_logger, cid: str,
 
 @pytest.mark.cyb_agdc2_165
 class TestCybAGDC2_165:
-    """AGDC2-165：34 个非 previous_response_id 场景。"""
+    """AGDC2-165：35 个用例（含 F7-1 previous_response_id）；F5 单用例包含冷/热两轮。"""
 
-    def test_01_g01_max_tokens_nonstream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W01", "chat", "F1/G01 合法上限", "max_tokens=1048576 非流式应 200", "HTTP 200（合法上限非超限）"),
-             dict(_chat_base(api_client), max_tokens=1048576), 200)
+    def test_01_f1_g01_output_budget(self, api_client, test_logger):
+        _run_f1_group(api_client, test_logger, "W01", "G01", 200, finishes=("stop",))
 
-    def test_02_g01_max_completion_tokens_nonstream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W02", "chat", "F1/G01 合法上限", "max_completion_tokens=1048576 非流式应 200", "HTTP 200（合法上限非超限）"),
-             dict(_chat_base(api_client), max_completion_tokens=1048576), 200)
+    def test_02_f1_g02_dangling_defs(self, api_client, test_logger):
+        _run_f1_group(api_client, test_logger, "W02", "G02", 400,
+                      error_type="invalid_request_error")
 
-    def test_03_g01_max_tokens_stream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W03", "chat", "F1/G01 合法上限", "max_tokens=1048576 流式应 200", "HTTP 200（合法上限非超限）"),
-             dict(_chat_base(api_client), max_tokens=1048576, stream=True,
-                  stream_options={"include_usage": True}), 200)
+    def test_03_f1_g03_empty_tool_content(self, api_client, test_logger):
+        _run_f1_group(api_client, test_logger, "W03", "G03", 200,
+                      finishes=("length",), expect_no_tool_calls=True)
 
-    def test_04_g01_max_completion_tokens_stream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W04", "chat", "F1/G01 合法上限", "max_completion_tokens=1048576 流式应 200", "HTTP 200（合法上限非超限）"),
-             dict(_chat_base(api_client), max_completion_tokens=1048576, stream=True,
-                  stream_options={"include_usage": True}), 200)
-
-    def test_05_g02_dangling_defs_nonstream(self, api_client, test_logger):
-        tool = {"type": "function", "function": {"name": "set_cookies", "description": "Set browser cookies",
-                "parameters": {"type": "object", "properties": {"cookies": {"type": "array", "items": {"$ref": "#/$defs/SetCookieParam"}}}, "required": ["cookies"]}}}
-        _run(api_client, test_logger,
-             _case("W05", "chat", "F1/G02 悬空 Schema", "缺失 $defs 的 $ref 应 400", "HTTP 400（悬空 Schema 引用）"),
-             dict(_chat_base(api_client, "check cookie"), tools=[tool]), 400)
-
-    def test_06_g02_dangling_defs_stream(self, api_client, test_logger):
-        tool = {"type": "function", "function": {"name": "set_cookies", "description": "Set browser cookies",
-                "parameters": {"type": "object", "properties": {"cookies": {"type": "array", "items": {"$ref": "#/$defs/SetCookieParam"}}}, "required": ["cookies"]}}}
-        _run(api_client, test_logger,
-             _case("W06", "chat", "F1/G02 悬空 Schema", "缺失 $defs 的流式 $ref 应 400", "HTTP 400（悬空 Schema 引用）"),
-             dict(_chat_base(api_client, "check cookie"), tools=[tool], stream=True,
-                  stream_options={"include_usage": True}), 400)
-
-    def test_07_g03_empty_tool_content_nonstream(self, api_client, test_logger):
-        payload = dict(_chat_base(api_client, "What time is it?"), tools=[{
-            "type": "function", "function": {"name": "get_time", "description": "Get current time",
-                                             "parameters": {"type": "object", "properties": {}}}}],
-            messages=[{"role": "user", "content": "What time is it?"},
-                      {"role": "assistant", "content": "", "tool_calls": [{"id": "call_empty_check_1", "type": "function", "function": {"name": "get_time", "arguments": "{}"}}]},
-                      {"role": "tool", "tool_call_id": "call_empty_check_1", "content": ""}])
-        _run(api_client, test_logger,
-             _case("W07", "chat", "F1/G03 空 tool 内容", "空 tool content 应 400", "HTTP 400（空 tool 消息内容）"), payload, 400)
-
-    def test_08_g03_empty_tool_content_stream(self, api_client, test_logger):
-        payload = dict(_chat_base(api_client, "What time is it?"), tools=[{
-            "type": "function", "function": {"name": "get_time", "description": "Get current time",
-                                             "parameters": {"type": "object", "properties": {}}}}],
-            messages=[{"role": "user", "content": "What time is it?"},
-                      {"role": "assistant", "content": "", "tool_calls": [{"id": "call_empty_check_1", "type": "function", "function": {"name": "get_time", "arguments": "{}"}}]},
-                      {"role": "tool", "tool_call_id": "call_empty_check_1", "content": ""}],
-            stream=True, stream_options={"include_usage": True})
-        _run(api_client, test_logger,
-             _case("W08", "chat", "F1/G03 空 tool 内容", "流式空 tool content 应 400", "HTTP 400（空 tool 消息内容）"), payload, 400)
-
-    def test_09_g04_reasoning_effort_medium_nonstream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W09", "chat", "F1/G04 非法思考参数", "reasoning_effort=medium 应 400", "HTTP 400（非法 reasoning_effort）"),
-             dict(_chat_base(api_client, "1+1=?"), reasoning_effort="medium"), 400)
-
-    def test_10_g04_thinking_disabled_nonstream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W10", "chat", "F1/G04 非法思考参数", "thinking.type=disabled 应 400", "HTTP 400（禁用思考参数）"),
-             dict(_chat_base(api_client, "1+1=?"), thinking={"type": "disabled"}), 400)
-
-    def test_11_g04_reasoning_effort_medium_stream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W11", "chat", "F1/G04 非法思考参数", "流式 reasoning_effort=medium 应 400", "HTTP 400（非法 reasoning_effort）"),
-             dict(_chat_base(api_client, "1+1=?"), reasoning_effort="medium", stream=True,
-                  stream_options={"include_usage": True}), 400)
-
-    def test_12_g04_thinking_disabled_stream(self, api_client, test_logger):
-        _run(api_client, test_logger,
-             _case("W12", "chat", "F1/G04 非法思考参数", "流式 thinking.type=disabled 应 400", "HTTP 400（禁用思考参数）"),
-             dict(_chat_base(api_client, "1+1=?"), thinking={"type": "disabled"}, stream=True,
-                  stream_options={"include_usage": True}), 400)
+    def test_04_f1_g04_invalid_thinking(self, api_client, test_logger):
+        _run_f1_group(api_client, test_logger, "W04", "G04", 200,
+                      finishes=("stop", "length"))
 
     def test_13_f2_audio_valid_nonstream(self, api_client, test_logger):
         _run(api_client, test_logger,
@@ -638,68 +1130,113 @@ class TestCybAGDC2_165:
              _case("W16", "responses", "F2 Responses input_audio", "流式短 data input_audio 应 400", "HTTP 400（unsupported input_audio）"),
              _audio_payload(api_client, False, True), 400)
 
-    def test_17_f3_usage_frame_ok1(self, api_client, test_logger):
-        _run_usage_frame(api_client, test_logger, "W17", "Reply with the single token OK1 only. Do not add punctuation or explanation.")
+    def test_17_f3_usage_frame(self, api_client, test_logger):
+        _run_usage_frame(api_client, test_logger, "W17")
 
-    def test_18_f3_usage_frame_ok2(self, api_client, test_logger):
-        _run_usage_frame(api_client, test_logger, "W18", "Reply with the single token OK2 only. Do not add punctuation or explanation.")
+    def test_19_f9_chat_sse_headers_and_fields(self, api_client, test_logger):
+        _run_f9(api_client, test_logger, "W19", "chat")
 
-    def test_19_f9_response_header_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "W19", "chat",
-                         _session_payload(api_client, "chat", "probe-chat_stream-774c8b2120ac", "Reply with the single token OK1 only. Do not add punctuation or explanation."),
-                         "F9 响应头 charset 与扩展字段告知观测")
+    def test_43_f9_messages_sse_headers(self, api_client, test_logger):
+        _run_f9(api_client, test_logger, "W43", "messages")
 
-    def test_20_f10_chat_shape_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "W20", "chat",
-                         dict(_chat_base(api_client, "Reply with the single token OK1 only. Do not add punctuation or explanation."),
-                              max_tokens=1024, stream=True, stream_options={"include_usage": True}),
-                         "F10 Chat 顶层键序/usage 键集/块序观测")
+    def test_44_f9_responses_sse_headers_and_fields(self, api_client, test_logger):
+        _run_f9(api_client, test_logger, "W44", "responses")
 
-    def test_21_f10_messages_shape_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "W21", "messages",
-                         dict(_messages_base(api_client, "Reply with the single token OK2 only. Do not add punctuation or explanation."),
-                              max_tokens=1024, stream=True),
-                         "F10 Messages 顶层键序/usage 键集/块序观测")
+    def test_20_f10_chat_shape_order(self, api_client, test_logger):
+        _run_f10_shape(api_client, test_logger, "W20", "chat", {
+            "model": api_client.model_name,
+            "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+            "max_completion_tokens": 1024, "stream": True,
+            "stream_options": {"include_usage": True},
+        })
 
-    def test_22_f10_responses_shape_observation(self, api_client, test_logger):
-        _run_observation(api_client, test_logger, "W22", "responses",
-                         dict(_responses_base(api_client), stream=True),
-                         "F10 Responses 顶层键序/usage 键集/块序观测")
+    def test_21_f10_messages_shape_order(self, api_client, test_logger):
+        _run_f10_shape(api_client, test_logger, "W21", "messages", {
+            "model": api_client.model_name, "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "只回复两个字：收到"}],
+            "stream": True,
+        })
+
+    def test_22_f10_responses_shape_order(self, api_client, test_logger):
+        _run_f10_shape(api_client, test_logger, "W22", "responses", {
+            "model": api_client.model_name, "input": "只回复两个字：收到",
+            "max_output_tokens": 1024, "stream": True,
+        })
 
     def test_23_f4_responses_tool_history(self, api_client, test_logger):
-        _run_structured(api_client, test_logger, "W23", "responses", _structured_payloads(api_client)[0][1])
+        _run_structured(api_client, test_logger, "W23", "F4-1", "responses",
+                        _structured_payloads(api_client)[0][1], False)
 
     def test_24_f4_chat_tool_call(self, api_client, test_logger):
-        _run_structured(api_client, test_logger, "W24", "chat", _structured_payloads(api_client)[1][1])
+        _run_structured(api_client, test_logger, "W24", "F4-2", "chat",
+                        _structured_payloads(api_client)[1][1], False)
 
     def test_25_f4_messages_tool_use(self, api_client, test_logger):
-        _run_structured(api_client, test_logger, "W25", "messages", _structured_payloads(api_client)[2][1])
+        _run_structured(api_client, test_logger, "W25", "F4-3", "messages",
+                        _structured_payloads(api_client)[2][1], False)
 
     def test_26_f4_responses_tool_call(self, api_client, test_logger):
-        _run_structured(api_client, test_logger, "W26", "responses", _structured_payloads(api_client)[3][1])
+        _run_structured(api_client, test_logger, "W26", "F4-4", "responses",
+                        _structured_payloads(api_client)[3][1], False)
 
     def test_27_f4_chat_multi_round_tools(self, api_client, test_logger):
-        _run_structured(api_client, test_logger, "W27", "chat", _structured_payloads(api_client)[4][1])
+        _run_structured(api_client, test_logger, "W27", "F4-5", "chat",
+                        _structured_payloads(api_client)[4][1], False)
+
+    def test_38_f4_1_responses_tool_history_json_schema(self, api_client, test_logger):
+        _run_structured(api_client, test_logger, "W38", "F4-1", "responses",
+                        _structured_payloads(api_client)[0][1], True)
+
+    def test_39_f4_2_chat_json_schema(self, api_client, test_logger):
+        _run_structured(api_client, test_logger, "W39", "F4-2", "chat",
+                        _structured_payloads(api_client)[1][1], True)
+
+    def test_40_f4_3_messages_json_schema(self, api_client, test_logger):
+        _run_structured(api_client, test_logger, "W40", "F4-3", "messages",
+                        _structured_payloads(api_client)[2][1], True)
+
+    def test_41_f4_4_responses_json_schema(self, api_client, test_logger):
+        _run_structured(api_client, test_logger, "W41", "F4-4", "responses",
+                        _structured_payloads(api_client)[3][1], True)
+
+    def test_42_f4_5_chat_multi_round_json_schema(self, api_client, test_logger):
+        _run_structured(api_client, test_logger, "W42", "F4-5", "chat",
+                        _structured_payloads(api_client)[4][1], True)
 
     def test_28_f8_messages_json_valid(self, api_client, test_logger):
         _run_valid_messages_json(api_client, test_logger)
 
-    def test_29_f5_message_usage_consistency_ok1(self, api_client, test_logger):
-        _run_message_usage_consistency(api_client, test_logger, "W29", "Reply with the single token OK1 only. Do not add punctuation or explanation.")
-
-    def test_30_f5_message_usage_consistency_ok2(self, api_client, test_logger):
-        _run_message_usage_consistency(api_client, test_logger, "W30", "Reply with the single token OK2 only. Do not add punctuation or explanation.")
+    def test_29_f5_message_usage_consistency_cold_hot(self, api_client, test_logger):
+        _run_message_usage_consistency(
+            api_client, test_logger, "W29",
+            "Reply with the single token OK1 only. Do not add punctuation or explanation.",
+            "Reply with the single token OK2 only. Do not add punctuation or explanation.")
 
     def test_31_f6_chat_cache_hit(self, api_client, test_logger):
         _run_cache_case(api_client, test_logger, "W31", "chat", "Reply with the single token OK2 only. Do not add punctuation or explanation.")
 
     def test_32_f6_responses_cache_hit(self, api_client, test_logger):
-        _run_cache_case(api_client, test_logger, "W32", "responses", "Reply with the single token OK1 only. Do not add punctuation or explanation.")
+        _run_cache_case(api_client, test_logger, "W32", "responses", "Reply with the single token OK1 only. Do not add punctuation or explanation.", store=False)
 
     def test_33_f6_messages_cache_hit(self, api_client, test_logger):
         _run_cache_case(api_client, test_logger, "W33", "messages", "Reply with the single token OK2 only. Do not add punctuation or explanation.")
 
-    def test_34_f7_messages_invalid_thinking(self, api_client, test_logger):
+    def test_35_f6_chat_nonstream_cache_hit(self, api_client, test_logger):
+        _run_cache_case(api_client, test_logger, "W35", "chat", "Reply with the single token OK1 only. Do not add punctuation or explanation.", stream=False)
+
+    def test_36_f6_responses_nonstream_cache_hit(self, api_client, test_logger):
+        _run_cache_case(api_client, test_logger, "W36", "responses", "Reply with the single token OK1 only. Do not add punctuation or explanation.", store=False, stream=False)
+
+    def test_37_f6_messages_nonstream_cache_hit(self, api_client, test_logger):
+        _run_cache_case(api_client, test_logger, "W37", "messages", "Reply with the single token OK1 only. Do not add punctuation or explanation.", stream=False)
+
+    def test_34_f7_messages_bogus_thinking_accepted(self, api_client, test_logger):
         _run(api_client, test_logger,
-             _case("W34", "messages", "F7-2 非法 thinking", "Messages zqx_bogus_thinking 应 400", "HTTP 400（非法 thinking.type）"),
-             dict(_messages_base(api_client), thinking={"type": "zqx_bogus_thinking", "budget_tokens": 1024}), 400)
+             _case("W34", "messages", "F7-2 非法 thinking",
+                   "Messages zqx_bogus_thinking 按当前官方行为返回 200",
+                   "HTTP 200 + end_turn + content=OK（当前官方接受 zqx_bogus_thinking）"),
+             dict(_messages_base(api_client), thinking={"type": "zqx_bogus_thinking", "budget_tokens": 1024}),
+             200, expected_content="OK", expected_stop="end_turn")
+
+    def test_45_f7_1_responses_previous_response_id_stateless(self, api_client, test_logger):
+        _run_f7_previous_response(api_client, test_logger)
