@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_pioy_agdc2_209.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -768,6 +768,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.zjxm_agdc2_185)
         elif "test_altx_agdc2_186" in item.nodeid:
             item.add_marker(pytest.mark.altx_agdc2_186)
+        elif "test_xygf_agdc2_204" in item.nodeid:
+            item.add_marker(pytest.mark.xygf_agdc2_204)
         elif "test_xygf_agdc2_184" in item.nodeid:
             item.add_marker(pytest.mark.xygf_agdc2_184)
         elif "test_ymkj_agdc2_156" in item.nodeid:
@@ -1021,6 +1023,16 @@ def pytest_collection_modifyitems(config, items):
     if not xyg184_explicit:
         items[:] = [
             i for i in items if "test_xygf_agdc2_184" not in i.nodeid
+        ]
+
+    # 象元工坊 AGDC2-204 缓存变尾与恢复独立套件默认排除：
+    # 仅显式 marker/文件/节点执行，不进 SPECIFIC_TEST。
+    xyg204_explicit = "xygf_agdc2_204" in markexpr or any(
+        "test_xygf_agdc2_204" in str(a) for a in (config.args or [])
+    )
+    if not xyg204_explicit:
+        items[:] = [
+            i for i in items if "test_xygf_agdc2_204" not in i.nodeid
         ]
 
     # 永沐科技 AGDC2-156 非 TTL 独立套件默认排除：
@@ -1324,6 +1336,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "xygf_agdc2_204: 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 68 节点（精确3072+10-token R1-R8、R6前2秒、4种mod64落点×4-16全余量52项、64/128/256深分叉12项；变尾允许分叉补写但禁止全量重写；DFKV分布式验收未覆盖；专属全轮次HTML+MD，默认收集排除；不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "ymkj_agdc2_156: 永沐科技 AGDC2-156 26 场景独立套件（10 个非 TTL + 16 个 TTL：Messages tools 8 项 + Messages cache 命中率 2 项 + 双协议 TTL 16 项；专属 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
@@ -1389,6 +1405,9 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "xgyj_agdc2_140: XG类测试 - 香港云杰 AGDC2-140 全部断言失败场景回放 10 用例（非 TTL 3 + TTL 7：Messages tool_choice=none 禁调用/Chat assistant 前缀严格续写/Chat system.tools 动态 Calculator 应 200，三协议 TTL 写入回读、非法参数及流式 5m 响应头；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "pioy_agdc2_209: 派欧云 AGDC2-209 工具结果 content 兼容性复验 5 用例（空串/null/缺字段续写，纯空白说明无数据并建议重试，正常非空结果保留关键数据；专属全轮次 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
@@ -2453,6 +2472,64 @@ def _generate_xyg184_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_XYG184_RECORDER, file, ensure_ascii=False, indent=1)
     from base.xygf_agdc2_184_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_xygf204_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """象元工坊 AGDC2-204 缓存变尾与恢复专属 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_xygf_agdc2_204")
+        for r in ran
+    ):
+        return None
+    from tests.test_xygf_agdc2_204 import _XYGF204_RECORDER
+    ran_nodeids = {
+        getattr(r, "nodeid", "") for r in ran
+        if getattr(r, "nodeid", "").startswith("tests/test_xygf_agdc2_204")
+    }
+    if len(ran_nodeids) != len(_XYGF204_RECORDER):
+        _XYGF204_RECORDER.append({
+            "title": "AGDC2-204 套件执行结果不完整",
+            "ref": "pytest terminal stats / recorder 数量核对",
+            "expect": "每个实际执行的套件节点均应有对应 recorder 结果",
+            "verdict": "FAIL",
+            "failures": [
+                f"pytest 实际执行 {len(ran_nodeids)} 个节点，但 recorder 仅有 "
+                f"{len(_XYGF204_RECORDER)} 条；可能存在跳过、fixture 异常或用例在记录前中断"
+            ],
+            "rounds": [],
+            "endpoint": "chat",
+            "req_body": None,
+            "resp_body": {},
+            "status": None,
+            "elapsed": 0,
+        })
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "xygf_agdc2_204_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_XYGF204_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.xygf_agdc2_204_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3576,6 +3653,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"象元工坊 AGDC2-184 套件报告生成失败: {e}")
 
+    xyg204_report = None
+    try:
+        xyg204_report = _generate_xygf204_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"象元工坊 AGDC2-204 套件报告生成失败: {e}")
+
     ymkj156_report = None
     try:
         ymkj156_report = _generate_ymkj156_reports(
@@ -3829,6 +3914,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "象元工坊 AGDC2-184 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if xyg204_report:
+            html_path, md_path = xyg204_report
+            terminalreporter.write_sep(
+                "=", "象元工坊 AGDC2-204 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if ymkj156_report:
             html_path, md_path = ymkj156_report
             terminalreporter.write_sep(
@@ -3950,7 +4041,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
-                or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or ymkj156_report
+                or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or xyg204_report or ymkj156_report
                 or ylkj155_report or cyts_report or cyts_154_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or pioy209_report or shsh_report
