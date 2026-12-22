@@ -110,6 +110,12 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if actual_lines:
             actual_html = ("<div class='actual'><b>实测结果：</b><br>"
                            + "<br>".join(actual_lines) + "</div>")
+        observation_html = ""
+        if record.get("observations"):
+            observation_html = (
+                "<div class='actual'><b>观测记录（不参与判定）：</b><br>"
+                + _esc("\n".join(record["observations"])).replace("\n", "<br>")
+                + "</div>")
         expect_html = ""
         if record.get("expect"):
             expect_html = (f"<div class='expect'><b>期望结果：</b>"
@@ -123,7 +129,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         sections.append(
             f"<section id='case-{index}'><h2>{_esc(record.get('title', ''))} "
             f"<span class='badge {mark}'>{badge_text}</span></h2>"
-            f"{ref_html}{''.join(rounds_html)}{actual_html}{expect_html}{failure_html}</section>")
+            f"{ref_html}{''.join(rounds_html)}{actual_html}{observation_html}{expect_html}{failure_html}</section>")
 
     overall = "全部通过" if failed == 0 else "未全部通过"
     toc_html = ("<nav class='toc'><div class='toc-title'>用例导航</div>"
@@ -221,6 +227,10 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
             raw_md = full_response_markdown(record.get("resp_body") or {})
             if raw_md:
                 lines.extend(["", raw_md])
+        if record.get("observations"):
+            lines.extend(["", "**观测记录（不参与判定）：**", ""])
+            for observation in record["observations"]:
+                lines.append(f"- {observation}")
         if record.get("expect"):
             lines.extend(["", f"**期望结果：** {record['expect']}"])
         if record.get("failures"):
