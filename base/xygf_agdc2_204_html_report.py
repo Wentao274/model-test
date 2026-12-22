@@ -20,25 +20,42 @@ from base.xgyj_html_report import (
 _TITLE = "象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验报告"
 _BATCH = "象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验（tests/test_xygf_agdc2_204.py）"
 _SCOPE_NOTE = (
-    "范围声明：本报告覆盖普通 API 可验证的 3072 变尾、完整重发、checkpoint "
-    "余量及深分叉行为；跨节点路由、本地 RadixCache 驱逐和 DFKV L3 内部路径"
-    "未覆盖。黑盒全部通过不等于分布式 DFKV 验收完成。"
+    "范围声明：本报告覆盖普通 API 可验证的 3072 变尾、完整重发和 checkpoint "
+    "余量行为；A07 仅覆盖单节点 L1 清除后的 DFKV L3 读取与变尾自愈。"
+    "跨节点路由、本地条目主动驱逐和 Mamba state 跨节点共享未覆盖，"
+    "全部通过不等于分布式 DFKV 验收完成。"
 )
+
+
+def _round_mod64_summary(round_data: dict) -> str:
+    """逐轮展示缓存相关余量，仅观测，不参与用例判定。"""
+    observation = (round_data.get("resp_body") or {}).get("cache_observation") or {}
+    remainders = observation.get("mod64") or {}
+    parts = []
+    for label, key in (("prompt", "prompt_tokens"), ("cached", "cached_tokens"),
+                       ("write", "cache_write_tokens")):
+        value = remainders.get(key)
+        if value is None:
+            raw_value = observation.get(key)
+            value = raw_value % 64 if isinstance(raw_value, int) and not isinstance(raw_value, bool) else None
+        parts.append(f"{label}={value if value is not None else 'N/A'}")
+    return "mod64：" + "，".join(parts)
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
                chip_name: str, engine: str) -> str:
     total = len(records)
     passed = sum(1 for record in records if record.get("verdict") == "PASS")
-    failed = total - passed
+    review = sum(1 for record in records if record.get("verdict") == "REVIEW")
+    failed = total - passed - review
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     toc = ['<a href="#top"><span class="t">总体结论 / 用例结果总览</span></a>']
     rows = []
     sections = []
     for index, record in enumerate(records):
         verdict = record.get("verdict")
-        mark = "PASS" if verdict == "PASS" else "FAIL"
-        badge_text = "通过" if mark == "PASS" else "未通过"
+        mark = verdict if verdict in ("PASS", "FAIL", "REVIEW") else "FAIL"
+        badge_text = {"PASS": "通过", "FAIL": "未通过", "REVIEW": "待核验"}[mark]
         toc.append(
             f"<a href='#case-{index}' title=\"{_esc(record.get('title', ''))}\">"
             f"<span class='t'>{_esc(record.get('title', ''))}</span>"
@@ -63,7 +80,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"{full_response_html(round_data.get('resp_body') or {})}"
                 f"<details><summary>curl 复现</summary><pre>{_esc(_curl_for_round(round_data, base_url))}</pre></details></div>")
             actual_lines.append(
-                f"轮次 {number} · {_esc(scene)}：{_esc(_round_summary_line(round_data))}")
+                f"轮次 {number} · {_esc(scene)}：{_esc(_round_summary_line(round_data))}"
+                f"；{_esc(_round_mod64_summary(round_data))}")
         if not rounds_html:
             rounds_html.append(
                 f"<details><summary>请求体</summary><pre>{_esc(_fmt_body(record.get('req_body')))}</pre></details>"
@@ -84,17 +102,18 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             f"<span class='badge {mark}'>{badge_text}</span></h2>"
             f"<p class='muted'>追溯：{_esc(record.get('ref', ''))}</p>"
             f"{''.join(rounds_html)}{actual_html}{expect_html}{failure_html}</section>")
-    overall = "黑盒全部通过" if failed == 0 else "未全部通过"
+    overall = "未全部通过" if failed else ("存在待核验项" if review else "黑盒全部通过")
     toc_html = "<nav class='toc'><div class='toc-title'>用例导航</div>" + "".join(toc) + "</nav>"
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>{_TITLE}</title>
-<style>{_CSS}</style></head><body><main><div class="layout">{toc_html}<div class="content">
+<style>{_CSS + ".REVIEW{color:var(--n)}"}</style></head><body><main><div class="layout">{toc_html}<div class="content">
 <h1>{_TITLE}</h1><p class="meta">测试时间：{now} ｜ 芯片平台：{_esc(chip_name)} ｜ 模型：
 {_esc(model_name)} ｜ 推理框架：{_esc(engine)} ｜ 接入点：{_esc(base_url)}</p>
 <section id="top"><h2>总体结论</h2><div class="metrics">
 <div class="metric"><b>{total}</b>复验用例</div><div class="metric"><b class="PASS">{passed}</b>通过</div>
-<div class="metric"><b class="FAIL">{failed}</b>未通过</div><div class="metric"><b>{overall}</b></div></div>
-<p>本次共包含 {total} 个缓存变尾、恢复、checkpoint 余量及深分叉复验；其中 {passed} 个通过、{failed} 个未通过。</p>
+<div class="metric"><b class="REVIEW">{review}</b>待核验</div><div class="metric"><b class="FAIL">{failed}</b>未通过</div>
+<div class="metric"><b>{overall}</b></div></div>
+<p>本次共包含 {total} 个缓存变尾、恢复及 checkpoint 余量复验；其中 {passed} 个通过、{review} 个待核验、{failed} 个未通过。</p>
 <p class="expect"><b>验收范围：</b>{_esc(_SCOPE_NOTE)}</p></section>
 <section><h2>用例结果总览</h2><table><tr><th>追溯</th><th>用例</th><th>端点</th><th>HTTP</th><th>判定</th></tr>
 {''.join(rows)}</table></section>{''.join(sections)}</div></div></main></body></html>"""
@@ -105,21 +124,23 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     total = len(records)
     passed = sum(1 for record in records if record.get("verdict") == "PASS")
-    failed = total - passed
+    review = sum(1 for record in records if record.get("verdict") == "REVIEW")
+    failed = total - passed - review
+    status = "未全部通过" if failed else ("存在待核验项" if review else "黑盒全部通过")
     lines = [
         f"# {_TITLE}", "",
         f"- 测试时间：{now}（北京时间）",
         f"- 测试批次：{_BATCH}",
-        f"- 测试状态：{'黑盒全部通过' if failed == 0 else '未全部通过'}",
+        f"- 测试状态：{status}",
         f"- 测试模型：{model_name}",
         f"- 芯片平台：{chip_name}",
         f"- 接入点：{base_url}", "",
         "## 总体结论", "",
-        f"本次共包含 {total} 个缓存变尾、恢复、checkpoint 余量及深分叉复验；其中 {passed} 个通过、{failed} 个未通过。", "",
+        f"本次共包含 {total} 个缓存变尾、恢复及 checkpoint 余量复验；其中 {passed} 个通过、{review} 个待核验、{failed} 个未通过。", "",
         f"**{_SCOPE_NOTE}**", "",
         "## 未通过用例", "",
     ]
-    bad = [record for record in records if record.get("verdict") != "PASS"]
+    bad = [record for record in records if record.get("verdict") == "FAIL"]
     if bad:
         for record in bad:
             lines.append(f"1. **{record.get('title', '')}**（{record.get('ref', '')}）")
@@ -127,21 +148,30 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                 lines.append(f"   - {failure}")
             lines.append("")
     else:
-        lines.extend(["全部通过，无未通过用例。", ""])
+        lines.extend(["无未通过用例。", ""])
+    review_records = [record for record in records if record.get("verdict") == "REVIEW"]
+    if review_records:
+        lines.extend(["## 待核验用例", ""])
+        for record in review_records:
+            lines.append(f"1. **{record.get('title', '')}**（{record.get('ref', '')}）")
+            for note in (record.get("failures") or [])[:3]:
+                lines.append(f"   - {note}")
+            lines.append("")
     lines.extend(["## 用例明细", ""])
     for record in records:
         verdict = record.get("verdict")
-        mark = "[PASS]" if verdict == "PASS" else "[FAIL]"
+        mark = "[PASS]" if verdict == "PASS" else ("[REVIEW]" if verdict == "REVIEW" else "[FAIL]")
+        conclusion = {"PASS": "通过", "FAIL": "未通过", "REVIEW": "待核验"}.get(verdict, "未通过")
         lines.extend([
             f"### {mark} {record.get('title', '')}（{record.get('ref', '')}）", "",
-            f"**结论：{'通过' if verdict == 'PASS' else '未通过'}。**", "",
+            f"**结论：{conclusion}。**", "",
             f"**期望结果：** {record.get('expect', '')}", "",
             "**实测结果：**", "",
         ])
         for number, round_data in enumerate(record.get("rounds") or [], 1):
             scene = round_data.get("scene", "") or round_data.get("endpoint", "")
             lines.append(f"- 轮次 {number} · {scene}（{round_data.get('endpoint', '')}）："
-                         f"{_round_summary_line(round_data)}")
+                         f"{_round_summary_line(round_data)}；{_round_mod64_summary(round_data)}")
             raw_md = full_response_markdown(round_data.get("resp_body") or {})
             if raw_md:
                 lines.extend(["", raw_md])

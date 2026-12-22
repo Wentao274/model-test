@@ -99,6 +99,7 @@ pipeline {
         choice(name: 'REASONING_EFFORT', choices: ['', 'max', 'high', 'low'], description: '全局 reasoning_effort 参数（空值表示不传该参数；选择 max/high/low 时所有对话请求均携带该参数）')
         string(name: 'REF_MODEL_NAME', defaultValue: 'minimax-h3-ref2va', description: '参考图工作流（ref2va）模型名称（AGDC2-74 T9 用例透传；留空回退 minimax-h3-ref2va；设为 none/skip/- 跳过 T9 用例）')
         booleanParam(name: 'AGDC2_74_LINK_EXPIRY', defaultValue: false, description: '开启 AGDC2-74 T11 直链 15 分钟过期慢用例（等待约 15 分钟；默认关闭按需触发）')
+        booleanParam(name: 'XYGF204_DFKV_L3_INTEGRATION', defaultValue: false, description: '开启 AGDC2-204 A07 独立 DFKV L3 集成场景（HTTP POST /flush_cache 仅清 L1，验证单节点 L3 读取与连续变尾自愈；会影响共享 L1 缓存，默认关闭并仅记 REVIEW，不宣称跨节点验收）')
         string(name: 'SAMPLING_PARAMS', defaultValue: '{"temperature": "", "top_p": "", "seed": ""}', description: '全局采样参数(JSON)。三字段默认均为空——不覆盖（用例未显式指定则请求不带采样参数）；字段设为数值即全局覆盖；null/空串表示不覆盖该字段；整体留空表示全部不覆盖。参数行为用例(A6/A7/A10/E3/G2)与 test_k 全部用例（K1-K56，整套件保持原始测试参数——工单/原始请求含采样参数的原样保留，未含参数的不注入）、test_lexin_agdc2_65 全部 72 用例（run-432「测试结果报文详情」全量导出的请求体原样发送，不注入采样参数）、test_zjxm_agdc2_61 全部 45 用例（九章功能对比报告 20261110「实际传参」原始报文 + 20261116 复测报告补入 3 条，原样发送，不注入采样参数）、test_sksn_agdc2_57 全部 38 用例（kimi-k3 能力确认请求含缓存/TTL 参数原样发送，不注入采样参数）、test_yqzl_agdc2_75 全部 239 用例（九章 kimi-k3 测试报告「实际请求参数」原样重放，不注入采样参数）、test_aiyi_agdc2_74 全部 11 用例（minimax-h3 视频生成接口，无采样参数概念，不注入）始终按自身参数执行；其余 a-h 用例设值时走全局参数值')
         booleanParam(name: 'MARKER_ALL', defaultValue: false, description: '执行全部测试（勾选后忽略下方具体标记；不勾选任何标记时同样执行全部测试；当SPECIFIC_TEST不为none时所有标记均被忽略；全部测试不含 L 类 test_lexin_agdc2_65、Z 类 test_zjxm_agdc2_61、S 类 test_sksn_agdc2_57、S171 类 test_sksn_agdc2_171、SKSN112 类 test_sksn_agdc2_112、Y 类 test_yqzl_agdc2_75、AY 类 test_aiyi_agdc2_74、CYB 类 test_cyb_agdc2_165、FSZS160/XMJY161 类 test_fszs_agdc2_160_xmjy_agdc2_161、LXY158 类 test_lxy_agdc2_158、YMKJ156 类 test_ymkj_agdc2_156、YLKJ155 类 test_ylkj_agdc2_155、CY 类 test_cyts_agdc2_98/test_cyts_agdc2_154/test_cyts_agdc2_178、GJ 类 test_gjkj_agdc2_151、SJ 类 test_sjtw_agdc2_97、JW 类 test_jywl_agdc2_123、WHAF 类 test_whaf_agdc2_175、LTY177 类 test_lty_agdc2_177、Z183 类 test_zjxm_agdc2_183、XYG184 类 test_xygf_agdc2_184、W187 类 test_weiy_agdc2_187、LH188 类 test_longh_agdc2_188、CHXI196 类 test_chxi_agdc2_196、XYG204 类 test_xygf_agdc2_204、Z185 类 test_zjxm_agdc2_185、ALTX186 类 test_altx_agdc2_186、W169 类 test_weiy_agdc2_169、WY 类 test_weiy_agdc2_141、PH 类 test_panh_agdc2_143、PO 类 test_pioy_agdc2_148、XMJH 类 test_xmjh_agdc2_174、XG 类 test_xgyj_agdc2_140、SH 类 test_shsh_agdc2_139 与 PO209 类 test_pioy_agdc2_209 与 CT 类 test_cache_ttl——L/Z/S/S171/SKSN112/Y/AY/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH/CT 类仅勾选对应 MARKER 或 SPECIFIC_TEST 点名（Z/S/S171/SKSN112/Y/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/GJ/SJ/JW/WHAF/LTY177/Z183/XYG184/W187/LH188/CHXI196/XYG204/Z185/ALTX186/W169/WY/PH/PO/PO209/XMJH/XG/SH 类暂不进 SPECIFIC_TEST；CT 类 3 个 AGDC2-108 分类、27 个专项及 2 个热读回放节点支持 SPECIFIC_TEST，87 个报告检查项仅 MARKER_CACHE_TTL）时执行）')
         booleanParam(name: 'MARKER_A_BASIC', defaultValue: false, description: 'A类测试 - 基础推理能力')
@@ -161,7 +162,7 @@ pipeline {
         booleanParam(name: 'MARKER_WEIY_AGDC2_187', defaultValue: false, description: 'W187类测试 - 唯元工单 AGDC2-187 required 工具调用与函数名整改核验 25 用例（多轮工具历史预算 16/32/48/64/96/128/192/256/512 均 200，16/32 为 length+tool_calls=None；推理历史 32 同口径、96 正常返回；strict:true 为 200+length；无 parameters/空对象/anyOf/get-weather 均 200；get.weather、获取天气、9abc、get@weather、129 个 a 均 400+invalid_request_error+官方文案；10 个 a、128 个 a、get_weather、get-weather 均 200；专属全轮次 HTML+MD 邮件附件；不进 SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_LONGH_AGDC2_188', defaultValue: false, description: 'LH188类测试 - 珑琥工单 AGDC2-188 图片输入兼容性官方行为复验 14 用例（仅 OpenAI Chat：user/tool 的 PNG/JPEG/GIF/BMP/WEBP/HEIC 字符串 image_url 与 HEIC 对象输入；统一按官方行为要求 HTTP 200、finish_reason=stop、无推理且输出 red；不设置 P0/P1；专属全轮次 HTML+MD 邮件附件，默认收集排除，仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_CHXI_AGDC2_196', defaultValue: false, description: 'CHXI196类测试 - 辰希科技 AGDC2-196 平台差异官方行为复验 6 用例（Messages 同名工具 400 duplicated、Responses prompt_cache_key 回显与官方 10 字段默认值、Chat 非流式无 prompt_cache_options/logprobs、Messages thinking 无空 signature 且 usage 为官方 12 字段、380 秒缓存过期后命中=0且重新写入>0；不固定缓存绝对数值，不设置 P0/P1；专属全轮次 HTML+MD 邮件附件，默认收集排除，仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST）')
-        booleanParam(name: 'MARKER_XYGF_AGDC2_204', defaultValue: false, description: 'XYG204类测试 - 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 68 节点（A01 identical基线；A02-A04正式R1精确cache_write=3072且尾部变化10 tokens，A03逐轮判定R2-R5，A04在R6前等待2秒并验证R6-R8完整重发；A05含r=0的4种mod64落点×4-16全部整数余量共52项，A06为64/128/256深分叉12项；变尾净命中==冷写且允许0<=写入<冷写以兼容分叉补写，identical写入=0；跨节点/本地驱逐/DFKV L3未覆盖，黑盒通过不等于分布式验收完成；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
+        booleanParam(name: 'MARKER_XYGF_AGDC2_204', defaultValue: false, description: 'XYG204类测试 - 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 56常规节点+1个A07独立集成节点（A01 identical基线；A02-A04正式R1精确cache_write=3072且尾部变化10 tokens，A03逐轮判定R2-R5，A04在R6前等待2秒并验证R6-R8完整重发；A05含r=0的4种mod64落点×4-16全部整数余量共52项且同前缀校准，变尾cached>0且禁止全量重写，A02-A04净命中==3072，identical写入=0；A07默认REVIEW，XYGF204_DFKV_L3_INTEGRATION=1时执行flush_cache，仅覆盖单节点L3读取与变尾自愈，跨节点/本地主动驱逐/Mamba state共享未覆盖；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_PIOY_AGDC2_209', defaultValue: false, description: 'PO209类测试 - 派欧云工单 AGDC2-209 工具结果 content 兼容性复验 6 用例（P209-01空串在原256预算下仅验证HTTP200，P209-01B将预算提高到4096并验证正文非空；null/缺 content 字段均 HTTP 200 并续写，纯空白说明无数据且建议重试，正常非空结果保留北京/晴/23；专属 CYTS 风格全轮次 HTML+MD 邮件附件，默认收集排除，仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST）')
         choice(name: 'SPECIFIC_TEST', choices: [
             'none',
@@ -397,6 +398,7 @@ pipeline {
                 println("ReasoningEffort: ${params.REASONING_EFFORT ?: '(空)'}")
                 println("参考工作流模型(AGDC2-74): ${params.REF_MODEL_NAME ?: '(空)'}")
                 println("直链过期慢用例(AGDC2-74): ${params.AGDC2_74_LINK_EXPIRY}")
+                println("DFKV L3集成(A07): ${params.XYGF204_DFKV_L3_INTEGRATION}")
                     println("采样参数:     ${params.SAMPLING_PARAMS ?: '(空, 不覆盖)'}")
                     def markerDisplay = markerDisplayText()
                     println("测试标记:     ${markerDisplay}")
@@ -477,6 +479,11 @@ if [ "${cacheTtlSelected}" = "true" ]; then
     # 仅缓存 TTL 租户隔离场景读取第二/第三把 Key；不打印、不写入报告
     export TTL_API_KEY='${ttlApiKey}'
     export TTL_API_KEY_3='${ttlApiKey3}'
+fi
+
+if [ "${params.XYGF204_DFKV_L3_INTEGRATION}" = "true" ]; then
+    # 仅 AGDC2-204 A07 读取；默认不执行 flush_cache
+    export XYGF204_DFKV_L3_INTEGRATION=1
 fi
 
 if [ -n "${params.SPECIFIC_TEST}" ] && [ "${params.SPECIFIC_TEST}" != "none" ]; then

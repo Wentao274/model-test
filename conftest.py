@@ -1346,7 +1346,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "xygf_agdc2_204: 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 68 节点（精确3072+10-token R1-R8、R6前2秒、4种mod64落点×4-16全余量52项、64/128/256深分叉12项；变尾允许分叉补写但禁止全量重写；DFKV分布式验收未覆盖；专属全轮次HTML+MD，默认收集排除；不进SPECIFIC_TEST）",
+        "xygf_agdc2_204: 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 56常规节点+1个A07独立集成节点（精确3072+10-token R1-R8、R6前2秒、4种mod64落点×4-16全余量52项；A05同前缀校准，变尾cached>0且禁止全量重写，A02-A04净命中==3072；A07默认REVIEW，XYGF204_DFKV_L3_INTEGRATION=1时执行flush_cache，仅覆盖单节点L3读取与变尾自愈；专属全轮次HTML+MD，默认收集排除；不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
