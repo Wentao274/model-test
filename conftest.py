@@ -1314,7 +1314,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "lty_agdc2_177: LTY类测试 - 杭州灵通云 AGDC2-177 整改核验 9 用例（R2/R4 流式 usage 与键序、Chat/Responses 非流式扩展清理、Files POST 400/GET 200、1M 输入 200、5m 390s 过期 slow_ttl、system 无 content 400；专属 HTML+MD，默认收集排除，不进 SPECIFIC_TEST）",
+        "lty_agdc2_177: LTY类测试 - 杭州灵通云 AGDC2-177 整改核验 10 用例（R2/R4 流式 usage 与键序（Responses以response.completed结束）、Chat/Responses 非流式扩展清理、Files POST 400/GET 200、1M 非流式/流式各一次均200+OK且总耗时<=70s并记录首字节/分块计时、5m 390s后cached缺失/0且重写>0、两发回显prompt_cache_key slow_ttl、system仅tools无content按官方两发200（1081或合法calculate）；专属 HTML+MD，默认收集排除，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1346,7 +1346,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "xygf_agdc2_204: 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 56常规节点+1个A07独立集成节点（精确3072+10-token R1-R8、R6前2秒、4种mod64落点×4-16全余量52项；A05同前缀校准，变尾cached>0且禁止全量重写，A02-A04净命中==3072；A07默认REVIEW，XYGF204_DFKV_L3_INTEGRATION=1时执行flush_cache，仅覆盖单节点L3读取与变尾自愈；专属全轮次HTML+MD，默认收集排除；不进SPECIFIC_TEST）",
+        "xygf_agdc2_204: 象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验 56常规节点+1个A07独立集成节点（精确3072+10-token R1-R8、R6前2秒、4种mod64落点×4-16全余量52项；A05同前缀校准，变尾cached>0且禁止全量重写，A02-A04净命中==3072；A07默认REVIEW，XYGF204_DFKV_L3_INTEGRATION=1时执行flush_cache并校验响应（非200/非JSON FAIL，模糊JSON REVIEW），仅覆盖单节点L3读取与变尾自愈；专属全轮次HTML+MD，默认收集排除；不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

@@ -182,10 +182,31 @@ def _round_summary_line(rd: dict) -> str:
         "耗时 {}s".format(elapsed if elapsed is not None else "-"),
         "finish={}".format(finish if finish is not None else "-"),
     ]
-    if resp.get("done") is True:
+    if resp.get("terminal_event"):
+        parts.append(str(resp["terminal_event"]))
+    elif resp.get("done") is True:
         parts.append("[DONE]")
     elif resp.get("done") is False:
         parts.append("done=False")
+    timing = resp.get("timing_metrics") or {}
+    if timing:
+        if timing.get("request_character_count") is not None:
+            parts.append("请求字符数={}".format(timing["request_character_count"]))
+        if timing.get("response_headers_elapsed") is not None:
+            parts.append("响应头={}s".format(timing["response_headers_elapsed"]))
+        parts.append("首字节={}s；完成={}s".format(
+            timing.get("first_byte_elapsed")
+            if timing.get("first_byte_elapsed") is not None else "-",
+            timing.get("completion_elapsed")
+            if timing.get("completion_elapsed") is not None else "-"))
+        parts.append("网络块={}".format(timing.get("network_chunk_count", "-")))
+        if timing.get("transport_mode") == "sse":
+            parts.append("SSE帧={}；正文块={}".format(
+                timing.get("stream_frame_count", "-"),
+                timing.get("content_chunk_count", "-")))
+        if timing.get("max_inter_chunk_gap_elapsed") is not None:
+            parts.append("最大块间隔={}s".format(
+                timing["max_inter_chunk_gap_elapsed"]))
     if resp.get("block_types"):
         parts.append("块序列={}".format(_json_text(resp["block_types"])))
     if resp.get("tool_calls"):

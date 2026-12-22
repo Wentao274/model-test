@@ -3,7 +3,8 @@
 
 复用 base/weiy_agdc2_141_html_report.py 的 stone 样式与全轮次展示，输入
 lty_agdc2_177_records.json，输出专属 HTML 与 Markdown。报告保留响应摘要、
-不截断的完整原始响应、curl 复现、实测、预期及失败原因，接入 Jenkins 现有
+R07 首字节/完成/分块间隔计时、不截断的完整原始响应、curl 复现、实测、
+预期及失败原因，接入 Jenkins 现有
 报告拉取和邮件附件流程。
 
 离线重生成：

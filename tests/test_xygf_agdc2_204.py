@@ -16,6 +16,8 @@ cached_tokens=0 且每轮重写 3,072 tokens；R6-R8 完整重发后才连续命
 - A07：独立 DFKV L3 集成场景，仅显式设置 XYGF204_DFKV_L3_INTEGRATION=1
   时执行。冷写后 HTTP POST /flush_cache 仅清 L1，先以 identical 验证 L3
   可读取，再以连续变尾验证自愈；未启用时只记录 REVIEW，不调用 flush。
+  flush 非 200、非 JSON 或明确失败时判 FAIL；200 JSON 未含明确清理成功
+  字段时判 REVIEW。接口明确成功也不等于物理清除或跨节点全部清除。
   当前只有单节点证据，不据此宣称跨节点路由或共享 Mamba state 验收通过。
 
 冷写响应未返回 cached_tokens 时按 0 处理，只有变尾/热读缺失才按 MISS。
@@ -62,31 +64,46 @@ _DFKV_L3_ENV = "XYGF204_DFKV_L3_INTEGRATION"
 def _append_round(payload: Dict[str, Any], out: Dict[str, Any],
                   round_kind: str) -> None:
     usage = out.get("usage") or {}
+    resp_body = {
+        "status": out.get("status"),
+        "request_id": out.get("request_id"),
+        "finish": out.get("finish"),
+        "usage": usage,
+        "cache_observation": {
+            "prompt_tokens": _usage_int(usage, "prompt_tokens"),
+            "cached_tokens": _cache_metric(usage, "cached_tokens"),
+            "cache_write_tokens": _cache_metric(usage, "cache_write_tokens"),
+            "mod64": {
+                "prompt_tokens": _mod64(_usage_int(usage, "prompt_tokens")),
+                "cached_tokens": _mod64(_cache_metric(usage, "cached_tokens")),
+                "cache_write_tokens": _mod64(_cache_metric(usage, "cache_write_tokens")),
+            },
+        },
+        "content": (out.get("content") or "")[:400],
+        "reasoning": (out.get("reasoning") or "")[:200],
+        "text_head": (out.get("text") or "")[:500],
+        "raw_response": out.get("text") or "",
+    }
+    if round_kind == "flush_l1":
+        text_head = resp_body.pop("text_head")
+        raw_response = resp_body.pop("raw_response")
+        resp_body.update({
+            "content_type": out.get("content_type"),
+            "response_headers": out.get("response_headers") or {},
+            "json_response": out.get("json_response"),
+            "flush_verdict": out.get("flush_verdict"),
+            "flush_evidence": out.get("flush_evidence"),
+            "text_head": text_head,
+            "raw_response": raw_response,
+        })
     _PENDING_ROUNDS.append({
         "scene": _CURRENT_SCENE,
-        "endpoint": "chat",
+        "endpoint": out.get("endpoint") or "chat",
         "round_kind": round_kind,
+        "request_method": out.get("request_method") or "POST",
+        "request_url": out.get("request_url"),
         "req_body": payload,
-        "resp_body": {
-            "status": out.get("status"),
-            "request_id": out.get("request_id"),
-            "finish": out.get("finish"),
-            "usage": usage,
-            "cache_observation": {
-                "prompt_tokens": _usage_int(usage, "prompt_tokens"),
-                "cached_tokens": _cache_metric(usage, "cached_tokens"),
-                "cache_write_tokens": _cache_metric(usage, "cache_write_tokens"),
-                "mod64": {
-                    "prompt_tokens": _mod64(_usage_int(usage, "prompt_tokens")),
-                    "cached_tokens": _mod64(_cache_metric(usage, "cached_tokens")),
-                    "cache_write_tokens": _mod64(_cache_metric(usage, "cache_write_tokens")),
-                },
-            },
-            "content": (out.get("content") or "")[:400],
-            "reasoning": (out.get("reasoning") or "")[:200],
-            "text_head": (out.get("text") or "")[:500],
-            "raw_response": out.get("text") or "",
-        },
+        "resp_body": resp_body,
         "status": out.get("status"),
         "elapsed": round(out.get("elapsed") or 0, 3),
     })
@@ -328,7 +345,7 @@ def _finish(title: str, ref: str, expect: str, failures: List[str],
 
 
 def _finish_review(title: str, ref: str, expect: str, notes: List[str]) -> None:
-    """未启用独立集成场景时只登记 REVIEW，不伪造 PASS/FAIL。"""
+    """未启用或 flush 证据不足时只登记 REVIEW，不伪造 PASS/FAIL。"""
     rounds = list(_PENDING_ROUNDS)
     del _PENDING_ROUNDS[:]
     last = rounds[-1] if rounds else {}
@@ -494,10 +511,76 @@ def _run_customer_sequence(api_client: ModelAPIClient, test_logger,
     _finish(title, ref, expect, failures, test_logger)
 
 
+def _safe_flush_response_headers(headers: Any) -> Dict[str, str]:
+    """只保留 flush 判定和路由关联所需响应头，排除凭据及 Cookie。"""
+    related = (
+        "request-id", "trace", "prefill", "decode", "node", "instance",
+        "worker", "replica", "pod", "upstream", "hostname", "host-name",
+        "cache", "flush",
+    )
+    sensitive = ("authorization", "cookie", "api-key", "token", "secret")
+    result: Dict[str, str] = {}
+    for key, value in (headers or {}).items():
+        name = str(key)
+        lowered = name.lower()
+        if any(part in lowered for part in sensitive):
+            continue
+        if (lowered in {"content-type", "server", "via"}
+                or any(part in lowered for part in related)):
+            result[name] = str(value)[:1000]
+    return result
+
+
+def _flush_json_verdict(data: Dict[str, Any]) -> Tuple[str, str]:
+    """只接受明确的 flushed/cleared 证据；普通 success=true 仍需核验。"""
+    confirmations: List[str] = []
+    failures: List[str] = []
+    confirm_keys = {
+        "flushed", "cache_flushed", "cleared", "cache_cleared",
+        "flush_succeeded", "flush_completed",
+    }
+    confirm_words = {"true", "success", "succeeded", "flushed", "cleared", "completed"}
+    failure_words = {"false", "error", "failed", "failure"}
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                name = str(key)
+                normalized = name.lower().replace("-", "_")
+                child = f"{path}.{name}"
+                text = str(item).strip().lower()
+                if normalized in confirm_keys:
+                    if item is True or text in confirm_words:
+                        confirmations.append(f"{child}={item!r}")
+                    elif item is False or text in failure_words:
+                        failures.append(f"{child}={item!r}")
+                if normalized in {"success", "ok"} and item is False:
+                    failures.append(f"{child}=False")
+                if (normalized in {"status", "state"}
+                        and text in {"error", "failed", "failure"}):
+                    failures.append(f"{child}={item!r}")
+                if normalized == "error" and item not in (None, "", False):
+                    failures.append(f"{child}={item!r}")
+                visit(item, child)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                visit(item, f"{path}[{index}]")
+
+    visit(data, "$")
+    if failures:
+        return "FAIL", "明确失败：" + "；".join(failures)
+    if confirmations:
+        return "CONFIRMED", "接口明确返回清理成功：" + "；".join(confirmations)
+    return "REVIEW", "JSON 未包含明确的 flushed/cleared 成功字段"
+
+
 def _flush_l1_cache(api_client: ModelAPIClient, test_logger) -> Dict[str, Any]:
     """按开发口径调用 flush_cache：只清 L1，保留 DFKV L3。"""
+    global _CURRENT_SCENE
     scene = "A07 POST /flush_cache（仅清 L1，保留 DFKV L3）"
-    payload = {"operation": "flush_cache", "scope": "L1"}
+    _CURRENT_SCENE = scene
+    payload: Dict[str, Any] = {}
+    url = f"{api_client.base_url}/flush_cache"
     TestLogger.log_request(
         test_logger,
         [{"role": "system", "content": "POST /flush_cache；仅清 L1，保留 DFKV L3"}],
@@ -510,35 +593,64 @@ def _flush_l1_cache(api_client: ModelAPIClient, test_logger) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "status": None,
         "request_id": None,
+        "request_method": "POST",
+        "request_url": url,
+        "endpoint": "flush_cache",
         "text": "",
         "usage": {},
         "content": "",
         "reasoning": "",
         "finish": None,
         "elapsed": 0,
+        "content_type": None,
+        "response_headers": {},
+        "json_response": None,
+        "flush_verdict": "FAIL",
+        "flush_evidence": "未收到 flush_cache 响应",
     }
     try:
         response = api_client.session.post(
-            f"{api_client.base_url}/flush_cache",
-            json={},
+            url,
+            json=payload,
             headers=headers,
             timeout=api_client.timeout,
         )
         out["status"] = response.status_code
         out["text"] = response.text
-        out["request_id"] = response.headers.get("x-request-id")
+        out["request_id"] = (
+            response.headers.get("x-request-id")
+            or response.headers.get("X-Request-Id")
+        )
+        out["content_type"] = response.headers.get("Content-Type")
+        out["response_headers"] = _safe_flush_response_headers(response.headers)
         try:
             data = response.json()
         except ValueError:
-            data = {}
-        if isinstance(data, dict):
-            out["data"] = data
-            out["request_id"] = out["request_id"] or data.get("id")
-            out["usage"] = data.get("usage") or {}
-            out["content"] = str(data.get("message") or response.text[:400])
-            out["finish"] = data.get("finish_reason")
+            out["flush_evidence"] = (
+                f"HTTP {response.status_code}，响应不是有效 JSON，"
+                "无法确认 flush_cache 执行结果"
+            )
+        else:
+            out["json_response"] = data
+            if not isinstance(data, dict):
+                out["flush_evidence"] = "flush_cache 应返回 JSON 对象"
+            else:
+                out["data"] = data
+                out["request_id"] = out["request_id"] or data.get("id")
+                out["usage"] = data.get("usage") or {}
+                out["content"] = str(data.get("message") or response.text[:400])
+                out["finish"] = data.get("finish_reason")
+                verdict, evidence = _flush_json_verdict(data)
+                out["flush_verdict"] = verdict
+                out["flush_evidence"] = evidence
+            if response.status_code != 200:
+                out["flush_verdict"] = "FAIL"
+                out["flush_evidence"] = (
+                    f"HTTP {response.status_code}；" + out["flush_evidence"]
+                )
     except requests.RequestException as exc:
         out["text"] = str(exc)
+        out["flush_evidence"] = f"flush_cache 请求异常：{exc}"
     out["elapsed"] = time.time() - started
     _append_round(payload, out, "flush_l1")
     return out
@@ -548,8 +660,10 @@ def _run_dfkv_l3_sequence(api_client: ModelAPIClient, test_logger) -> None:
     title = "A07 L1清除后DFKV L3命中与连续变尾自愈（单节点）"
     ref = _REF + "；验收标准1；HTTP POST /flush_cache仅清L1；单节点证据"
     expect = (
-        "R2 identical 在仅清L1后 cached=3072且写入=0；R3-R5 连续变尾均 "
-        "cached=3072且0<=写入<3072；不声明跨节点或Mamba state共享已覆盖"
+        "flush_cache HTTP 200且JSON含明确清理成功字段；非200/非JSON/明确失败"
+        "判FAIL，证据不足的JSON判REVIEW；R2 identical 在仅清L1后 cached=3072"
+        "且写入=0；R3-R5 连续变尾均 cached=3072且0<=写入<3072；不声明物理"
+        "清除、跨节点或Mamba state共享已覆盖"
     )
     if not _dfkv_l3_integration_enabled():
         _finish_review(
@@ -565,10 +679,20 @@ def _run_dfkv_l3_sequence(api_client: ModelAPIClient, test_logger) -> None:
         return
     prompt_tokens = _usage_int(cold["result"].get("usage") or {}, "prompt_tokens")
     flush = _flush_l1_cache(api_client, test_logger)
-    if flush.get("status") != 200:
+    flush_verdict = flush.get("flush_verdict")
+    flush_evidence = flush.get("flush_evidence") or "无 flush 判定证据"
+    if flush_verdict == "REVIEW":
+        note = (
+            f"[{title}] {flush_evidence}；仅登记 REVIEW，不执行 L3 命中判定；"
+            f"原始响应={flush.get('text', '')[:300]!r}"
+        )
+        _finish_review(title, ref, expect, [note])
+        pytest.skip(note)
+    if flush_verdict != "CONFIRMED":
         failures.append(
-            f"[{title}] flush_cache HTTP {flush.get('status')}（应200），"
-            f"响应={flush.get('text', '')[:300]!r}"
+            f"[{title}] flush_cache 未确认成功：{flush_evidence}；"
+            f"HTTP={flush.get('status')}，Content-Type={flush.get('content_type')!r}，"
+            f"原始响应={flush.get('text', '')[:300]!r}"
         )
         _finish(title, ref, expect, failures, test_logger)
         return

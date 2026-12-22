@@ -2,19 +2,21 @@
 """象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验报告生成器。
 
 复用 CYTS 风格组件，输出专属 HTML + Markdown。报告包含总体结论、用例导航、
-逐轮请求体、响应摘要、原始 JSON、缓存 usage、request id、实测与期望、
-失败原因及 curl 复现。
+逐轮请求体、响应摘要、原始响应、缓存 usage、request id、flush 响应头与
+判定、实测与期望、失败原因及 curl 复现。
 """
 
 import argparse
 import io
+import json
 import os
 from datetime import datetime
 from typing import List, Optional, Tuple
 
 from base.raw_response_report import full_response_html, full_response_markdown
 from base.xgyj_html_report import (
-    _CSS, _curl_for_round, _esc, _fmt_body, _round_summary_line, load_records,
+    _CSS, _curl_for_round as _default_curl_for_round, _esc, _fmt_body,
+    _round_summary_line, load_records,
 )
 
 _TITLE = "象元工坊 AGDC2-204 Prompt Cache 变尾与恢复复验报告"
@@ -23,8 +25,39 @@ _SCOPE_NOTE = (
     "范围声明：本报告覆盖普通 API 可验证的 3072 变尾、完整重发和 checkpoint "
     "余量行为；A07 仅覆盖单节点 L1 清除后的 DFKV L3 读取与变尾自愈。"
     "跨节点路由、本地条目主动驱逐和 Mamba state 跨节点共享未覆盖，"
-    "全部通过不等于分布式 DFKV 验收完成。"
+    "全部通过不等于分布式 DFKV 验收完成。flush 接口明确成功不等于缓存"
+    "已物理清除或跨节点全部清除；证据不足时仅记 REVIEW。"
 )
+
+
+def _curl_for_round(round_data: dict, base_url: str) -> str:
+    """flush 使用录制的实际 URL/请求体，普通请求沿用既有 curl 生成逻辑。"""
+    request_url = round_data.get("request_url")
+    if not request_url:
+        return _default_curl_for_round(round_data, base_url)
+    method = round_data.get("request_method") or "POST"
+    body = json.dumps(round_data.get("req_body") or {}, ensure_ascii=False)
+    return " \\\n  ".join([
+        f'curl -s -X {method} "{request_url}"',
+        '-H "Content-Type: application/json"',
+        '-H "Authorization: Bearer $API_KEY"',
+        f"-d '{body}'",
+    ])
+
+
+def _round_flush_summary(round_data: dict) -> str:
+    if round_data.get("round_kind") != "flush_l1":
+        return ""
+    response = round_data.get("resp_body") or {}
+    verdict = response.get("flush_verdict") or "UNKNOWN"
+    label = {
+        "CONFIRMED": "接口明确成功",
+        "REVIEW": "待核验",
+        "FAIL": "失败",
+    }.get(verdict, "未记录")
+    content_type = response.get("content_type") or "N/A"
+    evidence = response.get("flush_evidence") or "无判定说明"
+    return f"；flush判定={label}；Content-Type={content_type}；{evidence}"
 
 
 def _round_mod64_summary(round_data: dict) -> str:
@@ -81,7 +114,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 f"<details><summary>curl 复现</summary><pre>{_esc(_curl_for_round(round_data, base_url))}</pre></details></div>")
             actual_lines.append(
                 f"轮次 {number} · {_esc(scene)}：{_esc(_round_summary_line(round_data))}"
-                f"；{_esc(_round_mod64_summary(round_data))}")
+                f"；{_esc(_round_mod64_summary(round_data))}"
+                f"{_esc(_round_flush_summary(round_data))}")
         if not rounds_html:
             rounds_html.append(
                 f"<details><summary>请求体</summary><pre>{_esc(_fmt_body(record.get('req_body')))}</pre></details>"
@@ -171,7 +205,24 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         for number, round_data in enumerate(record.get("rounds") or [], 1):
             scene = round_data.get("scene", "") or round_data.get("endpoint", "")
             lines.append(f"- 轮次 {number} · {scene}（{round_data.get('endpoint', '')}）："
-                         f"{_round_summary_line(round_data)}；{_round_mod64_summary(round_data)}")
+                         f"{_round_summary_line(round_data)}；{_round_mod64_summary(round_data)}"
+                         f"{_round_flush_summary(round_data)}")
+            if round_data.get("round_kind") == "flush_l1":
+                response = round_data.get("resp_body") or {}
+                flush_detail = {
+                    "status": response.get("status"),
+                    "request_id": response.get("request_id"),
+                    "content_type": response.get("content_type"),
+                    "response_headers": response.get("response_headers") or {},
+                    "json_response": response.get("json_response"),
+                    "flush_verdict": response.get("flush_verdict"),
+                    "flush_evidence": response.get("flush_evidence"),
+                }
+                lines.extend([
+                    "", "  **flush_cache 响应与判定：**", "", "  ```json",
+                    "  " + _fmt_body(flush_detail, 8000).replace("\n", "\n  "),
+                    "  ```", "",
+                ])
             raw_md = full_response_markdown(round_data.get("resp_body") or {})
             if raw_md:
                 lines.extend(["", raw_md])
