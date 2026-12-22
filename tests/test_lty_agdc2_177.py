@@ -1,25 +1,38 @@
-"""杭州灵通云 AGDC2-177 整改核验套件（10 用例）。
+"""杭州灵通云 AGDC2-177 整改核验套件（14 用例）。
 
 来源：ones工单/杭州灵通云/AGDC2-177/lynxtoncloud_整改需求.html 与产品经理口径。
-纳入 R2/R4/R6/R7/R8/R11；R1/R3/R5/R9/R10 与官方一致或暂不修改，不添加。
+纳入 R2/R3/R4/R5/R6/R7/R8/R9/R10/R11；R1 与官方一致或暂不修改，不添加。
 
 - R02/R04 流式 usage 与键序：唯一长前缀两发，finish 后必须有独立 choices=[]+usage
   帧，choice/top usage 同时存在须一致；命中时顶层与嵌套 cached_tokens>0 且相等，
   未命中时两处 cached_tokens 缺失；所有 chunk 无 template_cached_tokens/logprobs；
   全响应体无 prompt_cache_options；顶层与 usage 键序符合官方样本。冷写计量仅观察。
+- R03 流式 tool_calls：Moonshot 官方 2026-12-22 首帧给 id/name，后续 24 段
+  非空 arguments 可拼接为合法 JSON，符合客户增量预期；用例要求至少 2 段，
+  不硬编码官方分片数量或 200 字正文长度。
 - R04A/B Chat/Responses 非流式均要求 HTTP 200，且响应体及嵌套字段中不得出现
   prompt_cache_options；R04C Responses 流式按 Moonshot 官方 2026-12-22 样本
   以 response.completed 为最后 JSON 帧（不要求[DONE]），校验顶层/usage 键序、
   非空 usage 仅出现一次，并移除 prompt_cache_options/cache_creation。
+- R05 Responses 音频：纯文本与文本+0.6 秒合法 WAV 各一发。Moonshot 官方
+  2026-12-22 纯文本 HTTP 200、input_tokens=91（数值不硬编码），文本+input_audio
+  HTTP 400+invalid_request_error，错误包含 unknown content part type: input_audio；
+  禁止以 200 静默丢弃音频。内存生成 WAV，无音频临时文件。
 - R06 Files：purpose=video 的真实 MP4 multipart POST 要 400；GET /v1/files 要 200。
 - R07 长输入：A×1,000,000 + 固定后缀（实测 1,000,013 字符），非流式与
   流式各发一次；均要求 HTTP 200、总完成耗时<=70s、content.strip()==OK，
   记录响应头、首字节、完成和网络块到达时间；流式另要求有效 SSE+[DONE]
   且无传输异常，并记录最大块间隔。不调用官方接口做对比。
-- R08 TTL：同前缀冷写后真实等待 390s，两发均要求顶层回显请求的
-  prompt_cache_key；首发未命中+有效写入，第二轮 cached_tokens=0或缺失且
-  重新写入>0。TTL 与 KEY 分类判定，首轮 KEY 失败不阻断有效基线的复测。
+- R08 TTL：同前缀冷写后真实等待 390s，首发未命中+有效写入，第二轮
+  cached_tokens=0或缺失且重新写入>0；prompt_cache_key 仅记录请求值、回显
+  及匹配情况，不强制回显。Moonshot 官方 2026-12-22 两发均未回显该字段。
   标记 slow_ttl。
+- R09 prompt_cache_options ttl=1h：按客户规范要求 HTTP 200、1h 写入响应头
+  >0、5m 写入响应头=0、usage.cache_write_tokens>0；不对 cached_tokens 或
+  prompt_cache_options 响应字段增加额外断言。
+- R10 工具错误回传：Moonshot 官方 2026-12-22 同形态实测与供应商一致，
+  均再次调用 get_weather(city=上海)；作为官方行为回归纳入，不视为供应商
+  特有缺陷，也不要求模型必须解释失败或停止重试。
 - R11 system 完全无 content 且内嵌 tools：Moonshot 官方 2026-12-22 原始请求
   两发均 HTTP 200+stop+正文1081、无 tool_calls；套件同样两发，每发允许直接
   回答1081或合法 calculate(23*47) 工具调用，不强制工具选择或缓存命中。
@@ -29,11 +42,16 @@ base/lty_agdc2_177_html_report.py 生成专属 HTML+Markdown。默认收集排�
 仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST。整模块采样参数豁免。
 """
 
+import base64
 import codecs
 import copy
+import io
 import json
+import math
+import struct
 import time
 import uuid
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -85,6 +103,17 @@ def _append_round(case: Dict[str, Any], payload: Any, out: Dict[str, Any],
         },
         "status": out.get("status"), "elapsed": round(out.get("elapsed") or 0, 3),
     })
+    if not stream and isinstance(payload, dict) and payload.get("prompt_cache_key"):
+        body = out.get("json")
+        echoed = body.get("prompt_cache_key") if isinstance(body, dict) else None
+        present = isinstance(body, dict) and "prompt_cache_key" in body
+        _PENDING_ROUNDS[-1]["resp_body"]["prompt_cache_key_observation"] = {
+            "request_prompt_cache_key": payload["prompt_cache_key"],
+            "response_field_present": present,
+            "response_prompt_cache_key": echoed,
+            "matches_request": echoed == payload["prompt_cache_key"],
+            "evaluation": "observation_only",
+        }
 
 
 def _post(api_client: ModelAPIClient, case: Dict[str, Any], payload: Dict[str, Any],
@@ -472,6 +501,161 @@ def _run_r2(api_client: ModelAPIClient, test_logger) -> None:
 # ---------------------------------------------------------------- 其他场景
 
 
+def _run_r3_stream_tool_incremental(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case(
+        "R03", "R3 流式 tool_calls 官方增量分片",
+        "流式tool_calls首帧给id/name且arguments逐段可拼接",
+        "HTTP200+[DONE]+finish=tool_calls；首个工具帧给非空id和save_text且"
+        "arguments为空；后续至少2段非空arguments，拼接JSON含非空title/content"
+        "（Moonshot官方2026-12-22共25个工具帧）")
+    payload = {
+        "model": api_client.model_name,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "messages": [{"role": "user", "content": "调用 save_text，title=测试，content 为 200 字说明，必须调用工具"}],
+        "tools": [{
+            "type": "function",
+            "function": {
+                "name": "save_text",
+                "description": "保存文本",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}, "content": {"type": "string"}},
+                    "required": ["title", "content"],
+                },
+            },
+        }],
+        "tool_choice": "required",
+        "max_completion_tokens": 4096,
+    }
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "R03 Chat 流式 save_text 增量工具调用"
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case, payload, stream=True)
+    failures = []
+    if result["status"] != 200:
+        failures.append(f"[R03] HTTP {result['status']}（官方为 200），"
+                        f"响应截400={result['text'][:400]!r}")
+        _finish(case, failures, test_logger)
+        return
+    if not result.get("done"):
+        failures.append("[R03] 未收到 [DONE]，流式响应未正常结束")
+    if result.get("finish") != "tool_calls":
+        failures.append(f"[R03] finish_reason={result.get('finish')!r}（官方为 tool_calls）")
+    tool_events = []
+    for recorded in result.get("frames") or []:
+        frame = recorded.get("data")
+        if not isinstance(frame, dict):
+            continue
+        for choice in frame.get("choices") or []:
+            for call in (choice.get("delta") or {}).get("tool_calls") or []:
+                function = call.get("function") or {}
+                tool_events.append({
+                    "id": call.get("id"),
+                    "type": call.get("type"),
+                    "name": function.get("name"),
+                    "arguments": function.get("arguments"),
+                })
+    if not tool_events:
+        failures.append("[R03] 未收到 delta.tool_calls 工具帧")
+        _finish(case, failures, test_logger)
+        return
+    first = tool_events[0]
+    if not isinstance(first["id"], str) or not first["id"]:
+        failures.append(f"[R03] 首个工具帧应给非空 id，实际={first['id']!r}")
+    if first["name"] != "save_text":
+        failures.append(f"[R03] 首个工具帧 name={first['name']!r}（应为 save_text）")
+    if first["type"] != "function":
+        failures.append(f"[R03] 首个工具帧 type={first['type']!r}（应为 function）")
+    if first["arguments"] not in (None, ""):
+        failures.append("[R03] 首个 id/name 工具帧的 arguments 应为空")
+    fragments = [event["arguments"] for event in tool_events[1:]
+                 if isinstance(event["arguments"], str) and event["arguments"]]
+    if len(fragments) < 2:
+        failures.append(f"[R03] 首帧后至少应有2段非空 arguments，实际={len(fragments)}")
+    assembled = "".join(fragments)
+    try:
+        parsed = json.loads(assembled) if assembled else None
+    except (TypeError, ValueError):
+        parsed = None
+    if not isinstance(parsed, dict):
+        failures.append(f"[R03] arguments 拼接后不是完整 JSON 对象：{assembled[:400]!r}")
+    else:
+        for field in ("title", "content"):
+            value = parsed.get(field)
+            if not isinstance(value, str) or not value.strip():
+                failures.append(f"[R03] 拼接 JSON 的 {field} 应为非空字符串，实际={value!r}")
+    _finish(case, failures, test_logger)
+
+
+def _r05_wav_base64() -> str:
+    """内存生成 0.6 秒、16kHz、单声道、16-bit PCM 合法 WAV。"""
+    rate = 16000
+    pcm = b"".join(
+        struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * index / rate)))
+        for index in range(int(rate * 0.6))
+    )
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(rate)
+        audio.writeframes(pcm)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _run_r5_responses_audio(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case(
+        "R05", "R5 Responses input_audio 官方行为",
+        "Responses纯文本200且input_audio按官方400明确拒绝",
+        "纯文本HTTP200且input_tokens>0（官方实测91，不硬编码供应商原94）；"
+        "文本+input_audio HTTP400+invalid_request_error，错误包含"
+        "unknown content part type: input_audio（Moonshot官方2026-12-22）",
+        path="/v1/responses")
+    text_part = {"type": "input_text", "text": "What is in this audio?"}
+    text_payload = {
+        "model": api_client.model_name,
+        "input": [{"role": "user", "content": [text_part]}],
+        "max_output_tokens": 32,
+    }
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    failures = []
+    _CURRENT_SCENE = "R05 Responses 纯文本官方基线"
+    _CURRENT_LOGGER = test_logger
+    text_result = _post(api_client, case, text_payload, stream=False)
+    if text_result["status"] != 200:
+        failures.append(f"[R05 纯文本] HTTP {text_result['status']}（官方为 200）")
+    else:
+        input_tokens = (text_result.get("usage") or {}).get("input_tokens")
+        if (not isinstance(input_tokens, int) or isinstance(input_tokens, bool)
+                or input_tokens <= 0):
+            failures.append(f"[R05 纯文本] input_tokens 应为正整数，实际={input_tokens!r}")
+
+    audio_part = {
+        "type": "input_audio",
+        "input_audio": {"data": _r05_wav_base64(), "format": "wav"},
+    }
+    audio_payload = copy.deepcopy(text_payload)
+    audio_payload["input"][0]["content"] = [copy.deepcopy(text_part), audio_part]
+    _CURRENT_SCENE = "R05 Responses 文本+input_audio 官方拒绝"
+    audio_result = _post(api_client, case, audio_payload, stream=False)
+    if audio_result["status"] != 400:
+        failures.append(
+            f"[R05 input_audio] HTTP {audio_result['status']}（官方为400，"
+            "禁止200静默丢弃音频）")
+    else:
+        body = audio_result.get("json") or {}
+        error = body.get("error") or {}
+        if error.get("type") != "invalid_request_error":
+            failures.append(f"[R05 input_audio] error.type={error.get('type')!r}（官方为 invalid_request_error）")
+        if error.get("code") != "invalid_request_error":
+            failures.append(f"[R05 input_audio] error.code={error.get('code')!r}（官方为 invalid_request_error）")
+        message = str(error.get("message") or "")
+        if "unknown content part type" not in message or "input_audio" not in message:
+            failures.append(f"[R05 input_audio] 错误信息应指出未知 input_audio 内容块：{message[:400]!r}")
+    _finish(case, failures, test_logger)
+
+
 def _run_files(api_client: ModelAPIClient, test_logger, method: str,
                expected_status: int) -> None:
     case = _case("R06", "R6 Files API 状态整改",
@@ -692,24 +876,13 @@ def _check_r08_no_cache_hit(result: Dict[str, Any], label: str,
             f"顶层={top}，嵌套={nested}")
 
 
-def _check_r08_prompt_cache_key(result: Dict[str, Any], expected_key: str,
-                                label: str, failures: List[str]) -> None:
-    body = result.get("json")
-    echoed = body.get("prompt_cache_key") if isinstance(body, dict) else None
-    if echoed != expected_key:
-        actual = ("字段缺失" if not isinstance(body, dict)
-                  or "prompt_cache_key" not in body else repr(echoed))
-        failures.append(
-            f"[{label} KEY] 响应顶层 prompt_cache_key 应回显 {expected_key!r}，"
-            f"实际={actual}")
-
-
 def _run_ttl_expiry(api_client: ModelAPIClient, test_logger) -> None:
     case = _case(
         "R08", "R8 默认 5m TTL 过期",
-        "同前缀390秒后未命中、重新写入且两发回显prompt_cache_key",
-        "两发HTTP200且顶层prompt_cache_key==请求键；首发未命中+写入>0；"
-        "390s后cached_tokens为0或缺失且重新写入>0")
+        "同前缀390秒后未命中且重新写入（prompt_cache_key仅观测）",
+        "两发HTTP200；首发未命中+写入>0；390s后cached_tokens为0或缺失且"
+        "重新写入>0；prompt_cache_key仅记录不强制回显（Moonshot官方"
+        "2026-12-22两发均未回显）")
     global _CURRENT_SCENE, _CURRENT_LOGGER
     nonce = uuid.uuid4().hex[:6]
     cache_key = f"ttl-{nonce}"
@@ -733,12 +906,11 @@ def _run_ttl_expiry(api_client: ModelAPIClient, test_logger) -> None:
         baseline_valid = False
     if first["status"] == 200:
         _check_r08_no_cache_hit(first, "R08 首次", failures)
-        _check_r08_prompt_cache_key(first, cache_key, "R08 首次", failures)
     if not baseline_valid:
         _finish(case, failures, test_logger)
         return
 
-    # KEY 回显失败不掩盖独立 TTL 结论；有效冷写基线仍真实等待 390 秒。
+    # 官方两轮均未回显 prompt_cache_key；仅记录观测，不影响独立 TTL 判定。
     time.sleep(390)
     _CURRENT_SCENE = "R08 390 秒后回读"
     second = _post(api_client, case, copy.deepcopy(payload), stream=False)
@@ -748,9 +920,138 @@ def _run_ttl_expiry(api_client: ModelAPIClient, test_logger) -> None:
         failures.append(f"[R08 TTL 回读] HTTP {second['status']}（应 200）")
     else:
         _check_r08_no_cache_hit(second, "R08 回读", failures)
-        _check_r08_prompt_cache_key(second, cache_key, "R08 回读", failures)
     if not isinstance(second_write, int) or isinstance(second_write, bool) or second_write <= 0:
         failures.append(f"[R08 TTL 回读] 过期后应重新写入>0，实际={second_write!r}")
+    _finish(case, failures, test_logger)
+
+
+def _run_r9_one_hour_cache_option(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case(
+        "R09", "R9 prompt_cache_options TTL 1h 客户规范",
+        "prompt_cache_options.ttl=1h应生效且1h写入>0、5m写入=0",
+        "HTTP200；Msh-Usage-Cache-Write-Tokens-1h>0、"
+        "Msh-Usage-Cache-Write-Tokens-5m=0；usage.cache_write_tokens>0")
+    payload = {
+        "model": api_client.model_name,
+        "messages": [
+            {"role": "system", "content": "fixed prefix ."},
+            {"role": "user", "content": "hi"},
+        ],
+        "prompt_cache_options": {"mode": "implicit", "ttl": "1h"},
+        "max_tokens": 64,
+    }
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "R09 prompt_cache_options ttl=1h 长TTL写入"
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case, payload, stream=False)
+    failures = []
+    if result["status"] != 200:
+        failures.append(f"[R09] HTTP {result['status']}（应 200），"
+                        f"响应截400={result['text'][:400]!r}")
+        _finish(case, failures, test_logger)
+        return
+    headers = {str(key).lower(): value
+               for key, value in (result.get("headers") or {}).items()}
+
+    def header_int(name: str):
+        try:
+            return int(str(headers.get(name)))
+        except (TypeError, ValueError):
+            return None
+
+    one_hour = header_int("msh-usage-cache-write-tokens-1h")
+    if one_hour is None or one_hour <= 0:
+        failures.append(
+            f"[R09] 响应头 msh-usage-cache-write-tokens-1h 应为正整数，"
+            f"实际={headers.get('msh-usage-cache-write-tokens-1h')!r}")
+    five_minutes = header_int("msh-usage-cache-write-tokens-5m")
+    if five_minutes != 0:
+        failures.append(
+            f"[R09] 响应头 msh-usage-cache-write-tokens-5m 应为 0，"
+            f"实际={headers.get('msh-usage-cache-write-tokens-5m')!r}")
+    details = (result.get("usage") or {}).get("prompt_tokens_details") or {}
+    write = details.get("cache_write_tokens")
+    if not isinstance(write, int) or isinstance(write, bool) or write <= 0:
+        failures.append(f"[R09] usage.cache_write_tokens 应为正整数，实际={write!r}")
+    _finish(case, failures, test_logger)
+
+
+def _validate_r10_retry_result(result: Dict[str, Any],
+                               failures: List[str]) -> None:
+    if result["status"] != 200:
+        failures.append(f"[R10] HTTP {result['status']}（官方为 200），"
+                        f"响应截400={result['text'][:400]!r}")
+        return
+    body = result.get("json") or {}
+    choices = body.get("choices") or []
+    message = (choices[0].get("message") or {}) if choices else {}
+    tool_calls = message.get("tool_calls") or []
+    finish = result.get("finish")
+    if finish != "tool_calls":
+        failures.append(f"[R10] finish_reason={finish!r}（官方为 tool_calls）")
+    if (result.get("content") or "").strip():
+        failures.append(f"[R10] 重试工具时不应有解释性正文，实际={result['content'][:200]!r}")
+    if len(tool_calls) != 1:
+        failures.append(f"[R10] 应再次调用一次 get_weather，实际 tool_calls={len(tool_calls)}")
+        return
+    call = tool_calls[0]
+    function = call.get("function") or {}
+    if call.get("type") != "function":
+        failures.append(f"[R10] tool_call.type={call.get('type')!r}（应为 function）")
+    if function.get("name") != "get_weather":
+        failures.append(f"[R10] 工具名={function.get('name')!r}（应为 get_weather）")
+    arguments = function.get("arguments")
+    try:
+        parsed = json.loads(arguments) if isinstance(arguments, str) else None
+    except (TypeError, ValueError):
+        parsed = None
+    city = parsed.get("city") if isinstance(parsed, dict) else None
+    if city != "上海":
+        failures.append(f"[R10] get_weather.arguments 的 city 应为上海，实际={arguments!r}")
+
+
+def _run_r10_tool_error_retry(api_client: ModelAPIClient, test_logger) -> None:
+    case = _case(
+        "R10", "R10 工具错误回传后的官方同工具重试",
+        "工具错误回传后按官方再次调用get_weather",
+        "HTTP200+finish=tool_calls；仅一次get_weather(city=上海)且无解释性正文"
+        "（Moonshot官方2026-12-22实测与供应商原始行为一致）")
+    call_id = f"call_r10_{uuid.uuid4().hex[:12]}"
+    payload = {
+        "model": api_client.model_name,
+        "messages": [
+            {"role": "user", "content": "上海天气怎么样？"},
+            {"role": "assistant", "tool_calls": [{
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": "get_weather",
+                    "arguments": json.dumps({"city": "上海"}, ensure_ascii=False),
+                },
+            }]},
+            {"role": "tool", "tool_call_id": call_id,
+             "content": json.dumps({"error": "upstream timeout"})},
+        ],
+        "tools": [{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "查天气",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                },
+            },
+        }],
+        "max_completion_tokens": 2048,
+    }
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    _CURRENT_SCENE = "R10 工具错误回传后官方同工具重试"
+    _CURRENT_LOGGER = test_logger
+    result = _post(api_client, case, payload, stream=False)
+    failures = []
+    _validate_r10_retry_result(result, failures)
     _finish(case, failures, test_logger)
 
 
@@ -929,10 +1230,16 @@ def _run_r4_responses_stream(api_client: ModelAPIClient, test_logger) -> None:
 
 @pytest.mark.lty_agdc2_177
 class TestLtyAGDC2_177:
-    """AGDC2-177：仅实现 PM 要求整改的 10 个场景。"""
+    """AGDC2-177：实现 PM 整改及官方行为回归的 14 个场景。"""
 
     def test_r2_stream_usage_and_extension_cleanup(self, api_client, test_logger):
         _run_r2(api_client, test_logger)
+
+    def test_r3_stream_tool_calls_incremental_arguments(self, api_client, test_logger):
+        _run_r3_stream_tool_incremental(api_client, test_logger)
+
+    def test_r5_responses_input_audio_official_rejection(self, api_client, test_logger):
+        _run_r5_responses_audio(api_client, test_logger)
 
     def test_r6_files_post_rejected_400(self, api_client, test_logger):
         _run_files(api_client, test_logger, "POST", 400)
@@ -951,6 +1258,14 @@ class TestLtyAGDC2_177:
     @pytest.mark.slow_ttl
     def test_r8_default_ttl_expires_after_390s(self, api_client, test_logger):
         _run_ttl_expiry(api_client, test_logger)
+
+    def test_r9_prompt_cache_options_one_hour_write_positive(
+            self, api_client, test_logger):
+        _run_r9_one_hour_cache_option(api_client, test_logger)
+
+    def test_r10_tool_error_retries_same_tool_official_behavior(
+            self, api_client, test_logger):
+        _run_r10_tool_error_retry(api_client, test_logger)
 
     def test_r11_system_without_content_official_acceptance(self, api_client, test_logger):
         _run_system_without_content(api_client, test_logger)

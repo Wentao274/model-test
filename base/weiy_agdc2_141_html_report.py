@@ -207,6 +207,11 @@ def _round_summary_line(rd: dict) -> str:
         if timing.get("max_inter_chunk_gap_elapsed") is not None:
             parts.append("最大块间隔={}s".format(
                 timing["max_inter_chunk_gap_elapsed"]))
+    key_observation = resp.get("prompt_cache_key_observation") or {}
+    if key_observation:
+        parts.append("prompt_cache_key回显={}；匹配={}".format(
+            "存在" if key_observation.get("response_field_present") else "缺失",
+            key_observation.get("matches_request")))
     if resp.get("block_types"):
         parts.append("块序列={}".format(_json_text(resp["block_types"])))
     if resp.get("tool_calls"):
@@ -356,6 +361,11 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if record.get("expect"):
             expect_html = ("<div class='expect'><b>期望结果：</b>{}</div>"
                            .format(_esc(record["expect"])))
+        official_html = ""
+        if record.get("official_note"):
+            official_html = (
+                "<div class='actual'><b>官方同请求实测（仅对照，不改变判定）：</b><br>{}</div>"
+                .format(_esc(record["official_note"]).replace("\n", "<br>")))
         failures_html = ""
         if record.get("failures"):
             failures_html = ("<h3>失败证据</h3><pre>{}</pre>".format(
@@ -369,7 +379,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
             "<span class='badge {mark}'>{verdict_text}</span></h2>"
             "<p class='muted'>问题分组：{rule} ｜ 协议：{protocol} ｜ "
             "路径：{path} ｜ 轮次数：{round_count} ｜ 总耗时：{elapsed}s</p>"
-            "{rounds}{expect}{failures}{observations}</section>".format(
+            "{rounds}{expect}{official}{failures}{observations}</section>".format(
                 index=index, cid=_esc(record.get("cid", "")),
                 title=_esc(record.get("title", "")), mark=mark,
                 verdict_text=verdict_text, rule=_esc(record.get("rule", "")),
@@ -378,7 +388,8 @@ def build_html(records: List[dict], model_name: str, base_url: str,
                 elapsed=_esc(record.get("elapsed")
                              if record.get("elapsed") is not None else "-"),
                 rounds="".join(rounds_html), expect=expect_html,
-                failures=failures_html, observations=observations_html))
+                official=official_html, failures=failures_html,
+                observations=observations_html))
 
     if failed:
         overall_badge = '<span class="badge FAIL">未全部通过</span>'
@@ -497,9 +508,15 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
             "- 总耗时：{}s".format(record.get("elapsed")
                                  if record.get("elapsed") is not None else "-"),
             "",
-            "**实测结果：**",
-            "",
         ])
+        if record.get("official_note"):
+            lines.extend([
+                "**官方同请求实测（仅对照，不改变判定）：**",
+                "",
+                record["official_note"],
+                "",
+            ])
+        lines.extend(["**实测结果：**", ""])
         rounds = record.get("rounds") or []
         if rounds:
             for number, raw_round in enumerate(rounds, 1):

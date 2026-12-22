@@ -3,8 +3,8 @@
 
 复用 base/weiy_agdc2_141_html_report.py 的 stone 样式与全轮次展示，输入
 lty_agdc2_177_records.json，输出专属 HTML 与 Markdown。报告保留响应摘要、
-R07 首字节/完成/分块间隔计时、不截断的完整原始响应、curl 复现、实测、
-预期及失败原因，接入 Jenkins 现有
+R07 首字节/完成/分块间隔计时、R03/R09 官方同请求对照、不截断的完整
+原始响应、curl 复现、实测、预期及失败原因，接入 Jenkins 现有
 报告拉取和邮件附件流程。
 
 离线重生成：
@@ -29,13 +29,45 @@ _TITLE = "AGDC2-177 杭州灵通云整改核验报告"
 _WEIY_TITLE = "AGDC2-141 唯元协议工具与缓存 TTL 问题核验报告"
 _WEIY_INTRO = ("本报告按用例完整保留各请求轮次，用于核对协议工具调用、缓存写入/回读\n"
                "及跨 TTL 档位行为；多轮实测不以最后一轮结果替代。")
-_LTY177_INTRO = ("本报告覆盖 R2/R4/R6/R7/R8/R11 的 PM 整改场景，逐轮保留请求与原始响应；\n"
-                 "R1/R3/R5/R9/R10 与官方一致或暂不修改，不纳入。")
+_LTY177_INTRO = ("本报告覆盖 R2/R3/R4/R5/R6/R7/R8/R9/R10/R11 的 PM 整改与官方行为回归场景，\n"
+                 "逐轮保留请求与原始响应；R1 与官方一致或暂不修改，不纳入。")
+_R03_OFFICIAL_NOTE = (
+    "Moonshot 官方 2026-12-22 按客户原始 R03 流式 save_text 请求实测：\n"
+    "HTTP 200，共 25 个 tool_calls 帧；首帧 id=save_text_0_69a3a64c、"
+    "type=function、name=save_text，arguments 为空；后续 24 段非空 arguments；\n"
+    "拼接后为合法 JSON，title/content 均存在；finish_reason=tool_calls，"
+    "最后收到 [DONE]。\n"
+    "对照结论：官方与客户要求的“首帧 id/name + arguments 逐段增量下发”一致，"
+    "不存在官方同样单帧整包的问题。"
+)
+_R09_OFFICIAL_NOTE = (
+    "Moonshot 官方 2026-12-22 按客户原始 R09 请求（kimi-k3.1-pro）实测：\n"
+    "HTTP 200；Msh-Usage-Cache-Write-Tokens-1h=\"0\"；\n"
+    "Msh-Usage-Cache-Write-Tokens-5m=\"0\"；\n"
+    "usage.prompt_tokens_details.cache_write_tokens=0；\n"
+    "cached_tokens 未返回，响应体无 prompt_cache_options。\n"
+    "官方响应 ID：chatcmpl-6b2a42061f7145881f5fdddb。\n"
+    "对照结论：客户规范要求 1h 写入>0，但官方同请求也为 0。R09 未通过仅表示\n"
+    "未达到客户指定目标，不应据此认定为供应商独有问题；该对照不证明 1h TTL 已生效。"
+)
+
+
+def _with_official_notes(records: List[dict]) -> List[dict]:
+    """仅为 R03/R09 附加官方同请求证据，不修改原 recorder 或用例判定。"""
+    enriched = []
+    for record in records:
+        item = dict(record)
+        if item.get("cid") == "R03":
+            item["official_note"] = _R03_OFFICIAL_NOTE
+        if item.get("cid") == "R09":
+            item["official_note"] = _R09_OFFICIAL_NOTE
+        enriched.append(item)
+    return enriched
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
                chip_name: str, engine: str) -> str:
-    return (_build_weiy_html(records, model_name, base_url, chip_name, engine)
+    return (_build_weiy_html(_with_official_notes(records), model_name, base_url, chip_name, engine)
             .replace(_WEIY_TITLE, _TITLE)
             .replace(_WEIY_INTRO, _LTY177_INTRO))
 
@@ -43,7 +75,7 @@ def build_html(records: List[dict], model_name: str, base_url: str,
 def build_markdown(records: List[dict], model_name: str, base_url: str,
                    chip_name: str, engine: str) -> str:
     return _build_weiy_markdown(
-        records, model_name, base_url, chip_name, engine).replace(
+        _with_official_notes(records), model_name, base_url, chip_name, engine).replace(
             _WEIY_TITLE, _TITLE)
 
 

@@ -1314,7 +1314,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "lty_agdc2_177: LTY类测试 - 杭州灵通云 AGDC2-177 整改核验 10 用例（R2/R4 流式 usage 与键序（Responses以response.completed结束）、Chat/Responses 非流式扩展清理、Files POST 400/GET 200、1M 非流式/流式各一次均200+OK且总耗时<=70s并记录首字节/分块计时、5m 390s后cached缺失/0且重写>0、两发回显prompt_cache_key slow_ttl、system仅tools无content按官方两发200（1081或合法calculate）；专属 HTML+MD，默认收集排除，不进 SPECIFIC_TEST）",
+        "lty_agdc2_177: LTY类测试 - 杭州灵通云 AGDC2-177 整改核验 14 用例（R2/R4 流式 usage 与键序（Responses以response.completed结束）、R03流式tool_calls首帧id/name+至少2段arguments可拼接JSON、Chat/Responses 非流式扩展清理、R05 Responses纯文本200/input_audio400 invalid_request_error、Files POST 400/GET 200、1M 非流式/流式各一次均200+OK且总耗时<=70s并记录首字节/分块计时、5m 390s后cached缺失/0且重写>0、prompt_cache_key仅观测（官方两发未回显） slow_ttl、R09 ttl=1h应生效且1h写入>0、5m=0、usage写入>0、R10工具错误后按官方再次调用get_weather(city=上海)、system仅tools无content按官方两发200（1081或合法calculate）；专属 HTML+MD，默认收集排除，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
