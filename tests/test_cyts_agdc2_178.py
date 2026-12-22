@@ -20,6 +20,9 @@ Moonshot 官方 api.moonshot.cn 并据实固化预期：
 - 两类 bill_interrupt 原始请求：官方均因 temperature=0.6 返回 400
   invalid_request_error（only 1 is allowed），并未进入有效 SSE 中断阶段；
   本套件只验证该官方协议行为，不宣称已核对实际账单。
+- 2026-12-22 补充复核：HS1E-ERR-007 与 RESP-019 官方均为 404
+  url.not_found、code=5、message=没找到对象、status=false；007 兼容现有
+  type=error 业务错误体，019 按 /v1/responses/compact 路由错误断言。
 
 TOL-051 为 PM 别名，客户素材 canonical ID 为 HS1E-TOL-015。MM-113 的 PM
 “40”按原报告明确期望及上下文解释为 HTTP 400。所有 18 项独立记录全轮次
@@ -51,6 +54,7 @@ _PATHS = {
     "compact": "/v1/responses/compact",
 }
 _OFFICIAL = "Moonshot官方2026-12-21复核（api.moonshot.cn/kimi-k3.1-pro）"
+_OFFICIAL_ROUTE_20261222 = "Moonshot官方2026-12-22复核（api.moonshot.cn；url.not_found）"
 _BARE_PNG_BASE64 = (
     "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAfElEQVR4nNXOQREAMAjAsK7+"
     "PTMRPLhGQd7QJnESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3"
@@ -558,7 +562,7 @@ class TestCytsAGDC2_178:
 
     def test_08_messages_unknown_model_404(self, api_client, test_logger):
         cid = "HS1E-ERR-007"
-        title = f"{cid} Messages不存在模型应404"
+        title = f"{cid} Messages不存在模型按官方404兼容错误结构"
         failures: List[str] = []
         payload = {
             "model": "no-such-model-hs1e", "max_tokens": 4096,
@@ -568,13 +572,27 @@ class TestCytsAGDC2_178:
         result = _run(api_client, test_logger, title, "messages", payload)
         _check_status(result, 404, cid, failures)
         data = result.get("data") or {}
-        if data.get("type") != "error":
-            failures.append(f"[{cid}] 顶层type={data.get('type')!r}（应error）")
-        if not _error_type(result):
-            failures.append(f"[{cid}] error.type应非空：{result.get('error')!r}")
+        if data.get("type") == "error":
+            if not _error_type(result):
+                failures.append(f"[{cid}] 业务错误体 error.type应非空：{result.get('error')!r}")
+        else:
+            official_route = (
+                data.get("error") == "url.not_found"
+                and data.get("code") == 5
+                and data.get("message") == "没找到对象"
+                and data.get("status") is False
+                and data.get("url") == "/v1/messages"
+            )
+            if not official_route:
+                failures.append(
+                    f"[{cid}] 应兼容业务type=error或官方url.not_found结构，"
+                    f"实际={data!r}")
         _check_error_message(result, cid, failures)
-        _finish(title, f"AGDC2-178 {cid}；PM整改口径",
-                "HTTP 404、顶层type=error、error.type/message非空", failures, test_logger)
+        _finish(
+            title, f"AGDC2-178 {cid}；{_OFFICIAL_ROUTE_20261222}",
+            "HTTP 404；兼容官方url.not_found（code=5、message=没找到对象、"
+            "status=false、url=/v1/messages）或现有type=error+error.type/message非空",
+            failures, test_logger)
 
     def test_09_responses_unknown_model_400(self, api_client, test_logger):
         cid = "HS1E-ERR-004"
@@ -590,18 +608,33 @@ class TestCytsAGDC2_178:
         _finish(title, f"AGDC2-178 {cid}；PM整改口径",
                 "HTTP 400且error.message非空", failures, test_logger)
 
-    def test_10_compact_missing_model_400(self, api_client, test_logger):
+    def test_10_compact_missing_model_official_404(self, api_client, test_logger):
         cid = "RESP-019"
-        title = f"{cid} compact缺少model应400"
+        title = f"{cid} compact缺少model按官方404 url.not_found"
         failures: List[str] = []
         payload = {"input": [{
             "content": "Compact this conversation.", "role": "user", "type": "message",
         }]}
         assert "model" not in payload
         result = _run(api_client, test_logger, title, "compact", payload)
-        _check_status(result, 400, cid, failures)
-        _finish(title, f"AGDC2-178 {cid}；PM整改口径",
-                "HTTP 400；不得缺失model时落入403", failures, test_logger)
+        _check_status(result, 404, cid, failures)
+        data = result.get("data") or {}
+        expected = {
+            "error": "url.not_found",
+            "code": 5,
+            "message": "没找到对象",
+            "url": "/v1/responses/compact",
+        }
+        for key, value in expected.items():
+            if data.get(key) != value:
+                failures.append(f"[{cid}] {key}={data.get(key)!r}（官方为 {value!r}）")
+        if data.get("status") is not False:
+            failures.append(f"[{cid}] status={data.get('status')!r}（官方为 false）")
+        _finish(
+            title, f"AGDC2-178 {cid}；{_OFFICIAL_ROUTE_20261222}",
+            "HTTP 404、url.not_found、code=5、message=没找到对象、status=false、"
+            "url=/v1/responses/compact；官方路由错误而非model业务校验",
+            failures, test_logger)
 
     def test_11_responses_reasoning_none_official_400(self, api_client, test_logger):
         cid = "responses_thinking_switch"
