@@ -1422,7 +1422,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "pioy_agdc2_209: 派欧云 AGDC2-209 工具结果 content 兼容性复验 5 用例（空串/null/缺字段续写，纯空白说明无数据并建议重试，正常非空结果保留关键数据；专属全轮次 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "pioy_agdc2_209: 派欧云 AGDC2-209 工具结果 content 兼容性复验 6 用例（P209-01空串256预算仅验HTTP200，P209-01B预算4096验证续写非空；null/缺字段续写，纯空白说明无数据并建议重试，正常非空结果保留关键数据；专属全轮次 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

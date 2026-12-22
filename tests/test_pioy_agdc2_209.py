@@ -1,9 +1,12 @@
-"""派欧云 AGDC2-209 工具结果 content 兼容性复验套件（5 用例）。
+"""派欧云 AGDC2-209 工具结果 content 兼容性复验套件（6 用例）。
 
 客户问题：工具消息 content 为空导致 HTTP 400。原始构造请求保留
 user→assistant(tool_calls)→tool 的触发链路和 call_123/get_weather，非流式。
 产品经理要求分别覆盖：空串、null、缺 content、纯空白和正常非空结果；
 不同形态分别断言，不把正常文本风格或具体 token 数硬编码为通过条件。
+空字符串场景按用户确认拆为两部分：P209-01 在原 256 预算下只验证协议
+准入 HTTP 200，避免把推理预算耗尽误判为协议拒绝；P209-01B 将预算提高
+到 4096，独立验证续写能力并要求正文非空。
 
 套件采用独立 recorder 全轮次记录请求、响应摘要、原始 JSON、HTTP 和耗时。
 base/pioy_agdc2_209_html_report.py 生成 CYTS 风格专属 HTML+Markdown；
@@ -99,7 +102,8 @@ def _send(api_client: ModelAPIClient, payload: Dict[str, Any]) -> Dict[str, Any]
     return out
 
 
-def _payload(api_client: ModelAPIClient, variant: str) -> Dict[str, Any]:
+def _payload(api_client: ModelAPIClient, variant: str,
+             max_tokens: int = 256) -> Dict[str, Any]:
     messages: List[Dict[str, Any]] = [
         {"role": "user", "content": "调用工具查询天气。"},
         {"role": "assistant", "content": None, "tool_calls": [{
@@ -123,7 +127,7 @@ def _payload(api_client: ModelAPIClient, variant: str) -> Dict[str, Any]:
         "messages": messages,
         "tools": [_TOOL],
         "stream": False,
-        "max_tokens": 256,
+        "max_tokens": max_tokens,
     }
 
 
@@ -133,10 +137,11 @@ def _contains_any(content: str, terms) -> bool:
 
 
 def _run_case(api_client: ModelAPIClient, test_logger, cid: str,
-              variant: str, title: str, expect: str) -> None:
+              variant: str, title: str, expect: str,
+              max_tokens: int = 256, require_content: bool = True) -> None:
     global _CURRENT_SCENE
     failures: List[str] = []
-    payload = _payload(api_client, variant)
+    payload = _payload(api_client, variant, max_tokens=max_tokens)
     _CURRENT_SCENE = f"{cid} {title}"
     TestLogger.log_request(
         test_logger, payload["messages"],
@@ -146,7 +151,7 @@ def _run_case(api_client: ModelAPIClient, test_logger, cid: str,
         failures.append(f"[{cid}] HTTP {result['status']}（应 200），响应={result['text'][:400]!r}")
     else:
         content = result["content"].strip()
-        if not content:
+        if require_content and not content:
             failures.append(f"[{cid}] HTTP 200 但正文为空，未按空结果续写")
         if variant in ("null", "whitespace") and not _contains_any(content, _EMPTY_TERMS):
             failures.append(f"[{cid}] 响应未说明工具返回为空/无数据：{content[:160]!r}")
@@ -177,12 +182,19 @@ def _run_case(api_client: ModelAPIClient, test_logger, cid: str,
 
 @pytest.mark.pioy_agdc2_209
 class TestPioyAGDC2_209:
-    """AGDC2-209：五种工具结果 content 形态分别验证。"""
+    """AGDC2-209：五种 content 形态 + 空字符串 4096 续写独立验证。"""
 
     def test_01_empty_string_tool_content_accepted(self, api_client, test_logger):
         _run_case(api_client, test_logger, "P209-01", "empty",
-                  "工具 content 空字符串应允许并续写",
-                  "HTTP 200；content='' 不得返回 400，模型应继续生成非空正文")
+                  "工具 content 空字符串协议准入",
+                  "HTTP 200 即通过；256 预算下的空正文只反映预算耗尽，不判协议失败",
+                  require_content=False)
+
+    def test_01b_empty_string_tool_content_continuation_4096(self, api_client, test_logger):
+        _run_case(api_client, test_logger, "P209-01B", "empty",
+                  "工具 content 空字符串在4096预算下应续写",
+                  "HTTP 200；max_tokens=4096 时正文必须非空",
+                  max_tokens=4096, require_content=True)
 
     def test_02_null_tool_content_reports_empty(self, api_client, test_logger):
         _run_case(api_client, test_logger, "P209-02", "null",
