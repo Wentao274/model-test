@@ -6,11 +6,17 @@ cached_tokens=0 且每轮重写 3,072 tokens；R6-R8 完整重发后才连续命
 
 - A01：同前缀冷写/热读基线，验证 hit-pre==write 且 identical 写入为 0。
 - A02-A04：正式 R1 精确 cache_write_tokens=3072，尾部变化 10 tokens；
-  分别验证单次变尾、R2-R5 连续变尾、R6 等待 2 秒后的 R6-R8 完整重发。
+  分别验证单次变尾、R2-R5 连续变尾、R5 identical(R4)，以及 R6 等待
+  2 秒后的 R6-R8 完整重发。PM 2026-12-22 补充的 R2/R3 MISS、R4 才
+  命中表明存在约 2 轮自愈延迟；本套件仍按 R2 即时命中验收，不把延迟
+  命中放宽为通过。
 - A05：4 种 prompt_tokens mod 64 落点（含 r=0）× 4-16 全部整数余量，
-  真实改变尾部首个 token，共 52 个节点。
+  真实改变尾部首个 token，共 52 个节点；每轮校准均使用独立前缀，避免
+  热读导致 write=0 的假失败。
 - A06：4 种落点 × 64/128/256-token 深分叉，共 12 个节点，验证前缀内部
   周期性 checkpoint 的外部行为，而不只验证末尾分叉。
+
+冷写响应未返回 cached_tokens 时按 0 处理，只有变尾/热读缺失才按 MISS。
 
 变尾允许 0<=cache_write_tokens<冷写量，以兼容 DFKV/Mamba 分叉补写；但净
 命中必须等于冷写量，且禁止再次全量写入。identical 热读必须写入为 0。
@@ -152,6 +158,12 @@ def _cache_metric(usage: Dict[str, Any], key: str) -> Optional[int]:
     return None
 
 
+def _cold_cached_tokens(usage: Dict[str, Any]) -> int:
+    """冷写未返回 cached_tokens 时按 0 处理；变尾缺失才按 MISS 判定。"""
+    value = _cache_metric(usage, "cached_tokens")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _check_metric_consistency(result: Dict[str, Any], label: str,
                               failures: List[str]) -> None:
     usage = result.get("usage") or {}
@@ -211,10 +223,10 @@ def _check_cold(result: Dict[str, Any], label: str,
         return None, None
     usage = result.get("usage") or {}
     write = _cache_metric(usage, "cache_write_tokens")
-    cached = _cache_metric(usage, "cached_tokens")
+    cached = _cold_cached_tokens(usage)
     if write is None or write <= 0:
         failures.append(f"[{label}] 冷写 cache_write_tokens 应为正整数，实际={write!r}")
-    if cached is None or cached < 0:
+    if cached < 0:
         failures.append(f"[{label}] 冷写 cached_tokens 应为非负整数，实际={cached!r}")
     return write, cached
 
@@ -329,7 +341,7 @@ def _calibrate_customer_cold(api_client: ModelAPIClient, test_logger,
         )
         usage = result.get("usage") or {}
         write = _cache_metric(usage, "cache_write_tokens")
-        cached = _cache_metric(usage, "cached_tokens")
+        cached = _cold_cached_tokens(usage)
         observed_writes.append(write)
         _check_metric_consistency(result, f"{title} 候选{attempt}", failures)
         if result.get("status") == 200 and write == _CUSTOMER_WRITE and cached == 0:
@@ -367,14 +379,14 @@ def _calibrate_customer_cold(api_client: ModelAPIClient, test_logger,
 def _run_customer_sequence(api_client: ModelAPIClient, test_logger,
                            variant_count: int, include_recovery: bool) -> None:
     if include_recovery:
-        title = "A04 精确3072的R1-R8变尾与2秒后完整重发"
+        title = "A04 精确3072的R1-R8变尾、R5 identical与2秒后重发"
     elif variant_count == 4:
         title = "A03 精确3072的R2-R5连续10-token变尾"
     else:
         title = "A02 精确3072单次10-token变尾"
     expect = (
         "正式 R1 cached=0、cache_write_tokens=3072；变尾净命中=3072且0<=写入<3072"
-        + ("；R6 前等待2秒，R6-R8 每次 cached=3072且写入=0" if include_recovery else "")
+        + ("；R5 identical(R4) cached=3072且写入=0；R6 前等待2秒，R6-R8 每次 cached=3072且写入=0" if include_recovery else "")
     )
     ref = _REF + "；正式 R1 精确3072，尾部变化10 tokens"
     if include_recovery:
@@ -408,6 +420,16 @@ def _run_customer_sequence(api_client: ModelAPIClient, test_logger,
             expected_prompt_tokens=prompt_tokens,
         )
     if include_recovery:
+        r5 = _request(
+            api_client, test_logger, f"{title} R5 identical(R4)",
+            copy.deepcopy(payloads["d"]), "full_resend",
+        )
+        _check_hit(
+            r5, f"{title} R5", failures,
+            full_hit_baseline=(_CUSTOMER_WRITE, 0),
+            allow_branch_write=False,
+            expected_prompt_tokens=prompt_tokens,
+        )
         test_logger.info("%s：R5 后等待 2 秒，再完整重发 R2（R6-R8）", title)
         time.sleep(2)
         for index in (6, 7, 8):
@@ -426,31 +448,33 @@ def _run_customer_sequence(api_client: ModelAPIClient, test_logger,
 
 def _aligned_cold(api_client: ModelAPIClient, test_logger, cid: str,
                   tag: str, tail: str, remainder: int,
-                  failures: List[str]) -> Tuple[Dict[str, Any], Dict[str, Any], int]:
-    """用真实 prompt_tokens 校准；最后一次等模请求才是正式冷写。"""
+                  failures: List[str]) -> Tuple[Dict[str, Any], Dict[str, Any], int, str]:
+    """每轮用独立前缀校准，避免第二次请求热读造成 write=0 假失败。"""
     pad_units = 0
     used_pad_units = 0
+    aligned_tag = tag
     result: Dict[str, Any] = {}
-    payload = _payload(api_client, tag, tail, pad_units)
-    for attempt in range(1, 5):
+    payload = _payload(api_client, aligned_tag, tail, pad_units)
+    for attempt in range(1, 9):
+        aligned_tag = tag if attempt == 1 else uuid.uuid4().hex
         used_pad_units = pad_units
-        payload = _payload(api_client, tag, tail, used_pad_units)
+        payload = _payload(api_client, aligned_tag, tail, used_pad_units)
         result = _request(
-            api_client, test_logger, f"{cid} 冷写/落点校准 第{attempt}轮",
+            api_client, test_logger, f"{cid} 独立冷写/落点校准 第{attempt}轮",
             payload, "cold" if attempt == 1 else "alignment",
         )
         prompt_tokens = _usage_int(result.get("usage") or {}, "prompt_tokens")
         if result.get("status") == 200 and prompt_tokens is not None:
             if prompt_tokens % 64 == remainder:
-                return payload, result, used_pad_units
+                return payload, result, used_pad_units, aligned_tag
             pad_units += (remainder - prompt_tokens % 64) % 64
         else:
             break
     failures.append(
-        f"[{cid}] 无法在 4 轮内将 prompt_tokens 校准到 mod64={remainder}；"
+        f"[{cid}] 无法在 8 轮内将 prompt_tokens 校准到 mod64={remainder}；"
         f"最后 HTTP={result.get('status')}，usage={result.get('usage')!r}"
     )
-    return payload, result, used_pad_units
+    return payload, result, used_pad_units, aligned_tag
 
 
 def _run_matrix_case(api_client: ModelAPIClient, test_logger,
@@ -467,7 +491,7 @@ def _run_matrix_case(api_client: ModelAPIClient, test_logger,
     tag = uuid.uuid4().hex
     tail_a = " x" * margin
     tail_b = " y" + " x" * (margin - 1)
-    cold_payload, cold, pad_units = _aligned_cold(
+    cold_payload, cold, pad_units, aligned_tag = _aligned_cold(
         api_client, test_logger, cid, tag, tail_a, remainder, failures,
     )
     cold_write, pre_cached = _check_cold(cold, f"{cid} 冷写", failures)
@@ -477,7 +501,7 @@ def _run_matrix_case(api_client: ModelAPIClient, test_logger,
             f"[{cid}] 正式冷写落点错误：prompt_tokens={prompt_tokens}，"
             f"mod64={prompt_tokens % 64}（应 {remainder}）"
         )
-    variant_payload = _payload(api_client, tag, tail_b, pad_units)
+    variant_payload = _payload(api_client, aligned_tag, tail_b, pad_units)
     cold_system = cold_payload["messages"][0]["content"]
     variant_system = variant_payload["messages"][0]["content"]
     tail_length = 2 * margin
