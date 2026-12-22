@@ -90,6 +90,10 @@ AGDC2-114 官方规则对齐：
   一次，重试后重新执行原有断言（_retry_budget_exhausted）。其他
   空正文场景及 idx19 原截断场景不适用，不得借重试掩盖协议缺陷。
 
+断言补强（2026-12-21）：idx24 非流式/流式逐轮校验订单五字段集合、
+字段类型及精确值（A-102/108.5/false/null/备注原文）；idx25 六轮均要求
+正文严格为 1081 且 finish=stop/end_turn，失败信息使用真实请求编号。
+
 报告构造同 zjxm 套件口径（用户指定 2026-12-01）：全量请求录制
 _SHJB_K31_RECORDER（内存态），conftest 会话末导出
 shjb_k31_records.json（alluredir 同级）并由
@@ -953,6 +957,51 @@ def _kind_json_parse(case, results, fail):
                             % (n, r["content"][:150]))
 
 
+def _kind_business_schema(tag, r, fail, n):
+    """idx24：非流式/流式均须返回同一订单 Schema 与精确业务值。"""
+    if r["status"] != 200:
+        return
+    content = r["content"].strip().strip("`").removeprefix("json").strip()
+    try:
+        doc = json.loads(content)
+    except ValueError:
+        fail.append(f"[{tag}] 正文非合法 JSON（实测 {r['content'][:150]!r}）")
+        return
+    if not isinstance(doc, dict):
+        fail.append(f"[{tag}] 订单 JSON 顶层应为 object，实际={doc!r}")
+        return
+    required = {"order_id", "amount", "paid", "phone", "note"}
+    missing = sorted(required - set(doc))
+    extra = sorted(set(doc) - required)
+    if missing or extra:
+        fail.append(f"[{tag}] 字段集合错误：缺少={missing}，额外={extra}")
+    if "order_id" in doc and (not isinstance(doc["order_id"], str) or doc["order_id"] != "A-102"):
+        fail.append(f"[{tag}] order_id 应为字符串 A-102，实际={doc['order_id']!r}")
+    if "amount" in doc:
+        amount = doc["amount"]
+        if (not isinstance(amount, (int, float)) or isinstance(amount, bool)
+                or amount != 108.5):
+            fail.append(f"[{tag}] amount 应为数值 108.5，实际={amount!r}")
+    if "paid" in doc and (not isinstance(doc["paid"], bool) or doc["paid"] is not False):
+        fail.append(f"[{tag}] paid 应为布尔值 false，实际={doc['paid']!r}")
+    if "phone" in doc and doc["phone"] is not None:
+        fail.append(f"[{tag}] phone 必须为 null，实际={doc['phone']!r}")
+    expected_note = '客户说"周五送达"'
+    if "note" in doc and (not isinstance(doc["note"], str) or doc["note"] != expected_note):
+        fail.append(f"[{tag}] note 应为 {expected_note!r}，实际={doc['note']!r}")
+
+
+def _kind_final_answer_complete(tag, r, fail, n):
+    """idx25：六轮均只输出 1081，并明确以 stop/end_turn 正常结束。"""
+    if r["status"] != 200:
+        return
+    content = (r.get("content") or "").strip()
+    if content != "1081":
+        fail.append(f"[{tag}] 最终答案应严格为 1081，实际={content!r}")
+    if r.get("finish") not in ("stop", "end_turn"):
+        fail.append(f"[{tag}] finish={r.get('finish')!r}（应为 stop/end_turn，缺失亦不通过）")
+
+
 def _kind_finish_length(case, results, fail):
     """idx19 原文实测：小 max_tokens（5/32/1）截断后正文为空、
     finish=length，原判通过——以此为准。"""
@@ -1063,9 +1112,9 @@ def _extra_for(case):
         13: lambda tag, r, fail, n: _kind_json_keys(
             ["title", "author", "summary"])(None, r, fail),
         14: lambda tag, r, fail, n: _kind_json_parse(None, [r], fail),
-        24: lambda tag, r, fail, n: _kind_json_parse(None, [r], fail),
+        24: _kind_business_schema,
         16: lambda tag, r, fail, n: _tool_calls_expect(n, r, fail),
-        25: lambda tag, r, fail, n: _kind_finish_stop(None, [r], fail),
+        25: _kind_final_answer_complete,
     }
     return table.get(idx)
 
