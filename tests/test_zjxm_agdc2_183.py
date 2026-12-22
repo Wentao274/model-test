@@ -1,4 +1,17 @@
-"""浙江讯盟 AGDC2-183 XTML 流式工具参数整改复验（1 用例，4 轮）。
+"""浙江讯盟 AGDC2-183 XTML 整改复验（5 用例，共16轮）。
+
+Z01 为原有 save_content 流式 4 轮；Z02-Z05 为 20261221 新增生产抓包
+非流式重放，各 3 轮：netwrangle 24 messages/8 tools、Rust 36 messages/
+12 tools、Rust 17 messages/12 tools、Rust 72 messages/12 tools。四份原始
+请求均为 stream=false、tool_choice=auto、temperature=1.0、top_p=0.95、
+max_tokens=32768、reasoning_effort=high，并保留完整消息历史、并行工具调用
+及乱序 tool_call_id。仅移除 router 内部 bootstrap_host/bootstrap_port/
+bootstrap_room，不注入其他字段或采样参数。
+
+新增非流式用例按各请求自己的 tools 校验：实际工具调用必须有完整合法 JSON
+参数并符合对应 Schema，auto 正文必须 stop 且非空；不固定下一工具或参数值。
+长消息、空 assistant content、reasoning 字段存在性、额外 system 消息、
+<system-reminder>/<tool_use_error>/<salient> 与普通泛型文本均原样保留。
 
 客户原始问题：HTTP 200 流式响应已有输出后发生
 upstream_stream_error_after_output，日志提示工具参数含保留 XTML 标记，客户端
@@ -36,7 +49,9 @@ P0/P1。专属 HTML+Markdown 由 base/zjxm_agdc2_183_html_report.py 生成。
 import copy
 import json
 import time
-from typing import Any, Dict, List
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 import pytest
 import requests
@@ -51,6 +66,93 @@ _CURRENT_LOGGER = None
 _PATH = "/v1/chat/completions"
 _MARKERS = "<|open|> <|sep|> <|close|>"
 _ROUNDS = 4
+_NEW_ROUNDS = 3
+_FIXTURE_DIR = Path(__file__).parent / "data" / "zjxm_agdc2_183"
+_SCENARIO_META: Dict[str, Dict[str, Any]] = {
+    "Z02": {
+        "file": "xtml_netwrangle_24msg.json",
+        "title": "netwrangle 24消息真实失败请求非流式重放",
+        "messages": 24, "tools": 8,
+        "roles": {"system": 3, "user": 1, "assistant": 8, "tool": 12},
+        "system_indices": [0, 2, 7],
+    },
+    "Z03": {
+        "file": "xtml_rust_36msg.json",
+        "title": "Rust 36消息高并行Read与salient源码重放",
+        "messages": 36, "tools": 12,
+        "roles": {"system": 2, "user": 1, "assistant": 11, "tool": 22},
+    },
+    "Z04": {
+        "file": "xtml_rust_17msg.json",
+        "title": "Rust 17消息E0596修复后续作重放",
+        "messages": 17, "tools": 12,
+        "roles": {"system": 2, "user": 1, "assistant": 7, "tool": 7},
+    },
+    "Z05": {
+        "file": "xtml_rust_72msg.json",
+        "title": "Rust 72消息长历史与并行Write/Edit重放",
+        "messages": 72, "tools": 12,
+        "roles": {"system": 2, "user": 1, "assistant": 27, "tool": 42},
+    },
+}
+
+
+def _load_nonstream_scenarios() -> Dict[str, Dict[str, Any]]:
+    scenarios: Dict[str, Dict[str, Any]] = {}
+    for cid, meta in _SCENARIO_META.items():
+        payload = json.loads((_FIXTURE_DIR / meta["file"]).read_text(encoding="utf-8"))
+        assert not any(key.startswith("bootstrap_") for key in payload)
+        assert payload["stream"] is False
+        assert "stream_options" not in payload
+        assert payload["tool_choice"] == "auto"
+        assert payload["temperature"] == 1.0 and payload["top_p"] == 0.95
+        assert payload["max_tokens"] == 32768
+        assert payload["reasoning_effort"] == "high"
+        assert payload["chat_template_kwargs"] == {
+            "thinking": True, "thinking_effort": "high",
+        }
+        assert payload["prompt_cache_options"] == {"mode": "implicit", "ttl": "5m"}
+        assert payload["n"] == 1 and payload["logprobs"] is False
+        assert payload["frequency_penalty"] == 0.0
+        assert payload["presence_penalty"] == 0.0
+        messages = payload["messages"]
+        assert len(messages) == meta["messages"]
+        assert len(payload["tools"]) == meta["tools"]
+        assert Counter(message["role"] for message in messages) == Counter(meta["roles"])
+        if "system_indices" in meta:
+            assert [index for index, message in enumerate(messages)
+                    if message["role"] == "system"] == meta["system_indices"]
+        assert messages[-1]["role"] == "tool"
+        call_ids = {
+            fragment["id"] for message in messages if message["role"] == "assistant"
+            for fragment in message.get("tool_calls") or []
+        }
+        result_ids = {
+            message["tool_call_id"] for message in messages if message["role"] == "tool"
+        }
+        assert call_ids == result_ids
+        assert "<|" not in json.dumps(payload, ensure_ascii=False)
+        scenarios[cid] = {
+            "cid": cid,
+            "rule": "客户新增生产抓包：原始非流式 auto 请求及完整历史",
+            "title": meta["title"],
+            "expect": (
+                f"连续 {_NEW_ROUNDS} 轮 HTTP 200 非流式 Chat Completion；auto 工具调用时"
+                "finish=tool_calls，工具必须已声明、arguments 完整可解析并符合该请求自己的"
+                "工具 Schema；auto 正文时 finish=stop 且正文非空；不固定下一步工具或参数值；"
+                "usage prompt/completion 为正数且总量一致"
+            ),
+            "observations": [
+                "原请求 stream=false、tool_choice=auto、temperature=1.0、top_p=0.95，未注入新参数",
+                "仅移除 router 内部 bootstrap_host/bootstrap_port/bootstrap_room，其他原字段保留",
+                "并行调用与乱序结果按 tool_call_id 原样保留；不强制特定下一工具或固定参数值",
+            ],
+            "payload": payload,
+        }
+    return scenarios
+
+
+_NONSTREAM_SCENARIOS = _load_nonstream_scenarios()
 
 
 def _payload() -> Dict[str, Any]:
@@ -186,7 +288,7 @@ def _append_round(case: Dict[str, Any], payload: Dict[str, Any],
         "scene": _CURRENT_SCENE, "endpoint": "chat", "path": _PATH,
         "req_body": payload,
         "resp_body": {
-            "status": out.get("status"), "stream": True,
+            "status": out.get("status"), "stream": out.get("stream"),
             "finish": out.get("finish"),
             "done": out.get("done_line") is not None,
             "usage": out.get("usage"),
@@ -209,19 +311,40 @@ def _append_round(case: Dict[str, Any], payload: Dict[str, Any],
     })
 
 
+def _consume_nonstream(out: Dict[str, Any], data: Dict[str, Any]) -> None:
+    """解析新增素材的 stream=false Chat Completion，不改变原始工具参数文本。"""
+    out["json"] = data
+    if data.get("id"):
+        out["response_id"] = str(data["id"])
+    if data.get("error"):
+        out["errors"].append(data["error"])
+    if isinstance(data.get("usage"), dict):
+        out["usage"] = copy.deepcopy(data["usage"])
+    choices = data.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return
+    message = choices[0].get("message") or {}
+    out["content"] = str(message.get("content") or "")
+    out["reasoning"] = str(message.get("reasoning_content") or "")
+    out["finish"] = choices[0].get("finish_reason")
+    out["tool_calls"] = copy.deepcopy(message.get("tool_calls") or [])
+
+
 def _post(api_client: ModelAPIClient, case: Dict[str, Any],
           payload: Dict[str, Any]) -> Dict[str, Any]:
     headers = {"Content-Type": "application/json", "x-api-key": None}
     if api_client.api_key:
         headers["Authorization"] = f"Bearer {api_client.api_key}"
     url = f"{api_client.api_prefix}/chat/completions"
+    actual_stream = bool(payload.get("stream", True))
     TestLogger.log_request(
         _CURRENT_LOGGER, payload["messages"],
-        {"endpoint": _PATH, "stream": True, "scene": _CURRENT_SCENE},
+        {"endpoint": _PATH, "stream": actual_stream, "scene": _CURRENT_SCENE},
     )
     started = time.time()
     out: Dict[str, Any] = {
         "status": None, "headers": {}, "text": "", "json": None,
+        "stream": actual_stream,
         "usage": {}, "usage_source": "", "content": "", "reasoning": "",
         "finish": None, "finish_line": None, "done_line": None,
         "tool_calls": [], "errors": [], "malformed_data": [],
@@ -244,18 +367,29 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
         out["text"] = str(exc)
     out["elapsed"] = time.time() - started
     if out["text"]:
-        _consume_stream(out, out["text"])
-        if out["frame_count"] == 0:
+        if out["stream"]:
+            _consume_stream(out, out["text"])
+            if out["frame_count"] == 0:
+                try:
+                    data = json.loads(out["text"])
+                except (TypeError, ValueError):
+                    data = None
+                if isinstance(data, dict):
+                    out["json"] = data
+                    if data.get("error"):
+                        out["errors"].append(data["error"])
+                    if isinstance(data.get("usage"), dict):
+                        out["usage"] = data["usage"]
+        else:
             try:
                 data = json.loads(out["text"])
             except (TypeError, ValueError):
-                data = None
-            if isinstance(data, dict):
-                out["json"] = data
-                if data.get("error"):
-                    out["errors"].append(data["error"])
-                if isinstance(data.get("usage"), dict):
-                    out["usage"] = data["usage"]
+                out["malformed_data"].append(out["text"][:500])
+            else:
+                if isinstance(data, dict):
+                    _consume_nonstream(out, data)
+                else:
+                    out["malformed_data"].append(out["text"][:500])
     _append_round(case, payload, out)
     return out
 
@@ -287,6 +421,151 @@ def _check_usage(result: Dict[str, Any], tag: str,
     if values["total_tokens"] != values["prompt_tokens"] + values["completion_tokens"]:
         failures.append(
             f"[{tag}] usage 总量不等于 prompt+completion: {values!r}")
+
+
+def _schema_ref(root: Dict[str, Any], ref: str) -> Optional[Dict[str, Any]]:
+    if not ref.startswith("#/"):
+        return None
+    value: Any = root
+    for part in ref[2:].split("/"):
+        part = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value if isinstance(value, dict) else None
+
+
+def _schema_errors(value: Any, schema: Dict[str, Any], root: Dict[str, Any],
+                   path: str = "$", depth: int = 0) -> List[str]:
+    """覆盖客户工具 Schema 所需校验，不把语义正确但 Schema 错误的调用放行。"""
+    if not isinstance(schema, dict) or depth > 40:
+        return []
+    if "$ref" in schema:
+        resolved = _schema_ref(root, schema["$ref"])
+        return _schema_errors(value, resolved or {}, root, path, depth + 1)
+    errors: List[str] = []
+    if "allOf" in schema:
+        for branch in schema["allOf"]:
+            errors.extend(_schema_errors(value, branch, root, path, depth + 1))
+    for keyword, exactly_one in (("anyOf", False), ("oneOf", True)):
+        branches = schema.get(keyword)
+        if isinstance(branches, list) and branches:
+            matches = [
+                not _schema_errors(value, branch, root, path, depth + 1)
+                for branch in branches
+            ]
+            if (sum(matches) != 1 if exactly_one else not any(matches)):
+                errors.append(f"{path} 不满足 {keyword}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{path}={value!r} 不在 enum 中")
+    expected_type = schema.get("type")
+    if expected_type:
+        types = expected_type if isinstance(expected_type, list) else [expected_type]
+        type_checks = {
+            "object": lambda item: isinstance(item, dict),
+            "array": lambda item: isinstance(item, list),
+            "string": lambda item: isinstance(item, str),
+            "boolean": lambda item: isinstance(item, bool),
+            "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+            "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+            "null": lambda item: item is None,
+        }
+        if not any(type_checks.get(kind, lambda item: True)(value) for kind in types):
+            errors.append(f"{path} 类型应为 {expected_type}，实际={type(value).__name__}")
+            return errors
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errors.append(f"{path} 长度小于 minLength={schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append(f"{path} 长度大于 maxLength={schema['maxLength']}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errors.append(f"{path} 小于 minimum={schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            errors.append(f"{path} 大于 maximum={schema['maximum']}")
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        for key in schema.get("required") or []:
+            if key not in value:
+                errors.append(f"{path} 缺少必需字段 {key}")
+        for key, item in value.items():
+            if key in properties:
+                errors.extend(_schema_errors(item, properties[key], root, f"{path}.{key}", depth + 1))
+            elif schema.get("additionalProperties") is False:
+                errors.append(f"{path} 不允许额外字段 {key}")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                errors.extend(_schema_errors(item, schema["additionalProperties"], root, f"{path}.{key}", depth + 1))
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for index, item in enumerate(value):
+            errors.extend(_schema_errors(item, schema["items"], root, f"{path}[{index}]", depth + 1))
+    return errors
+
+
+def _check_nonstream_tool_calls(result: Dict[str, Any], payload: Dict[str, Any],
+                                cid: str, failures: List[str]) -> None:
+    calls = result.get("tool_calls") or []
+    tools = {
+        tool.get("function", {}).get("name"): tool.get("function", {})
+        for tool in payload.get("tools") or [] if isinstance(tool, dict)
+    }
+    if result.get("finish") != "tool_calls":
+        failures.append(f"[{cid}] finish_reason={result.get('finish')!r}（应 tool_calls）")
+    for index, call in enumerate(calls):
+        if not call.get("id"):
+            failures.append(f"[{cid}] tool_calls[{index}] 缺少 id")
+        function = call.get("function") or {}
+        name = function.get("name")
+        if name not in tools:
+            failures.append(f"[{cid}] tool_calls[{index}] 工具名未在原 tools 中声明: {name!r}")
+            continue
+        try:
+            arguments = json.loads(function.get("arguments") or "")
+        except (TypeError, ValueError) as exc:
+            failures.append(f"[{cid}] tool_calls[{index}] {name} arguments 不是完整合法 JSON: {exc}")
+            continue
+        schema = tools[name].get("parameters") or {}
+        errors = _schema_errors(arguments, schema, schema)
+        if errors:
+            failures.append(f"[{cid}] tool_calls[{index}] {name} 参数不符合 Schema: {errors[:4]}")
+
+
+def _check_nonstream_result(result: Dict[str, Any], tag: str,
+                            payload: Dict[str, Any], failures: List[str]) -> str:
+    cid = tag
+    if result.get("status") != 200:
+        failures.append(f"[{cid}] HTTP {result.get('status')}（应 200）")
+        return "HTTP 异常"
+    headers = result.get("headers") or {}
+    content_type = next(
+        (str(value) for key, value in headers.items() if key.lower() == "content-type"),
+        "",
+    )
+    if "application/json" not in content_type.lower():
+        failures.append(f"[{cid}] 非流式 Content-Type={content_type!r}（应含 application/json）")
+    if result.get("errors"):
+        failures.append(f"[{cid}] 响应含显式异常: {result['errors']!r}")
+    if result.get("malformed_data"):
+        failures.append(f"[{cid}] 非流式正文不是完整合法 JSON: {result['malformed_data']!r}")
+    data = result.get("json")
+    if not isinstance(data, dict):
+        failures.append(f"[{cid}] 响应不是正常 Chat JSON 对象")
+        return "响应异常"
+    choices = data.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        failures.append(f"[{cid}] choices 为空或首项不是对象")
+        return "响应异常"
+    calls = result.get("tool_calls") or []
+    if calls:
+        shape = "工具调用"
+        _check_nonstream_tool_calls(result, payload, cid, failures)
+    else:
+        shape = "正文"
+        if result.get("finish") != "stop":
+            failures.append(f"[{cid}] auto 正文 finish={result.get('finish')!r}（应 stop）")
+        if not (result.get("content") or "").strip():
+            failures.append(f"[{cid}] auto 正文不得为空")
+    _check_usage(result, cid, failures)
+    return shape
 
 
 def _check_result(result: Dict[str, Any], tag: str,
@@ -374,9 +653,45 @@ def _finish(case: Dict[str, Any], failures: List[str], test_logger) -> None:
     )
 
 
+def _run_nonstream_scenario(api_client: ModelAPIClient, test_logger,
+                            cid: str) -> None:
+    global _CURRENT_SCENE, _CURRENT_LOGGER
+    case = copy.deepcopy(_NONSTREAM_SCENARIOS[cid])
+    payload = case["payload"]
+    failures: List[str] = []
+    shapes: List[str] = []
+    for round_no in range(1, _NEW_ROUNDS + 1):
+        body = copy.deepcopy(payload)
+        body["model"] = api_client.model_name
+        _CURRENT_SCENE = f"{cid} 第 {round_no}/{_NEW_ROUNDS} 轮"
+        _CURRENT_LOGGER = test_logger
+        result = _post(api_client, case, body)
+        tag = f"{cid} 第 {round_no}/{_NEW_ROUNDS} 轮"
+        shape = _check_nonstream_result(result, tag, body, failures)
+        shapes.append(shape)
+        usage = result.get("usage") or {}
+        case["observations"].append(
+            f"{tag}：形态={shape}，finish={result.get('finish')!r}，"
+            f"request_id={(_PENDING_ROUNDS[-1]['resp_body'].get('request_id') or '')!r}，"
+            f"prompt={usage.get('prompt_tokens')!r}，"
+            f"completion={usage.get('completion_tokens')!r}，"
+            f"显式异常={bool(result.get('errors'))}"
+        )
+    tool_rounds = shapes.count("工具调用")
+    text_rounds = shapes.count("正文")
+    case["observations"].append(
+        f"本轮覆盖统计：工具调用={tool_rounds}，正文={text_rounds}，"
+        f"其他/异常={_NEW_ROUNDS - tool_rounds - text_rounds}"
+    )
+    if tool_rounds == 0:
+        case["observations"].append(
+            "本次未触发工具调用分支；auto 正文通过不冒充工具 Schema 分支已覆盖")
+    _finish(case, failures, test_logger)
+
+
 @pytest.mark.zjxm_agdc2_183
 class TestZjxmAGDC2_183:
-    """AGDC2-183：按官方两种合法流式形态复验 XTML 整改。"""
+    """AGDC2-183：流式官方分支 + 四个真实非流式长历史场景复验。"""
 
     def test_01_xtml_stream_tool_or_text_integrity(self, api_client, test_logger):
         case = {
@@ -425,3 +740,15 @@ class TestZjxmAGDC2_183:
             case["observations"].append(
                 "本次未触发工具调用分支；正文通过不冒充工具参数分支已覆盖")
         _finish(case, failures, test_logger)
+
+    def test_02_netwrangle_nonstream_auto_replay(self, api_client, test_logger):
+        _run_nonstream_scenario(api_client, test_logger, "Z02")
+
+    def test_03_rust_36msg_nonstream_auto_replay(self, api_client, test_logger):
+        _run_nonstream_scenario(api_client, test_logger, "Z03")
+
+    def test_04_rust_17msg_nonstream_auto_replay(self, api_client, test_logger):
+        _run_nonstream_scenario(api_client, test_logger, "Z04")
+
+    def test_05_rust_72msg_nonstream_auto_replay(self, api_client, test_logger):
+        _run_nonstream_scenario(api_client, test_logger, "Z05")

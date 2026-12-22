@@ -1330,7 +1330,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "zjxm_agdc2_183: 浙江讯盟 AGDC2-183 XTML 流式工具参数整改复验 1 用例 4 轮（官方实测工具调用与正文两分支；完整 JSON/正文仅留证、正常 finish、非零 usage、异常可见；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
+        "zjxm_agdc2_183: 浙江讯盟 AGDC2-183 XTML 整改复验 5 用例 16 轮（Z01 流式 4 轮；Z02-Z05 真实非流式各 3 轮，覆盖 24/36/17/72 消息、auto 工具 Schema 与正文分支；专属 HTML+MD，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2320,13 +2320,30 @@ def _generate_zj183_reports(terminalreporter, config, cfg, chip_name,
     ):
         return None
     from tests.test_zjxm_agdc2_183 import _ZJ183_RECORDER
-    if len(_ZJ183_RECORDER) != 1:
+    ran_nodeids = {
+        getattr(r, "nodeid", "") for r in ran
+        if getattr(r, "nodeid", "").startswith("tests/test_zjxm_agdc2_183")
+    }
+    problems = []
+    if len(ran_nodeids) != len(_ZJ183_RECORDER):
+        problems.append(
+            f"pytest 实际执行 {len(ran_nodeids)} 个节点，但 recorder 有 "
+            f"{len(_ZJ183_RECORDER)} 条；可能存在跳过、fixture 异常或用例在记录前中断"
+        )
+    expected_rounds = {"Z01": 4, "Z02": 3, "Z03": 3, "Z04": 3, "Z05": 3}
+    for record in _ZJ183_RECORDER:
+        cid = record.get("cid")
+        expected = expected_rounds.get(cid)
+        actual = len(record.get("rounds") or [])
+        if expected is not None and actual != expected:
+            problems.append(f"{cid} 应有 {expected} 轮请求记录，实际为 {actual} 轮")
+    if problems:
         _ZJ183_RECORDER.append({
             "cid": "Z00", "rule": "AGDC2-183 报告完整性保护",
-            "title": "XTML 整改场景未生成有效记录",
+            "title": "XTML 整改场景未生成完整记录",
             "protocol": "chat", "path": "/v1/chat/completions",
-            "expect": "1 个用例应生成包含 4 轮请求的记录", "verdict": "FAIL",
-            "failures": ["实际执行节点存在，但 recorder 数量不等于 1，可能存在执行异常"],
+            "expect": "按实际执行节点核对 recorder；Z01 4轮，Z02-Z05各3轮",
+            "verdict": "FAIL", "failures": problems,
             "observations": [], "rounds": [], "endpoint": "chat",
             "req_body": None, "resp_body": {}, "status": None, "elapsed": 0,
         })
