@@ -1,4 +1,4 @@
-"""VM 类 kimi-k3.1 视频理解能力核验套件（39 用例，每用例一方法）。
+"""VM 类 kimi-k3.1 视频理解能力核验套件（41 用例，每用例一方法）。
 
 依据：《kimi-k31-视频理解特性对比说明.md》（自部署 kimi k3.1 视频理
 解开发文档，用户指定 2026-12-02）：
@@ -42,6 +42,12 @@
   单次请求数量视频限制为 16 条——16 条正向应 200 正常理解；17 条超限
   应 4xx 明确拒绝。素材复用 fixtures/videos/water.mp4 重复构造 16/17
   个 video_url 块，不新增素材。
+- V40/V41 单视频 100 MiB 理解边界（产品经理确认 2026-12-23）：以
+  fixtures/videos/water-15.mp4 为源，运行时追加标准 MP4 free box，分别
+  生成恰好 104857600 与 104857601 字节临时文件，经 Base64 video_url 送入
+  /v1/chat/completions。恰好 100 MiB 应正常输出视频理解正文；100 MiB+1
+  应 HTTP 400，且 error.type/message/param 与 request_id 逐项精确校验。
+  临时文件自动删除，大素材不入库；不调用 /v1/files 文件管理接口。
 
 fixtures/videos/formats/：由 fixtures/videos/water.mp4 统一转码生成
 （4s/320x240/25fps，ffmpeg 离线转码——生成脚本不入库）。V34-V37 新增
@@ -60,6 +66,9 @@ Jenkins：仅 marker 执行（不进 SPECIFIC_TEST——用户指定 2026-12-02�
 import base64
 import json
 import os
+import shutil
+import struct
+import tempfile
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -79,6 +88,8 @@ _CURRENT_SCENE: str = ""
 
 _FIXTURE_VIDEO = os.path.join(
     os.path.dirname(__file__), "..", "fixtures", "videos", "water.mp4")
+_FIXTURE_WATER15 = os.path.join(
+    os.path.dirname(__file__), "..", "fixtures", "videos", "water-15.mp4")
 _FIXTURE_FORMAT_DIR = os.path.join(
     os.path.dirname(__file__), "..", "fixtures", "videos", "formats")
 _PUBLIC_VIDEO_URL = ("https://interactive-examples.mdn.mozilla.net/"
@@ -366,6 +377,90 @@ def _video_block(url: str) -> Dict[str, Any]:
     return {"type": "video_url", "video_url": {"url": url}}
 
 
+def _expand_mp4_to_size(source: str, target_size: int,
+                        destination: str) -> str:
+    """用标准 MP4 free box 将真实视频精确扩展到目标字节数。"""
+    source_size = os.path.getsize(source)
+    padding = target_size - source_size
+    if padding < 8:
+        raise ValueError(
+            f"目标大小 {target_size} 不足以容纳源文件和 free box 头：{source_size}")
+    with open(source, "rb") as src, open(destination, "wb") as dst:
+        shutil.copyfileobj(src, dst, length=1024 * 1024)
+        dst.write(struct.pack(">I4s", padding, b"free"))
+        remaining = padding - 8
+        zeros = b"\0" * (1024 * 1024)
+        while remaining:
+            chunk = zeros[:min(remaining, len(zeros))]
+            dst.write(chunk)
+            remaining -= len(chunk)
+    actual_size = os.path.getsize(destination)
+    if actual_size != target_size:
+        raise AssertionError(
+            f"扩展文件大小错误：期望 {target_size}，实际 {actual_size}")
+    return destination
+
+
+def _run_video_understanding_size_boundary(api_client: ModelAPIClient,
+                                           test_logger, target_size: int,
+                                           over_limit: bool) -> None:
+    """以原始 MP4 大小验证 Chat Completions 视频理解输入边界。"""
+    started = datetime.now()
+    fail: List[str] = []
+    tag = "V41 100 MiB+1 视频理解" if over_limit else "V40 恰好 100 MiB 视频理解"
+    with tempfile.TemporaryDirectory(prefix="video_k31_understanding_") as temp_dir:
+        expanded = _expand_mp4_to_size(
+            _FIXTURE_WATER15, target_size,
+            os.path.join(temp_dir, f"water-15-{target_size}.mp4"))
+        with open(expanded, "rb") as file_obj:
+            video_b64 = base64.b64encode(file_obj.read()).decode("ascii")
+        payload = _understand_payload(
+            api_client,
+            [_video_block(_video_data_url(video_b64)), _ASK])
+        scene = f"{tag}（原始 MP4={target_size} 字节）"
+        _log_payload(test_logger, scene, payload, False)
+        result = _send(api_client, payload, False)
+    try:
+        data = json.loads(result["text"])
+    except (TypeError, ValueError):
+        data = None
+    if over_limit:
+        if result["status"] != 400:
+            fail.append(
+                f"[{tag}] HTTP {result['status']}（100 MiB+1 视频理解应返回 400），"
+                f"响应={result['text'][:300]!r}")
+        if not isinstance(data, dict):
+            fail.append(f"[{tag}] 错误响应不是 JSON 对象：{result['text'][:300]!r}")
+        else:
+            error = data.get("error")
+            if not isinstance(error, dict):
+                fail.append(f"[{tag}] 缺少 error 对象：{data!r}")
+            else:
+                expected = {
+                    "type": "invalid_parameter_error",
+                    "message": "File exceeds the maximum upload size",
+                    "param": "file",
+                }
+                for field, expected_value in expected.items():
+                    if error.get(field) != expected_value:
+                        fail.append(
+                            f"[{tag}] error.{field}={error.get(field)!r}"
+                            f"（应为 {expected_value!r}）")
+            if not str(data.get("request_id") or "").strip():
+                fail.append(f"[{tag}] request_id 应为非空，实际={data.get('request_id')!r}")
+    else:
+        _assert_understood(fail, tag, result)
+    title = ("V41 单视频 100 MiB+1 理解拒绝" if over_limit
+             else "V40 单视频恰好 100 MiB 正常理解")
+    expect = (
+        "HTTP 400；error.type=invalid_parameter_error；error.message=File exceeds "
+        "the maximum upload size；error.param=file；request_id 非空"
+        if over_limit else "HTTP 200 且正文输出视频内容描述（无未收到/不支持自述）")
+    _finish(title, fail, started, test_logger,
+            ref="视频理解单视频原始文件大小边界：100 MiB（104857600 字节）",
+            expect=expect)
+
+
 _ASK = {"type": "text",
         "text": "请识别并总结这个视频的内容，包括：1. 视频主题；2. 主要场景。"}
 
@@ -395,7 +490,7 @@ def _run_format_case(self, api_client, test_logger, suffix, fname, mime,
 # ---------------------------------------------------------------- 套件类
 
 class TestVideoUnderstandingK31:
-    """VM 类 kimi-k3.1 视频理解能力核验（39 用例，每用例一方法）。"""
+    """VM 类 kimi-k3.1 视频理解能力核验（41 用例，每用例一方法）。"""
 
     @pytest.mark.video_understanding_k31
     def test_01_base64_mp4(self, api_client, test_logger):
@@ -895,3 +990,15 @@ class TestVideoUnderstandingK31:
                 test_logger,
                 ref="产品经理需求：单次请求数量视频限制为 16 条",
                 expect="HTTP 4xx 明确拒绝（200=限额未生效、5xx=服务端异常）")
+
+    @pytest.mark.video_understanding_k31
+    def test_40_video_understanding_exactly_100mib(self, api_client, test_logger):
+        """V40：water-15.mp4 扩展至恰好 100 MiB，应正常理解。"""
+        _run_video_understanding_size_boundary(
+            api_client, test_logger, 100 * 1024 * 1024, over_limit=False)
+
+    @pytest.mark.video_understanding_k31
+    def test_41_video_understanding_over_100mib(self, api_client, test_logger):
+        """V41：water-15.mp4 扩展至 100 MiB+1，理解应 400 且错误体精确匹配。"""
+        _run_video_understanding_size_boundary(
+            api_client, test_logger, 100 * 1024 * 1024 + 1, over_limit=True)

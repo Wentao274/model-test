@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -776,6 +776,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.ymkj_agdc2_156)
         elif "test_ylkj_agdc2_155" in item.nodeid:
             item.add_marker(pytest.mark.ylkj_agdc2_155)
+        elif "test_zgyf_agdc2_199" in item.nodeid:
+            item.add_marker(pytest.mark.zgyf_agdc2_199)
         elif "test_huos_agdc2_218" in item.nodeid:
             item.add_marker(pytest.mark.huos_agdc2_218)
         elif "test_jtzs_agdc2_198" in item.nodeid:
@@ -957,6 +959,13 @@ def pytest_collection_modifyitems(config, items):
             i for i in items
             if "test_fszs_agdc2_160_xmjy_agdc2_161" not in i.nodeid
         ]
+
+    # 中工宇飞 AGDC2-199 独立套件默认排除：仅显式 marker/文件/节点执行。
+    zgyf199_explicit = "zgyf_agdc2_199" in markexpr or any(
+        "test_zgyf_agdc2_199" in str(a) for a in (config.args or [])
+    )
+    if not zgyf199_explicit:
+        items[:] = [i for i in items if "test_zgyf_agdc2_199" not in i.nodeid]
 
     # 火山 AGDC2-218 独立套件默认排除：仅显式 marker/文件/节点执行。
     huos218_explicit = "huos_agdc2_218" in markexpr or any(
@@ -1398,6 +1407,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "zgyf_agdc2_199: 中工宇飞 AGDC2-199 Chat/Messages/Responses TTL 缓存复验 6 用例 12 轮（Chat 5m/1h各非流式冷写热读+流式冷写热读；Messages 1h/5m按官方当前均写5m桶且头体一致；Chat/Responses prompt_cache_options 1h按截图均写1h桶；Chat Ttl-Seconds=300/3600、Template-Cached、冷写>0/热读cached>0、同模式Msh头名称集合一致；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "huos_agdc2_218: 火山 AGDC2-218 第三、第四整改项复验 8 用例 63 轮（JSON+tools auto 12、仅tools+auto 3、仅JSON 2、强制函数 2；low/high 简单题各20、思考题各2；任一轮不满足即FAIL；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
@@ -1490,7 +1503,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 39 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+H.265 MP4/MKV、VP9 WebM、H.265 MOV 4 个编码组合正向扩展+mountain 30s/water-15 5.2s 各 6 格式校验+抽帧定量/超预算全片减采样/观测指标探测+单请求视频数量 16/17 边界；不进 SPECIFIC_TEST，用户指定）",
+        "video_understanding_k31: VM类测试 - kimi-k3.1 视频理解能力核验 41 用例（按自部署视频理解开发文档：base64/公网 URL/单请求双视频/流式理解正向断言；文件上传与非法内容负向 4xx；11 种视频格式逐一校验+H.265 MP4/MKV、VP9 WebM、H.265 MOV 4 个编码组合正向扩展+mountain 30s/water-15 5.2s 各 6 格式校验+抽帧定量/超预算全片减采样/观测指标探测+单请求视频数量 16/17 边界+water-15 恰好100MiB/100MiB+1视频理解边界（400错误体逐项校验）；不进 SPECIFIC_TEST，用户指定）",
     )
     config.addinivalue_line(
         "markers",
@@ -2182,6 +2195,43 @@ def _generate_fszs160_xmjy161_reports(terminalreporter, config, cfg, chip_name,
         json.dump(
             _FSZS160_XMJY161_RECORDER, file, ensure_ascii=False, indent=1)
     from base.fszs_agdc2_160_xmjy_agdc2_161_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_zgyf199_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """中工宇飞 AGDC2-199 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_zgyf_agdc2_199")
+        for r in ran
+    ):
+        return None
+    from tests.test_zgyf_agdc2_199 import _ZGYF199_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "zgyf_agdc2_199_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_ZGYF199_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.zgyf_agdc2_199_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3992,6 +4042,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"词元探索 AGDC2-178 套件报告生成失败: {e}")
 
+    zgyf199_report = None
+    try:
+        zgyf199_report = _generate_zgyf199_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"中工宇飞 AGDC2-199 套件报告生成失败: {e}")
+
     huos218_report = None
     try:
         huos218_report = _generate_huos218_reports(
@@ -4281,6 +4339,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "词元探索 AGDC2-178 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if zgyf199_report:
+            html_path, md_path = zgyf199_report
+            terminalreporter.write_sep(
+                "=", "中工宇飞 AGDC2-199 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if huos218_report:
             html_path, md_path = huos218_report
             terminalreporter.write_sep(
@@ -4404,7 +4468,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or xyg204_report or ymkj156_report
-                or ylkj155_report or huos218_report or cyts_report or cyts_154_report or cyts_178_report or gjkj_151_report
+                or ylkj155_report or zgyf199_report or huos218_report or cyts_report or cyts_154_report or cyts_178_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or pioy209_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
