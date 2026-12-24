@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""智象未来 AGDC2-205 前两个工具兼容性问题专属 HTML+Markdown 报告。"""
+"""智象未来 AGDC2-205/AGDC2-221 兼容性专属 HTML+Markdown 报告。"""
 
 import argparse
 import io
@@ -11,14 +11,15 @@ from typing import List, Optional, Tuple
 from base.cyts_agdc2_154_html_report import _CSS, _esc, _fmt_body, load_records
 from base.raw_response_report import full_response_html, full_response_markdown
 
-_TITLE = "智象未来 AGDC2-205 前两个工具兼容性问题复验报告"
-_BATCH = "智象未来 AGDC2-205（tests/test_zxwl_agdc2_205.py）"
-_EXPECTED_CASE_COUNT = 3
-_EXPECTED_ROUND_COUNT = 6
+_TITLE = "智象未来 AGDC2-205/AGDC2-221 兼容性问题复验报告"
+_BATCH = "智象未来 AGDC2-205/AGDC2-221（tests/test_zxwl_agdc2_205.py）"
+_EXPECTED_CASE_COUNT = 5
+_EXPECTED_ROUND_COUNT = 12
 _SCOPE_NOTE = (
-    "仅覆盖 input_schema.properties 为字符串，以及 tool_choice 指向未定义工具名。"
-    "按 2026-12-23 智谱官方当前行为，两轮均须 HTTP 200、content 含 get_weather "
-    "tool_use、stop_reason=tool_use。补充的 PM function 形态也按当前官方行为要求 200+tool_use。"
+    "AGDC2-205 三个 Messages 工具用例各 2 轮，保持 200+get_weather tool_use 原判据。"
+    "AGDC2-221 两个 Responses instructions 用例各 3 轮：带值时顶层逐字回显原文且"
+    "最终输出仍为【星球助手】2；不带值时顶层字段必须存在且为空字符串，缺失或 null 均 FAIL。"
+    "Responses 200 无 request_id 不作为失败条件。"
 )
 
 
@@ -26,24 +27,34 @@ def _curl_for_round(round_data: dict, base_url: str) -> str:
     path = round_data.get("path") or "/anthropic/v1/messages"
     url = f"{(base_url or '').rstrip('/')}{path}"
     body = json.dumps(round_data.get("req_body") or {}, ensure_ascii=False)
-    return " \\\n  ".join([
-        f'curl -s -X POST "{url}"',
-        '-H "Content-Type: application/json"',
-        '-H "x-api-key: $API_KEY"',
-        '-H "anthropic-version: 2023-06-01"',
-        f"-d '{body}'",
-    ])
+    lines = [f'curl -s -X POST "{url}"', '-H "Content-Type: application/json"']
+    if round_data.get("endpoint") == "responses":
+        lines.append('-H "Authorization: Bearer $API_KEY"')
+    else:
+        lines.extend([
+            '-H "x-api-key: $API_KEY"',
+            '-H "anthropic-version: 2023-06-01"',
+        ])
+    lines.append(f"-d '{body}'")
+    return " \\\n  ".join(lines)
 
 
 def _actual_summary(round_data: dict) -> str:
     response = round_data.get("resp_body") or {}
-    parts = [
-        f"HTTP {round_data.get('status')}",
-        f"{round_data.get('elapsed')}s",
-        f"stop_reason={response.get('stop_reason')}",
-        f"块序列={response.get('block_types')}",
-        f"tool_uses={response.get('tool_uses')}",
-    ]
+    parts = [f"HTTP {round_data.get('status')}", f"{round_data.get('elapsed')}s"]
+    if round_data.get("endpoint") == "responses":
+        parts.extend([
+            f"response_status={response.get('finish')}",
+            f"instructions_present={response.get('instructions_present')}",
+            f"instructions={response.get('instructions')!r}",
+            f"output_text={response.get('content')!r}",
+        ])
+    else:
+        parts.extend([
+            f"stop_reason={response.get('stop_reason')}",
+            f"块序列={response.get('block_types')}",
+            f"tool_uses={response.get('tool_uses')}",
+        ])
     if response.get("error"):
         parts.append(f"error={response['error']}")
     if round_data.get("verdict"):

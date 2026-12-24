@@ -33,9 +33,9 @@
 | F. API 兼容性 | `f_api` | 7 | OpenAI 接口兼容（Chat/Completions/Models/SDK/错误码，含 /v1/responses 新一代接口） |
 | G. Chat Completions API 质量评估 | `g_quality_chat_completions` | 13 | 生成质量、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | `h_clear_thinking` | 11 | 多轮对话下历史思考的清除/保留、参数正交性、reasoning_content 字段、多 assistant 边界、默认行为探测、行为级验证、last_user 边界 |
-| K. 反馈问题验证 | `k_customer_issue` | 85 | 客户实测反馈相关问题（缺陷复现与官方行为对齐核验），P0 为主持续追加 |
+| K. 反馈问题验证 | `k_customer_issue` | 87 | 客户实测反馈相关问题（缺陷复现与官方行为对齐核验），P0 为主持续追加 |
 
-> 总计：171 个测试点（P0: 82 / P1: 71 / P2: 18）
+> 总计：173 个测试点（P0: 84 / P1: 71 / P2: 18）
 
 ---
 

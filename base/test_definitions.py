@@ -2632,6 +2632,34 @@ TEST_CATEGORIES = {
                 "P0",
                 "验证真实 token 数低于 1,000,000 的请求正常受理，且 usage.prompt_tokens 使用真实 tokenize 计数而非虚高粗估",
             ),
+            (
+                "K86",
+                "stop 数组最多 5 个停止序列（AGDC2-215）",
+                "客户反馈 stop 传 5 个停止序列被我方以旧上限 4 拒绝（request id="
+                "2026122213525289924956228108447），Moonshot 官方文档与实测均允许 5 个，"
+                "第 6 个才按 maximum length 5 拒绝。按原请求保留 max_completion_tokens=32、"
+                "单条 user「只回答：你好」和 stop-a 至 stop-e，断言 5 个停止序列 HTTP 200 且 "
+                "choices 非空；追加 stop-f 后应为 HTTP 400，error.message 包含 maximum length 5，"
+                "验证数量上限与官方一致。模型名由运行配置注入，不注入采样参数；KimiK3；P0",
+                "stop_sequence_length_limit_five_and_six_agdc2_215",
+                "P0",
+                "验证 stop 数组 5 个停止序列正常返回，6 个按上限 5 返回 400 和 maximum length 5 错误",
+            ),
+            (
+                "K87",
+                "Chat max_completion_tokens=1048577 超上限放行（AGDC2-215）",
+                "客户反馈 Chat 端口 max_completion_tokens=1048577 被拒绝："
+                "max_completion_tokens: must be an integer between 1 and 1048576"
+                "（request id=2026122213525253437518142465300），Responses 端口与官方均返回 200。"
+                "按原请求保留单条 user「你好」和 max_completion_tokens=1048577，断言 HTTP 200、"
+                "非空 choices、无参数错误，且 message.content 或 reasoning_content 非空，证明"
+                "模型按需生成而非形式空成功；usage.completion_tokens 仅记录，不固定为预算值。"
+                "与 K53 既有边界场景独立，不修改其断言。模型名由运行配置注入，不注入采样参数；"
+                "KimiK3；P0",
+                "chat_max_completion_tokens_over_1m_accepted_agdc2_215",
+                "P0",
+                "验证 Chat 端口 max_completion_tokens=1048577 返回 200 且正常生成，超预算不报错",
+            ),
         ],
     },
 }

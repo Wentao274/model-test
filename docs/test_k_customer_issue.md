@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85、K86、K87 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -134,6 +134,8 @@
 | K83 | Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119） | Kimi 官方当前实测返回 400 invalid_request_error；渠道 200 静默丢弃附件不得通过 | 内存构造带 AGDC2-119 标记的最小合法 PDF，input_file+input_text，model 环境注入；断言 HTTP 400 及 error.type/code=invalid_request_error，error.message 仅留证不判；KimiK31；P0 | P0 |
 | K84 | Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119） | 图片要求 n=0 应拒绝，但官方当前实测 n=0/n=1 均 200、均返回 1 个 choice 和 OK 字符串，故按官方验收 | 两种取值分别单发，仅保留 model、messages 与 n；断言 HTTP 200、合法 JSON、choices 长度 1、content 为非空字符串、finish=stop；KimiK31；P0 | P0 |
 | K85 | Chat 入口真实 token 计数与窗内请求受理（AGDC2-206） | 入口粗估将真实 999,989 tokens 虚高为 1,714,085 并以 1,000,000 阈值误拒；按原请求验证窗内正常受理及真实 token 计数 | hello world 重复 499,935 次+max_completion_tokens=1024；断言 HTTP 200、非空 choices、无 context_length_exceeded、usage.prompt_tokens=999,989；KimiK3；P0 | P0 |
+| K86 | stop 数组最多 5 个停止序列（AGDC2-215） | 旧上限 4 将合法 5 个停止序列误拒；官方允许 5 个、6 个才拒绝，按官方上限验收 | stop-a 至 stop-e 返回 HTTP 200 且 choices 非空；追加 stop-f 返回 HTTP 400 且 error.message 含 maximum length 5；KimiK3；P0 | P0 |
+| K87 | Chat max_completion_tokens=1048577 超上限放行（AGDC2-215） | Chat 端口超 1M 输出预算被 400 拒绝，Responses 与官方均放行；按官方行为验证正常生成 | 单条 user「你好」+max_completion_tokens=1048577；断言 HTTP 200、非空 choices、无参数错误，正文或思考内容非空；usage.completion_tokens 仅记录；KimiK3；P0 | P0 |
 
 
 ## 运行方式
@@ -5889,4 +5891,90 @@ model 环境注入；seed/temperature 未指定不注入。
 - 原始字符串保留末尾空格，避免 `strip()` 改变真实 token 形态；
 - 请求约 6 MB 文本，测试日志仅记录重复次数、字符数和标定 token 数，不打印完整报文；
 - 若真实服务 tokenizer 或消息封装口径改变，应重新取得双端标定值后同步更新常量，不得直接放宽为任意小於窗口的数值。
+
+### test_stop_sequence_length_limit_five_and_six_agdc2_215 (K86)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_stop_sequence_length_limit_five_and_six_agdc2_215`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK3` / `p0`
+- **协议**：Chat Completions 非流式请求
+- **追溯**：AGDC2-215 stop 数组数量上限与官方不一致
+
+**背景**：我方旧实现把 stop 数组数量限制为 4，导致合法的 5 个停止序列返回 400。Moonshot 官方文档和实测均允许最多 5 个停止序列，第 6 个才按 `maximum length 5` 拒绝。每个停止序列另有 ≤32 字节限制，但本问题只验证数量上限，不扩展到长度校验。
+
+**请求构造**：
+- `model` 由运行环境注入，目标为 `kimi-k3.1`；
+- `max_completion_tokens=32` 按复现请求保留；
+- 单条 user 消息为「只回答：你好」；
+- 放行场景使用 `stop=["stop-a","stop-b","stop-c","stop-d","stop-e"]`；
+- 超限场景在其后追加 `stop-f`，形成 6 个元素；
+- 不注入 stream、temperature、top_p、seed 或其他参数。
+
+**断言**：
+1. 5 个停止序列必须 HTTP 200，不得因旧上限 4 拒绝，且 `choices` 非空；
+2. 6 个停止序列必须 HTTP 400；
+3. 400 响应必须包含 `error` 对象，且 `error.message` 包含 `maximum length 5`，证明采用的是官方数量上限而不是旧上限 4；
+4. 放行场景不得返回错误对象，JSON 顶层必须是对象；
+5. 请求异常或响应不是合法 JSON 均为 FAIL。
+
+**判定矩阵**：
+- stop 5：HTTP 200 + 非空 choices → PASS；
+- stop 6：HTTP 400 + `error.message` 含 `maximum length 5` → PASS；
+- stop 5 返回 400 → FAIL，说明旧上限 4 仍在生效；
+- stop 6 返回 200 → FAIL，说明上限未执行；
+- stop 6 返回 400 但文案为 `maximum length 4` 或其他值 → FAIL，说明拒绝数量口径仍不正确。
+
+**设计决策记录**：
+- 同时覆盖合法上限值和超限值，防止只把上限从 4 改成 5 后仍误拒或误放行；
+- 不检查实际停止词触发结果，避免把数量校验与生成内容不可控因素混在一起；
+- 不扩展到每个停止序列的 32 字节限制，因为用户明确问题仅为数组数量；
+- 不以官方验证作为执行前提，仅按已提供的官方行为确定预期。
+
+**注意事项**：
+- `max_completion_tokens=32` 不得改成其他预算，以免改变原始复现条件；
+- stop 字符串按原始 stop-a 至 stop-e 命名，追加项固定为 stop-f；
+- 测试日志仅记录状态码、request id、错误信息和响应截断，不输出密钥。
+
+### test_chat_max_completion_tokens_over_1m_accepted_agdc2_215 (K87)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_max_completion_tokens_over_1m_accepted_agdc2_215`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK3` / `p0`
+- **协议**：Chat Completions 非流式请求
+- **追溯**：AGDC2-215 Chat 端口 max_completion_tokens 超 1M 放行
+
+**背景**：客户兼容性套件在 Chat 端口请求 `max_completion_tokens=1048577`，我方返回 400 `max_completion_tokens: must be an integer between 1 and 1048576`，而 Responses 端口和 Moonshot 官方均返回 200。该预算是生成上限而非要求必须生成 1M tokens，放行后仍应正常按需生成，不能把超预算简单视为参数错误。
+
+**请求构造**：
+- `model` 由运行环境注入，目标为 `kimi-k3.1`；
+- 单条 user 消息为「你好」；
+- `max_completion_tokens=1048577` 原样保留；
+- 不注入 stream、temperature、top_p、seed 或其他参数；
+- 直接发送一次请求，不因 400 重试，以保留端口差异证据。
+
+**断言**：
+1. 必须 HTTP 200，不得返回 `max_completion_tokens: must be an integer between 1 and 1048576`；
+2. 不得返回其他参数错误对象；
+3. `choices` 必须非空；
+4. `message.content` 或 `reasoning_content` 至少一项非空，证明模型实际生成，而非仅形式上的成功；
+5. `usage.completion_tokens` 仅记录实际按需生成值，不要求等于 1048577，也不要求耗尽预算；
+6. 请求异常、JSON 无法解析或正文与思考同时为空均为 FAIL。
+
+**判定矩阵**：
+- HTTP 200 + 非空 choices + 正文或思考非空 → PASS；
+- HTTP 400 `max_completion_tokens: must be an integer between 1 and 1048576` → FAIL；
+- HTTP 200 但 choices 为空 → FAIL；
+- HTTP 200 但 content 与 reasoning_content 同时为空 → FAIL，无法证明正常生成；
+- completion_tokens 小于预算 → 不判失败，只记录实际按需生成值。
+
+**设计决策记录**：
+- 同时检查状态码和生成内容，避免把空成功误判为超上限放行；
+- 不要求 completion_tokens 达到预算，因为预算只是允许生成的上限，不是目标输出长度；
+- 与 K53 的既有边界场景独立，不修改 K53 的状态码和参数判据；
+- 不验证 Responses 端口行为，也不重新调用官方接口，预期直接来自用户提供的官方对比结果。
+
+**注意事项**：
+- 只覆盖 Chat `/v1/chat/completions`，不扩展到 Responses；
+- 不将 `max_completion_tokens` 改为 1048576 或其他值，以确保命中超窗口预算分支；
+- 若服务自动调低生成上限，记录其 completion_tokens 即可，不要求与预算相同。
 

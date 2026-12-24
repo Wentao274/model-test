@@ -4,7 +4,7 @@
 
 ---
 
-## 一、测试点总览（9 大类 × 171 个测试点）
+## 一、测试点总览（9 大类 × 173 个测试点）
 
 ### 分类概览
 
@@ -18,7 +18,7 @@
 | F. API 兼容性   | 7    | OpenAI 兼容（含 /v1/responses 新一代接口）、参数一致性     |
 | G. Chat Completions API 质量评估与回答相关性 | 13   | ChatCompletions API 生成质量、一致性、幻觉率、回答相关性、乱码检测 |
 | H. clear_thinking 参数行为 | 11   | 多轮对话下历史思考的清除/保留、与 enable_thinking 的正交组合、reasoning_content 字段、多 assistant 边界、默认行为、行为级验证、last_user 边界、deployment 能力探测 |
-| K. 反馈问题验证 | 85   | 线上测试反馈的相关模型使用问题 |
+| K. 反馈问题验证 | 87   | 线上测试反馈的相关模型使用问题 |
 
 ---
 
@@ -180,7 +180,7 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | H10  | clear_thinking 行为级验证 | follow-up 依赖历史思考内容（而非最终答案），验证模型是否真的"看到"历史 thinking | clear=false 应命中思考关键词、true 不命中（软断言）；两者均命中/均不命中则 record_warning | P2  |
 | H11  | last_user 之后 assistant 思考保留边界 | 验证模版 loop.index0 > last_user_index 的"保留"分支（H8 只覆盖"剥除"分支） | user1→assistant1→user2→assistant2，assistant2 在 last_user 之后应保留思考；对比 prompt_tokens | P2  |
 
-### K. 反馈问题验证（85 项）
+### K. 反馈问题验证（87 项）
 
 收录客户反馈的真实问题，按客户原始请求（curl）逐字段原样复现，优先级按
 各用例登记（P0/P1/P2）；修复后保留为长期回归用例。K71-K73 仅登记 P1，
@@ -273,13 +273,15 @@ H9/H10/H11 为补充用例，分别覆盖默认行为探测、行为级验证、
 | K83 | Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119） | Kimi 官方当前实测 HTTP 400 且 error.type/code=invalid_request_error；渠道 200 静默丢弃附件不得通过；error.message 仅留证不判，允许不同模型服务文案不同 | 内存构造带 AGDC2-119 标记的最小合法 PDF，input_file+input_text，model 环境注入，不注入 max_output_tokens/stream/采样参数；断言 HTTP 400 及 error.type/code=invalid_request_error，错误文案不作硬断言，200 一律 FAIL；KimiK31；P0 | P0 |
 | K84 | Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119） | 图片要求 n=0 应拒绝，但官方当前实测 n=0/n=1 均 200，均返回 1 个 choice、非空字符串 content 和 stop，故按官方验收 | 两种取值分别单发，仅保留 model、messages 与 n；断言 HTTP 200、合法 Chat JSON、choices 长度 1、content 为字符串且非空、finish=stop；缺失/null/空串/数组/非 200 均 FAIL；KimiK31；P0 | P0 |
 | K85 | Chat 入口真实 token 计数与窗内请求受理（AGDC2-206） | 真实 999,989 tokens 的窗内请求不得被入口粗估为 1,714,085 后以 1,000,000 阈值误拒，且 usage.prompt_tokens 必须使用真实 tokenize 值 | hello world 重复 499,935 次（保留末尾空格）+max_completion_tokens=1024；断言 HTTP 200、非空 choices、无 context_length_exceeded、usage.prompt_tokens=999,989，400 或虚高计数均 FAIL；KimiK3；P0 | P0 |
+| K86 | stop 数组最多 5 个停止序列（AGDC2-215） | 旧上限 4 将合法 5 个停止序列误拒；官方允许 5 个、6 个才拒绝，按官方数量上限验收 | stop-a 至 stop-e 返回 HTTP 200 且 choices 非空；追加 stop-f 返回 HTTP 400 且 error.message 包含 maximum length 5，文案为 maximum length 4 或其他值均 FAIL；KimiK3；P0 | P0 |
+| K87 | Chat max_completion_tokens=1048577 超上限放行（AGDC2-215） | Chat 端口超 1M 输出预算被 400 拒绝，Responses 与官方均放行；按官方行为验证正常生成 | 单条 user「你好」+max_completion_tokens=1048577；断言 HTTP 200、非空 choices、无参数错误，正文或思考内容非空，usage.completion_tokens 仅记录；KimiK3；P0 | P0 |
 
 
 ---
 
 ## 三、测试执行优先级建议
 
-### P0（上线必测，82 项）
+### P0（上线必测，84 项）
 
 ```
 A1-A5, A8        基础推理 6 项
@@ -291,10 +293,10 @@ E1, E4           稳定性 2 项（E1 空输入、E4 特殊字符注入；E2/E3/
 F1, F3, F4, F6, F7   API 兼容 5 项（F3 模型列表升至 P0，F7 Responses API 新增）
 G1, G4, G5, G6, G7, G8, G9, G12  Chat Completions API 质量评估 8 项（G2 降为 P1，G8 升至 P0）
                      clear_thinking 参数行为 0 项（H 类全部降为 P1/P2，仅做选测）
-K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55, K57-K59, K61-K63, K70, K78, K79, K80, K81, K82, K83, K84, K85  反馈问题验证 53 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55/K57-K59 于 2026-11-30 追加；K61 于 2026-12-02 追加；K62 于 2026-12-03 追加；K63 于 2026-12-04 追加；K70 于 2026-12-09 追加；K78 于 2026-12-14 追加，为 slow 概率放大场景；K79 于 2026-12-15 追加；K80 于 2026-12-15 追加；K81 于 2026-12-17 追加；K82 于 2026-12-17 追加；K83/K84 于 2026-12-18 追加；K85 于 2026-12-24 追加，覆盖真实 token 计数与窗内受理）
+K1-K3, K5-K7, K10-K14, K16, K18, K20, K22-K25, K27-K29, K36-K40, K42, K45-K55, K57-K59, K61-K63, K70, K78, K79, K80, K81, K82, K83, K84, K85, K86, K87  反馈问题验证 55 项（均 P0，客户报障必测；经使用重要性重划，2026-11-11 用户确认；K49/K50/K51/K52/K53 于 2026-11-20/23 追加；K54/K55/K57-K59 于 2026-11-30 追加；K61 于 2026-12-02 追加；K62 于 2026-12-03 追加；K63 于 2026-12-04 追加；K70 于 2026-12-09 追加；K78 于 2026-12-14 追加，为 slow 概率放大场景；K79 于 2026-12-15 追加；K80 于 2026-12-15 追加；K81 于 2026-12-17 追加；K82 于 2026-12-17 追加；K83/K84 于 2026-12-18 追加；K85 于 2026-12-24 追加，覆盖真实 token 计数与窗内受理；K86 于 2026-12-24 追加，覆盖 stop 数组最多 5 个停止序列；K87 于 2026-12-24 追加，覆盖 Chat 超 1M 输出预算放行）
 ```
 
-总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 53 = 82 项。
+总计 6 + 2 + 2 + 0 + 4 + 2 + 5 + 8 + 0 + 55 = 84 项。
 
 K46（AGDC2-58 · 杭州永沐科技，P0，仅 GLM53FLASH）用户正文与多
 轮历史含聊天模版控制词转义核验——消息正文含 ＜think＞B＜/think＞ 字

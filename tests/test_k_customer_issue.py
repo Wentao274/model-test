@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85、K86、K87 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1639,6 +1639,16 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   保留系统提示、max_completion_tokens=1024 与 hello world 重复 499,935 次，
   断言 HTTP 200、非空 choices、无 context_length_exceeded，且
   usage.prompt_tokens 精确等于双端标定的 999,989，防止虚高计数被当作修复。
+- K86: stop 数组最多 5 个停止序列（AGDC2-215） [P0]
+  客户反馈 5 个停止序列被我方以旧上限 4 拒绝，官方允许 5 个、6 个才拒绝。
+  原样保留 max_completion_tokens=32、单条 user「只回答：你好」及 stop-a 至
+  stop-e，断言 5 个停止序列 HTTP 200 且 choices 非空；追加 stop-f 后应为
+  HTTP 400，error.message 包含 maximum length 5，验证数量上限与官方一致。
+- K87: Chat max_completion_tokens=1048577 超上限放行（AGDC2-215） [P0]
+  客户反馈 Chat 端口超 1M 输出预算被 400 拒绝，Responses 端口与官方均放行。
+  原样保留单条 user「你好」和 max_completion_tokens=1048577，断言 HTTP 200、
+  非空 choices、无参数错误，且正文或思考内容非空，usage.completion_tokens 仅
+  记录按需生成值而不固定为 1048577。与 K53 既有边界场景独立，不修改其断言。
 """
 
 import base64
@@ -22345,3 +22355,161 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
         test_logger.info(
             "客户问题整改验证通过: 真实 %s tokens 窗内请求正常受理，prompt_tokens 计数一致",
             expected_prompt_tokens)
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p0
+    def test_stop_sequence_length_limit_five_and_six_agdc2_215(
+            self, api_client: ModelAPIClient, test_logger):
+        """K86 [P0]: stop 上限应为 5 个停止序列而非 4。"""
+        test_logger.info("=== 测试开始: K86 stop 数组 5 个放行、6 个拒绝（AGDC2-215）===")
+        failures: List[str] = []
+        for expected_status, stop_values in (
+            (200, ["stop-a", "stop-b", "stop-c", "stop-d", "stop-e"]),
+            (400, ["stop-a", "stop-b", "stop-c", "stop-d", "stop-e", "stop-f"]),
+        ):
+            payload = {
+                "model": api_client.model_name,
+                "max_completion_tokens": 32,
+                "messages": [{"role": "user", "content": "只回答：你好"}],
+                "stop": stop_values,
+            }
+            TestLogger.log_request(
+                test_logger, payload["messages"],
+                {"endpoint": "/v1/chat/completions", "stream": False,
+                 "scene": f"K86 stop 数量={len(stop_values)} 应 {expected_status}"})
+            started = time.time()
+            response = None
+            body_text = ""
+            try:
+                response = api_client.session.post(
+                    f"{api_client.api_prefix}/chat/completions",
+                    json=payload,
+                    headers={"Content-Type": "application/json"},
+                    timeout=api_client.timeout,
+                )
+                body_text = response.text or ""
+                elapsed = time.time() - started
+                request_id = (
+                    response.headers.get("msh-request-id")
+                    or response.headers.get("x-request-id")
+                    or response.headers.get("x-oneapi-request-id")
+                )
+                test_logger.info(
+                    "[K86 stop=%d] HTTP %s, elapsed=%.3fs, request_id=%r, 响应截800=%s",
+                    len(stop_values), response.status_code, elapsed, request_id,
+                    body_text[:800])
+                try:
+                    data = response.json()
+                except (ValueError, TypeError) as exc:
+                    data = None
+                    failures.append(f"[K86 stop={len(stop_values)}] 响应不是合法 JSON: {exc}")
+                if response.status_code != expected_status:
+                    failures.append(
+                        f"[K86 stop={len(stop_values)}] HTTP {response.status_code}"
+                        f"（应 {expected_status}）")
+                if expected_status == 200:
+                    if isinstance(data, dict):
+                        if data.get("error"):
+                            failures.append(
+                                f"[K86 stop=5] 不应返回错误: {data['error']!r}")
+                        choices = data.get("choices")
+                        if not isinstance(choices, list) or not choices:
+                            failures.append(
+                                f"[K86 stop=5] 正常生成应返回非空 choices，实际={choices!r}")
+                    elif data is not None:
+                        failures.append("[K86 stop=5] 响应 JSON 顶层不是对象")
+                else:
+                    if not isinstance(data, dict):
+                        failures.append("[K86 stop=6] 400 响应不是 JSON 对象")
+                    else:
+                        error = data.get("error")
+                        if not isinstance(error, dict):
+                            failures.append(f"[K86 stop=6] 缺少 error 对象: {error!r}")
+                        else:
+                            message = str(error.get("message") or "")
+                            if "maximum length 5" not in message.lower():
+                                failures.append(
+                                    f"[K86 stop=6] error.message 应包含 maximum length 5，"
+                                    f"实际={message!r}")
+            except requests.RequestException as exc:
+                failures.append(f"[K86 stop={len(stop_values)}] 请求异常: {exc}")
+            finally:
+                if response is not None:
+                    response.close()
+        assert not failures, "K86 汇总断言失败:\n" + "\n".join(failures)
+        test_logger.info("客户问题整改验证通过: stop 5 个正常返回、6 个按上限 5 拒绝")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p0
+    def test_chat_max_completion_tokens_over_1m_accepted_agdc2_215(
+            self, api_client: ModelAPIClient, test_logger):
+        """K87 [P0]: Chat max_completion_tokens=1048577 应放行并正常生成。"""
+        test_logger.info("=== 测试开始: K87 Chat 超 1M 输出预算放行（AGDC2-215）===")
+        failures: List[str] = []
+        payload = {
+            "model": api_client.model_name,
+            "messages": [{"role": "user", "content": "你好"}],
+            "max_completion_tokens": 1048577,
+        }
+        TestLogger.log_request(
+            test_logger, payload["messages"],
+            {"endpoint": "/v1/chat/completions", "stream": False,
+             "scene": "K87 max_completion_tokens=1048577 应 200 且正常生成"})
+        started = time.time()
+        response = None
+        body_text = ""
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/chat/completions",
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                timeout=api_client.timeout,
+            )
+            body_text = response.text or ""
+            elapsed = time.time() - started
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info(
+                "[K87] HTTP %s, elapsed=%.3fs, request_id=%r, 响应截1000=%s",
+                response.status_code, elapsed, request_id, body_text[:1000])
+            try:
+                data = response.json()
+            except (ValueError, TypeError) as exc:
+                data = None
+                failures.append(f"[K87] 响应不是合法 JSON: {exc}; 响应截500={body_text[:500]!r}")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K87] max_completion_tokens=1048577 应 HTTP 200，"
+                    f"实际={response.status_code}（不得返回 must be an integer between 1 and 1048576）")
+            if isinstance(data, dict):
+                if data.get("error"):
+                    failures.append(f"[K87] 超上限不应返回参数错误: {data['error']!r}")
+                choices = data.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    failures.append(f"[K87] 正常生成应返回非空 choices，实际={choices!r}")
+                else:
+                    message = choices[0].get("message") or {}
+                    content = str(message.get("content") or "")
+                    reasoning = str(message.get("reasoning_content") or "")
+                    if not content.strip() and not reasoning.strip():
+                        failures.append(
+                            "[K87] 超上限放行仍需实际生成正文或思考内容，"
+                            "不得仅返回空 content 和空 reasoning_content")
+                    completion_tokens = (data.get("usage") or {}).get("completion_tokens")
+                    test_logger.info(
+                        "[K87] 按需生成的 completion_tokens=%r（不固定为 1048577）",
+                        completion_tokens)
+            elif data is not None:
+                failures.append("[K87] 响应 JSON 顶层不是对象")
+        except requests.RequestException as exc:
+            failures.append(f"[K87] 请求异常（超上限应正常受理）: {exc}")
+        finally:
+            if response is not None:
+                response.close()
+        assert not failures, "K87 汇总断言失败:\n" + "\n".join(failures)
+        test_logger.info("客户问题整改验证通过: Chat max_completion_tokens=1048577 放行并正常生成")
