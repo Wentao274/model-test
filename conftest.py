@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -746,6 +746,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.jywl_agdc2_220)
         elif "test_jywl_agdc2_207" in item.nodeid:
             item.add_marker(pytest.mark.jywl_agdc2_207)
+        elif "test_jywl_agdc2_99" in item.nodeid:
+            item.add_marker(pytest.mark.jywl_agdc2_99)
         elif "test_sksn_agdc2_112" in item.nodeid:
             item.add_marker(pytest.mark.sksn_agdc2_112)
         elif "test_sksn_agdc2_171" in item.nodeid:
@@ -798,6 +800,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.cyts_agdc2_178)
         elif "test_cyts_agdc2_154" in item.nodeid:
             item.add_marker(pytest.mark.cyts_agdc2_154)
+        elif "test_gjkj_agdc2_93" in item.nodeid:
+            item.add_marker(pytest.mark.gjkj_agdc2_93)
         elif "test_gjkj_agdc2_151" in item.nodeid:
             item.add_marker(pytest.mark.gjkj_agdc2_151)
         elif "test_cyts_agdc2_98" in item.nodeid:
@@ -904,6 +908,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not jywl207_explicit:
         items[:] = [i for i in items if "test_jywl_agdc2_207" not in i.nodeid]
+
+    # 界云网络 AGDC2-99 独立套件默认排除：仅显式 marker/文件/节点执行。
+    jywl99_explicit = "jywl_agdc2_99" in markexpr or any(
+        "test_jywl_agdc2_99" in str(a) for a in (config.args or [])
+    )
+    if not jywl99_explicit:
+        items[:] = [i for i in items if "test_jywl_agdc2_99" not in i.nodeid]
 
     # 深空数能 AGDC2-112 独立套件默认排除：仅显式 marker/文件/节点执行，
     # 不进 SPECIFIC_TEST；与 sksn_agdc2_57/171 分别识别。
@@ -1156,6 +1167,13 @@ def pytest_collection_modifyitems(config, items):
     if not cyts_178_explicit:
         items[:] = [i for i in items if "test_cyts_agdc2_178" not in i.nodeid]
 
+    # 共济科技 AGDC2-93 独立套件默认排除：仅显式 marker/文件/节点执行。
+    gjkj93_explicit = "gjkj_agdc2_93" in markexpr or any(
+        "test_gjkj_agdc2_93" in str(a) for a in (config.args or [])
+    )
+    if not gjkj93_explicit:
+        items[:] = [i for i in items if "test_gjkj_agdc2_93" not in i.nodeid]
+
     # gjkj AGDC2-151 套件默认排除：仅当 -m 表达式含 gjkj_agdc2_151
     # 或命令行显式指定该文件/节点时收集（Jenkins 勾选
     # MARKER_GJKJ_AGDC2_151、本地 -m gjkj_agdc2_151/指定路径均属显式；
@@ -1379,6 +1397,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "jywl_agdc2_99: JYWL99类测试 - 界云网络 AGDC2-99 图片URL下载时限与422复验 7 用例 10 轮（4秒成功、7秒及分块累计超时422、连接/响应头延迟、404/500/重置及真实境外URL；JYWL_AGDC2_99_MEDIA_BASE_URL未配置时可控场景SKIP；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "sksn_agdc2_112: SKSN112类测试 - 深空数能 AGDC2-112 强制工具、Partial Mode 与 Responses 校验 9 节点（6 个强制场景各 3 轮、2 个 partial 后缀、1 个非法 summary 400；排除视频输入；专属全轮次 HTML+MD 邮件附件，默认收集排除，仅显式点名执行；不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
@@ -1480,6 +1502,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "cyts_agdc2_178: 词元探索AGDC2-178协议兼容性18项失败场景复验（专属 HTML+MD，默认收集排除，仅显式 marker/文件/节点执行；不进 SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "gjkj_agdc2_93: GJ93类测试 - 共济科技 AGDC2-93 问题1/4/5/6/7 全场景复验 75 用例 79 轮（不同请求形态独立参数化节点；三协议流式双Write头、tool_choice仅auto、TTL仅5m/1h及跨档不命中、思考temperature仅1/top_p仅0.95、Messages thinking_tokens；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2022,6 +2048,43 @@ def _generate_sksn211_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_SKSN211_RECORDER, file, ensure_ascii=False, indent=1)
     from base.sksn_agdc2_211_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_jywl99_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """界云网络 AGDC2-99 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_jywl_agdc2_99")
+        for r in ran
+    ):
+        return None
+    from tests.test_jywl_agdc2_99 import _JYWL99_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "jywl_agdc2_99_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_JYWL99_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.jywl_agdc2_99_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -3241,6 +3304,37 @@ def _generate_cyts_agdc2_178_reports(terminalreporter, config, cfg, chip_name,
     return html_path, md_path
 
 
+def _generate_gjkj93_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """共济科技 AGDC2-93 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_gjkj_agdc2_93")
+        for r in ran
+    ):
+        return None
+    from tests.test_gjkj_agdc2_93 import _GJKJ93_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = getattr(config.option, "alluredir", None) or "allure-results"
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)), "gjkj_agdc2_93_records.json")
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_GJKJ93_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.gjkj_agdc2_93_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    return generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "")
+
+
 def _generate_gjkj_agdc2_151_reports(terminalreporter, config, cfg, chip_name,
                                      model_name):
     """共济科技 AGDC2-151 套件专属 HTML + MD 与全轮次录制 JSON。
@@ -4093,6 +4187,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"深空数能 AGDC2-211 套件报告生成失败: {e}")
 
+    jywl99_report = None
+    try:
+        jywl99_report = _generate_jywl99_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"界云网络 AGDC2-99 套件报告生成失败: {e}")
+
     jywl207_report = None
     try:
         jywl207_report = _generate_jywl207_reports(
@@ -4314,6 +4416,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"华信创天 AGDC2-182 套件报告生成失败: {e}")
 
+    gjkj93_report = None
+    try:
+        gjkj93_report = _generate_gjkj93_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"共济科技 AGDC2-93 套件报告生成失败: {e}")
+
     gjkj_151_report = None
     try:
         gjkj_151_report = _generate_gjkj_agdc2_151_reports(
@@ -4464,6 +4573,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             html_path, md_path = sksn211_report
             terminalreporter.write_sep(
                 "=", "深空数能 AGDC2-211 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if jywl99_report:
+            html_path, md_path = jywl99_report
+            terminalreporter.write_sep(
+                "=", "界云网络 AGDC2-99 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if jywl207_report:
@@ -4625,6 +4740,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "华信创天 AGDC2-182 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if gjkj93_report:
+            html_path, md_path = gjkj93_report
+            terminalreporter.write_sep("=", "共济科技 AGDC2-93 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if gjkj_151_report:
             html_path, md_path = gjkj_151_report
             terminalreporter.write_sep(
@@ -4721,10 +4841,10 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "VM 类视频理解核验套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
-        if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn211_report or jywl207_report or jywl220_report or sksn112_report
+        if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn211_report or jywl99_report or jywl207_report or jywl220_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or xyg204_report or ymkj156_report
-                or ylkj155_report or zxwl205_report or zgyf199_report or huos218_report or cyts_report or cyts_154_report or cyts_178_report or gjkj_151_report
+                or ylkj155_report or zxwl205_report or zgyf199_report or huos218_report or cyts_report or cyts_154_report or cyts_178_report or gjkj93_report or gjkj_151_report
                 or xmjh174_report
                 or xgyj_report or pioy209_report or shsh_report
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
