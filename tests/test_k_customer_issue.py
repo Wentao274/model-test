@@ -4,7 +4,7 @@ K. 反馈问题验证测试
 本测试类专门收录来自客户反馈的真实问题，将客户提供的 curl 命令还原为
 标准模型请求进行复现与回归验证。优先级经使用重要性重划（用户确认
 2026-11-11；K49/K50/K51/K52/K53 于 2026-11-20/23 追加 P0）：K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
+K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85 为 P0（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。
 K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-10）；K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 
 环境注入约定：客户 curl 中的 URL、API key、模型名仅用于当时的问题定位，
@@ -1633,6 +1633,12 @@ K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户确认 2026-12-
   finish_reason=stop，故不再按旧图片要求 n=0=400。两种取值分别单发，逐项
   断言 HTTP 200、合法 Chat JSON、choices 长度 1、content 为字符串且非空、
   finish=stop；content 缺失、null、空串、数组或非 200 均 FAIL。
+- K85: Chat 入口真实 token 计数与窗内受理（AGDC2-206） [P0]
+  客户反馈入口按 UTF-8 字节数÷4 等粗估公式虚高 token 数，导致真实
+  999,989 tokens 的请求被估算为 1,714,085 并以 1,000,000 阈值误拒。原样
+  保留系统提示、max_completion_tokens=1024 与 hello world 重复 499,935 次，
+  断言 HTTP 200、非空 choices、无 context_length_exceeded，且
+  usage.prompt_tokens 精确等于双端标定的 999,989，防止虚高计数被当作修复。
 """
 
 import base64
@@ -22239,3 +22245,103 @@ class TestCustomerIssue(BaseTest, StreamingTestMixin):
                 failures.append(f"[K84 n={n_value}] finish_reason={choice.get('finish_reason')!r}（应 stop）")
         assert not failures, "K84 汇总断言失败:\n" + "\n".join(failures)
         test_logger.info("客户问题整改验证通过: n=0 与 n=1 均按官方 200 返回正常字符串正文")
+
+    @pytest.mark.k_customer_issue
+    @pytest.mark.KimiK3
+    @pytest.mark.p0
+    def test_chat_token_estimation_within_1m_not_rejected_agdc2_206(
+            self, api_client: ModelAPIClient, test_logger):
+        """K85 [P0]: 真实 999989 tokens 的窗内请求不得被入口粗估误拒。"""
+        test_logger.info("=== 测试开始: K85 Chat 入口真实 token 计数与窗内受理（AGDC2-206）===")
+        failures: List[str] = []
+        repeat_count = 499935
+        expected_prompt_tokens = 999989
+        user_content = "hello world " * repeat_count
+        if len(user_content) != 5999220:
+            failures.append(f"[K85] 用户文本字符数构造错误: {len(user_content)}（应 5999220）")
+        if not 0 < expected_prompt_tokens < 1000000 <= 1048576:
+            failures.append(f"[K85] 标定 token 数不在双窗口内: {expected_prompt_tokens}")
+        payload = {
+            "model": api_client.model_name,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "请从 1 开始逐行连续输出数字，一直数下去，不要停止，不要解释。",
+                },
+                {"role": "user", "content": user_content},
+            ],
+            "max_completion_tokens": 1024,
+        }
+        TestLogger.log_request(
+            test_logger,
+            [{
+                "role": "user",
+                "content": (
+                    f"system=请从 1 开始逐行连续输出数字，一直数下去，不要停止，不要解释；"
+                    f"user=hello world × {repeat_count}（{len(user_content)} 字符，"
+                    f"双端真实 tokenize={expected_prompt_tokens}）"
+                ),
+            }],
+            {"endpoint": "/v1/chat/completions", "stream": False,
+             "scene": "K85 真实 999989 tokens 窗内请求不得误拒"},
+        )
+        started = time.time()
+        response = None
+        body_text = ""
+        try:
+            response = api_client.session.post(
+                f"{api_client.api_prefix}/chat/completions",
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                timeout=api_client.timeout,
+            )
+            body_text = response.text or ""
+            elapsed = time.time() - started
+            request_id = (
+                response.headers.get("msh-request-id")
+                or response.headers.get("x-request-id")
+                or response.headers.get("x-oneapi-request-id")
+            )
+            test_logger.info(
+                "[K85] HTTP %s, elapsed=%.3fs, request_id=%r, 响应截1000=%s",
+                response.status_code, elapsed, request_id, body_text[:1000])
+            try:
+                data = response.json()
+            except (ValueError, TypeError) as exc:
+                data = None
+                failures.append(f"[K85] 响应不是合法 JSON: {exc}; 响应截500={body_text[:500]!r}")
+            if response.status_code != 200:
+                failures.append(
+                    f"[K85] 真实 {expected_prompt_tokens} tokens 的窗内请求应 HTTP 200，"
+                    f"实际={response.status_code}；不得按入口粗估 1714085 tokens 误拒")
+            if isinstance(data, dict):
+                if data.get("error"):
+                    failures.append(f"[K85] 窗内请求不应返回错误: {data['error']!r}")
+                usage = data.get("usage")
+                if not isinstance(usage, dict):
+                    failures.append(f"[K85] 缺少 usage，无法核验真实 prompt_tokens: {usage!r}")
+                else:
+                    prompt_tokens = usage.get("prompt_tokens")
+                    if (isinstance(prompt_tokens, bool)
+                            or not isinstance(prompt_tokens, int)):
+                        failures.append(
+                            f"[K85] usage.prompt_tokens 应为整数，实际={prompt_tokens!r}")
+                    elif prompt_tokens != expected_prompt_tokens:
+                        failures.append(
+                            f"[K85] usage.prompt_tokens={prompt_tokens}，"
+                            f"应使用双端真实 tokenize={expected_prompt_tokens}；"
+                            "不得采用 UTF-8 字节数÷4 或其他虚高粗估")
+                choices = data.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    failures.append(f"[K85] 正常受理应返回非空 choices，实际={choices!r}")
+            elif data is not None:
+                failures.append("[K85] 响应 JSON 顶层不是对象")
+        except requests.RequestException as exc:
+            failures.append(f"[K85] 请求异常（窗内请求不得被误拒）: {exc}")
+        finally:
+            if response is not None:
+                response.close()
+        assert not failures, "K85 汇总断言失败:\n" + "\n".join(failures)
+        test_logger.info(
+            "客户问题整改验证通过: 真实 %s tokens 窗内请求正常受理，prompt_tokens 计数一致",
+            expected_prompt_tokens)

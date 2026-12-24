@@ -11,7 +11,7 @@
 - **P0 为主，优先级经使用重要性重划（2026-11-11 用户确认；K49-K77
   追加口径见各用例详述）**：客户报障
   场景纳入回归验证——K1-K3、K5-K7、K10-K14、K16、K18、K20、K22-K25、K27-K29、
-  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
+  K36-K40、K42、K45-K55、K57-K59、K61-K63、K70、K78、K79、K80、K81、K82、K83、K84、K85 为 P0 必测（任何失败应阻断发布），K4/K8/K9/K15/K17/K19/K21/K26/K30/K31/K32/K35/K41/K43/K44/K56、K60、K64、K65、K66、K68、K69、K71-K77 为 P1，K33/K34、K67 为 P2。K71-K73 仅登记 P1，不添加 pytest 优先级 marker（用户指定 2026-12-10），K74-K77 沿用该登记方式；K78 为 slow 概率放大场景。
 - **修复后转为回归**：问题修复后用例保留，作为该场景的长期回归用例。
 - **参数豁免（test_k 整套件）**：所有 K 用例保持原始测试参数，不参与
   全局 `--sampling-params` 覆盖（`conftest.py` 模块级规则
@@ -133,6 +133,7 @@
 | K82 | Schema 工具异常 server_interrupted 与完整用量（AGDC2-189） | maxLength=1 触发工具参数不完整，必须明确 server_interrupted，且输入、输出、总量和缓存写入计量完整 | 唯一 16 段长前缀、隐式 5m、动态 prompt_cache_key、required、max_completion_tokens=32、stream+include_usage；500 的 error.code 或 200 的 finish_reason/error.code 必须为 server_interrupted；prompt_tokens>0、completion_tokens>=0、total_tokens=输入+输出、cache_write_tokens>0 且与响应头一致；旧 Decode/无终态、正常 stop/tool_calls 或完整调用均 FAIL；KimiK31；P0 | P0 |
 | K83 | Responses input_file(PDF) 不支持应 400 拒绝（AGDC2-119） | Kimi 官方当前实测返回 400 invalid_request_error；渠道 200 静默丢弃附件不得通过 | 内存构造带 AGDC2-119 标记的最小合法 PDF，input_file+input_text，model 环境注入；断言 HTTP 400 及 error.type/code=invalid_request_error，error.message 仅留证不判；KimiK31；P0 | P0 |
 | K84 | Chat n=0 与 n=1 均按官方返回 200 和正常字符串正文（AGDC2-119） | 图片要求 n=0 应拒绝，但官方当前实测 n=0/n=1 均 200、均返回 1 个 choice 和 OK 字符串，故按官方验收 | 两种取值分别单发，仅保留 model、messages 与 n；断言 HTTP 200、合法 JSON、choices 长度 1、content 为非空字符串、finish=stop；KimiK31；P0 | P0 |
+| K85 | Chat 入口真实 token 计数与窗内请求受理（AGDC2-206） | 入口粗估将真实 999,989 tokens 虚高为 1,714,085 并以 1,000,000 阈值误拒；按原请求验证窗内正常受理及真实 token 计数 | hello world 重复 499,935 次+max_completion_tokens=1024；断言 HTTP 200、非空 choices、无 context_length_exceeded、usage.prompt_tokens=999,989；KimiK3；P0 | P0 |
 
 
 ## 运行方式
@@ -5844,4 +5845,48 @@ model 环境注入；seed/temperature 未指定不注入。
 - 官方实测中两种取值均返回字符串 `OK`，用例只要求非空字符串正文和 `stop`，不额外限制思考内容或 token 数；
 - 若目标服务把 `n=0` 当成 0 个 choice，仍与官方当前返回 1 个 choice 的行为不符，应判 FAIL；
 - 后续如官方协议重新限制 `n>=1`，需要重新取得官方证据后再修改本例。
+
+### test_chat_token_estimation_within_1m_not_rejected_agdc2_206 (K85)
+
+- **用例**：`tests/test_k_customer_issue.py::TestCustomerIssue::test_chat_token_estimation_within_1m_not_rejected_agdc2_206`
+- **优先级**：P0
+- **marker**：`k_customer_issue` / `KimiK3` / `p0`
+- **协议**：Chat Completions 非流式请求
+- **追溯**：AGDC2-206 Chat 入口 token 粗估虚高导致窗内请求被规模性误拒
+
+**背景**：入口对中文/单字重复内容近似按 UTF-8 字节数÷4 估算 token，英文内容约按字符数÷3.5，和真实 tokenizer 存在显著偏差。客户标定真实 999,989 tokens 的请求被入口估算为 1,714,085，并以 1,000,000 阈值返回 `context_length_exceeded`。该输入同时低于 1,000,000 和 1,048,576 两种窗口口径，必须被正常受理，且响应中的 `usage.prompt_tokens` 应继续采用真实计数，而非把粗估结果透传给调用方。
+
+**请求构造**：
+- `model` 由运行环境注入，目标为 `kimi-k3.1`；
+- system 消息原样为「请从 1 开始逐行连续输出数字，一直数下去，不要停止，不要解释。」；
+- user 文本以 `"hello world " * 499935` 构造，保留末尾空格，不做 `strip()`，字符数应为 5,999,220；
+- `max_completion_tokens=1024` 按复现请求保留；
+- 不注入 `stream`、temperature、top_p、seed 或其他未提供参数；
+- 直接发送一次请求，不因 400 重试，以保留入口误拒的原始证据。
+
+**断言**：
+1. 标定值 `999,989` 必须同时小于 1,000,000 和 1,048,576，先验证测试前提；
+2. HTTP 必须为 200，不能以 1,714,085 或其他粗估值拒绝窗内请求；
+3. 不得返回 `context_length_exceeded` 或其他错误对象；
+4. `usage.prompt_tokens` 必须为整数且精确等于 `999,989`，不得返回 1,714,085 或其他虚高值；
+5. `choices` 必须非空，证明请求被正常受理而非仅返回形式上的空成功；
+6. 响应不是合法 JSON、请求异常或任一计数不符均为 FAIL。
+
+**判定矩阵**：
+- HTTP 200 + `usage.prompt_tokens=999,989` + 非空 choices → PASS；
+- HTTP 400 `context_length_exceeded`（包括估算为 1,714,085）→ FAIL；
+- HTTP 200 但 `usage.prompt_tokens=1,714,085` 或其他虚高值 → FAIL，说明只放宽了拒绝阈值而未修正计数；
+- 缺少 usage、prompt_tokens 非整数、choices 为空或响应 JSON 无法解析 → FAIL。
+
+**设计决策记录**：
+- 采用客户双端已标定的真实 token 数作为固定验收基准，不通过客户端字符数再次估算目标值；
+- 同时检查 HTTP 状态和 usage，避免把“仅不再拒绝”误判为问题已修复；
+- 保留原始系统提示、重复次数和 `max_completion_tokens`，不通过减少输入或调整预算规避问题；
+- 不验证数字输出内容、缓存、耗时或回答质量，这些不属于当前计数缺陷；
+- 不以官方行为作为执行前提，测试只发送到运行环境指定的目标服务。
+
+**注意事项**：
+- 原始字符串保留末尾空格，避免 `strip()` 改变真实 token 形态；
+- 请求约 6 MB 文本，测试日志仅记录重复次数、字符数和标定 token 数，不打印完整报文；
+- 若真实服务 tokenizer 或消息封装口径改变，应重新取得双端标定值后同步更新常量，不得直接放宽为任意小於窗口的数值。
 

@@ -2616,6 +2616,22 @@ TEST_CATEGORIES = {
                 "P0",
                 "分别验证 n=0 与 n=1 均返回 200、单个 choice、非空字符串正文和 stop",
             ),
+            (
+                "K85",
+                "Chat 入口真实 token 计数与窗内请求受理（AGDC2-206）",
+                "11 区入口粗估公式将中文内容近似按 UTF-8 字节数÷4 计数、英文约按字符数÷3.5，"
+                "导致真实 999,989 tokens 的请求被估算为 1,714,085 并以 1,000,000 阈值误拒"
+                "（request id=2026122116070548200512500693820）。按客户复现请求原样保留系统"
+                "提示「请从 1 开始逐行连续输出数字，一直数下去，不要停止，不要解释。」、"
+                "max_completion_tokens=1024 与 hello world 重复 499,935 次，双端标定真实 "
+                "tokenize=999,989，低于 1,000,000 与 1,048,576 两种窗口口径。断言 HTTP 200、"
+                "非空 choices、无 context_length_exceeded，并精确校验 usage.prompt_tokens="
+                "999,989，防止仅放宽入口阈值却继续返回虚高计数。模型名由运行配置注入，"
+                "不注入 stream 或采样参数；仅 KimiK3；P0",
+                "chat_token_estimation_within_1m_not_rejected_agdc2_206",
+                "P0",
+                "验证真实 token 数低于 1,000,000 的请求正常受理，且 usage.prompt_tokens 使用真实 tokenize 计数而非虚高粗估",
+            ),
         ],
     },
 }
