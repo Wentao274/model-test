@@ -1398,7 +1398,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "baiz_agdc2_145: BAIZ145类测试 - 白泽 AGDC2-145 MiniMax-H3 视频生成协议复验 12 场景（V2建单running到succeeded、usage、generate_audio、Base64 image_url、首尾帧、V1 multipart、失败码/删除、page_num/page_size及video_regenration；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+        "baiz_agdc2_145: BAIZ145类测试 - 白泽 AGDC2-145 MiniMax-H3 视频生成协议复验 23 场景（每用例仅归属一个客户问题且标题含问题编号；P1 V2端点/P2独立usage/P3 generate_audio/P4 Base64/P5 frame_indices/P6双协议状态枚举；P7共8场景按开发暂不处理全部SKIP且不请求；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

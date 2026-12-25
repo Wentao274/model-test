@@ -14,10 +14,12 @@ from base.raw_response_report import full_response_html, full_response_markdown
 
 _TITLE = "白泽 AGDC2-145 MiniMax-H3 视频生成协议复验报告"
 _BATCH = "白泽 AGDC2-145（tests/test_baiz_agdc2_145.py）"
-_EXPECTED_CASE_COUNT = 12
+_EXPECTED_CASE_COUNT = 23
 _SCOPE_NOTE = (
-    "V2 JSON 建单/查询 running→succeeded、usage、generate_audio、Base64 image_url、"
-    "首尾帧、V1 multipart 兼容、失败错误码/删除、page_num/page_size 与 video_regenration。"
+    "按客户问题独立归属：一个问题可对应多个用例，但每个用例只归属一个问题；"
+    "标题包含 AGDC2-145 和问题编号。问题1覆盖 V2 端点，问题2独立覆盖文本/单图/"
+    "双图/failed usage，问题3-6分别覆盖 generate_audio、Base64、frame_indices、"
+    "状态枚举。问题7共 8 个独立场景，开发确认暂不予处理，全部登记 SKIP 且不请求。"
 )
 
 
@@ -34,7 +36,11 @@ def _curl_for_round(round_data: dict) -> str:
     elif method == "POST":
         lines.append('-H "Authorization: Bearer $API_KEY"')
         for key, value in payload.items():
-            lines.append(f'--form-string "{key}={value}"')
+            if key == "input_references" and isinstance(value, list):
+                for filename in value:
+                    lines.append(f'-F "{key}=@{filename};type=image/png"')
+            else:
+                lines.append(f'--form-string "{key}={value}"')
     else:
         lines.append('-H "Authorization: Bearer $API_KEY"')
     return " \\\n  ".join(lines)
