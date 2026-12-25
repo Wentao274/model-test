@@ -18,7 +18,8 @@
 未明确预期的场景才使用 Kimi 官方实测行为作为补充判据。
 P4/P5/P6 的不同请求形态均拆为独立 pytest 参数化节点；仅跨档缓存的
 “先写后读”两轮保留在同一节点，因为它们是同一测试点的必要连续步骤。
-P1 三协议均不注入输出预算；P5 将 Messages 原文 max_tokens=64 按协议
+P1 Chat/Responses 不设置输出预算，Messages 按协议必填要求设置 max_tokens=128；
+P5 将 Messages 原文 max_tokens=64 按协议
 等价映射为 Chat max_completion_tokens=64、Messages max_tokens=64、
 Responses max_output_tokens=64，不视作额外添加参数。
 非流式场景不额外添加 stream=false；问题6不添加原文未给出的输出预算，
@@ -423,6 +424,10 @@ def _case(cid: str, title: str, ref: str, expect: str,
 def _stream_case(api_client: ModelAPIClient, endpoint: str) -> Dict[str, Any]:
     text = _long_text(f"AGDC2-93-P1-{endpoint}-{uuid.uuid4().hex}")
     payload = _cache_payload(api_client, endpoint, "5m", text, True, "翻译hello")
+    if endpoint == "messages":
+        # Messages 协议要求 max_tokens 必须存在且 >=1；128 是协议必填项，
+        # 不是额外输出预算。Chat/Responses 仍不设置输出预算。
+        payload["max_tokens"] = 128
     return _case(
         f"P1-{endpoint.upper()}", f"AGDC2-93 问题1：{endpoint} 流式必须返回双 Write 头",
         "问题1；用户确认流式响应必须有双头",
