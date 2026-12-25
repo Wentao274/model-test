@@ -1,8 +1,10 @@
 """共济科技 AGDC2-93 问题 1/4/5/6/7 全场景复验（75 用例，79 轮）。
 
 只按工单 Markdown 与用户确认口径，不调用官方：
-- 问题1：chat/messages/responses 流式响应必须带 5m/1h 双 Write 头，冷写
-  5m>0、1h=0，且 SSE completed usage 的缓存写入与 5m 头一致。
+- 问题1：原文未明确官方预期，按 Kimi 官方实测：三协议流式均须有
+  5m/1h 双 Write 头，冷写5m>0、1h=0；Chat 未传 include_usage 时允许无
+  usage 帧，若 body 有写入则须与头一致；Responses 的 completed/incomplete
+  均为合法终态并解析 usage；Messages 保持头体写入一致。
 - 问题4：Responses 默认/显式 auto 正常调用 get_weather；none/required/
   指定函数/type=required/裸字符串全部 400。
 - 问题5：三协议 TTL 仅允许 5m/1h；2m/15m/60m 及其他非法值均 400。
@@ -12,8 +14,15 @@
 - 问题7：Messages 思考请求 usage.output_tokens_details.thinking_tokens
   必须存在、为正整数且不超过 output_tokens。
 
+客户报告明确预期的场景一律按客户口径断言，不因官方行为不同而放宽；
+未明确预期的场景才使用 Kimi 官方实测行为作为补充判据。
 P4/P5/P6 的不同请求形态均拆为独立 pytest 参数化节点；仅跨档缓存的
 “先写后读”两轮保留在同一节点，因为它们是同一测试点的必要连续步骤。
+P1 三协议均不注入输出预算；P5 将 Messages 原文 max_tokens=64 按协议
+等价映射为 Chat max_completion_tokens=64、Messages max_tokens=64、
+Responses max_output_tokens=64，不视作额外添加参数。
+非流式场景不额外添加 stream=false；问题6不添加原文未给出的输出预算，
+问题7仅按原文保留 max_tokens=512。所有协议请求键集合均以原文为上限。
 模型名由运行配置注入，不注入未列采样参数。默认收集排除，不添加 P0/P1，
 不进 SPECIFIC_TEST；全轮次生成 CYTS 风格 HTML+Markdown。
 """
@@ -71,30 +80,39 @@ def _long_text(prefix: str, records: int = 160) -> str:
 
 
 def _cache_payload(api_client: ModelAPIClient, endpoint: str, ttl: str,
-                   text: str, stream: bool = False, user: str = "hi") -> Dict[str, Any]:
+                   text: str, stream: bool = False, user: str = "hi",
+                   message_budget: bool = False) -> Dict[str, Any]:
     if endpoint == "messages":
-        return {
-            "model": api_client.model_name, "max_tokens": 64, "stream": stream,
+        payload = {
+            "model": api_client.model_name,
             "system": [{"type": "text", "text": text,
                         "cache_control": {"type": "ephemeral", "ttl": ttl}}],
             "messages": [{"role": "user", "content": user}],
         }
+        if stream:
+            payload["stream"] = True
+        if message_budget:
+            payload["max_tokens"] = 64
+        return payload
     payload: Dict[str, Any] = {
-        "model": api_client.model_name, "stream": stream,
+        "model": api_client.model_name,
         "prompt_cache_options": {"mode": "implicit", "ttl": ttl},
     }
+    if stream:
+        payload["stream"] = True
     if endpoint == "chat":
         payload.update({
-            "max_completion_tokens": 64,
             "messages": [{"role": "system", "content": text},
                          {"role": "user", "content": user}],
         })
     else:
         payload.update({
-            "max_output_tokens": 64,
             "input": [{"role": "system", "content": text},
                       {"role": "user", "content": user}],
         })
+    if message_budget:
+        budget_field = "max_completion_tokens" if endpoint == "chat" else "max_output_tokens"
+        payload[budget_field] = 64
     return payload
 
 
@@ -116,7 +134,6 @@ def _sampling_payload(api_client: ModelAPIClient, field: str, value: Any) -> Dic
     return {
         "model": api_client.model_name,
         "messages": [{"role": "user", "content": "有三个连续整数，它们的乘积等于它们的和的6倍，求这三个数。"}],
-        "max_completion_tokens": 2048, "stream": False,
         "thinking": {"type": "enabled"}, field: value,
     }
 
@@ -183,7 +200,7 @@ def _send(api_client: ModelAPIClient, endpoint: str, payload: Dict[str, Any],
                 if isinstance(frame.get("usage"), dict):
                     out["usage"].update(frame["usage"])
                 if endpoint == "responses":
-                    if event == "response.completed":
+                    if event in ("response.completed", "response.incomplete"):
                         out["done"] = True
                         completed = frame.get("response") or {}
                         out["data"] = completed
@@ -307,7 +324,20 @@ def _validate(spec: Dict[str, Any], out: Dict[str, Any]) -> List[str]:
     if kind == "stream_cache":
         if not out.get("done"):
             failures.append(f"流式未正常结束：events={out.get('events')!r}")
-        _check_write(out, spec["endpoint"], "5m", failures)
+        if spec["endpoint"] == "chat":
+            # 原文未明确 usage 预期；按官方实测：未传 include_usage 时允许无 usage 帧，
+            # 但双 Write 头必须齐全；若服务主动返回 body 写入，则仍须与响应头一致。
+            header_5m = _header_int(out["headers"], _WRITE_HEADERS["5m"])
+            header_1h = _header_int(out["headers"], _WRITE_HEADERS["1h"])
+            if header_5m is None or header_5m <= 0:
+                failures.append(f"{_WRITE_HEADERS['5m']} 应 >0，实际={header_5m!r}")
+            if header_1h != 0:
+                failures.append(f"{_WRITE_HEADERS['1h']} 应为 0，实际={header_1h!r}")
+            body_write = _body_write(out, "chat", "5m")
+            if body_write is not None and header_5m != body_write:
+                failures.append(f"5m Write 头={header_5m} 与 body 写入={body_write} 不一致")
+        else:
+            _check_write(out, spec["endpoint"], "5m", failures)
     elif kind in {"ttl_valid", "cache_write"}:
         _check_write(out, spec["endpoint"], spec["ttl"], failures)
     elif kind == "tool_auto":
@@ -421,7 +451,8 @@ def _ttl_case(api_client: ModelAPIClient, endpoint: str, ttl: str,
     spec = {
         "kind": "ttl_valid" if expected == 200 else "expect400",
         "endpoint": endpoint, "ttl": ttl,
-        "payload": _cache_payload(api_client, endpoint, ttl, text),
+        "payload": _cache_payload(
+            api_client, endpoint, ttl, text, message_budget=True),
         "expected": expected, "scene": f"{endpoint} ttl={ttl!r}",
     }
     return _case(
@@ -436,11 +467,13 @@ def _cache_isolation_case(api_client: ModelAPIClient, write_ttl: str,
     text = _long_text(f"AGDC2-93-P5-{write_ttl}-{read_ttl}-{uuid.uuid4().hex}")
     specs = [{
         "kind": "cache_write", "endpoint": "messages", "ttl": write_ttl,
-        "payload": _cache_payload(api_client, "messages", write_ttl, text),
+        "payload": _cache_payload(
+            api_client, "messages", write_ttl, text, message_budget=True),
         "expected": 200, "scene": f"{write_ttl} 独立前缀写入",
     }, {
         "kind": "cache_hit" if hit else "cache_miss", "endpoint": "messages", "ttl": read_ttl,
-        "payload": _cache_payload(api_client, "messages", read_ttl, text),
+        "payload": _cache_payload(
+            api_client, "messages", read_ttl, text, message_budget=True),
         "expected": 200, "scene": f"{write_ttl} 写入后以 {read_ttl} 读取（{'应命中' if hit else '应不命中'}）",
     }]
     return _case(
