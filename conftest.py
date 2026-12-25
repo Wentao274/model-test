@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -742,6 +742,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.zjxm_agdc2_61)
         elif "test_sksn_agdc2_211" in item.nodeid:
             item.add_marker(pytest.mark.sksn_agdc2_211)
+        elif "test_baiz_agdc2_145" in item.nodeid:
+            item.add_marker(pytest.mark.baiz_agdc2_145)
         elif "test_jywl_agdc2_220" in item.nodeid:
             item.add_marker(pytest.mark.jywl_agdc2_220)
         elif "test_jywl_agdc2_207" in item.nodeid:
@@ -894,6 +896,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not sksn211_explicit:
         items[:] = [i for i in items if "test_sksn_agdc2_211" not in i.nodeid]
+
+    # 白泽 AGDC2-145 视频生成独立套件默认排除：仅显式 marker/文件/节点执行。
+    baiz145_explicit = "baiz_agdc2_145" in markexpr or any(
+        "test_baiz_agdc2_145" in str(a) for a in (config.args or [])
+    )
+    if not baiz145_explicit:
+        items[:] = [i for i in items if "test_baiz_agdc2_145" not in i.nodeid]
 
     # 界云网络 AGDC2-220 独立套件默认排除：仅显式 marker/文件/节点执行。
     jywl220_explicit = "jywl_agdc2_220" in markexpr or any(
@@ -1386,6 +1395,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "sksn_agdc2_211: SKSN211类测试 - 深空数能 AGDC2-211 流式字段与工具分帧复验 5 用例 37 轮（L20正文4帧及结束帧top20、TN/TF长串349/342帧且无异常正文、original及标准图片枚举200、disabled两变体30轮无reasoning_content；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "baiz_agdc2_145: BAIZ145类测试 - 白泽 AGDC2-145 MiniMax-H3 视频生成协议复验 12 场景（V2建单running到succeeded、usage、generate_audio、Base64 image_url、首尾帧、V1 multipart、失败码/删除、page_num/page_size及video_regenration；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2055,6 +2068,37 @@ def _generate_sksn211_reports(terminalreporter, config, cfg, chip_name,
         engine=config.getoption("--engine", default=None) or "",
     )
     return html_path, md_path
+
+
+def _generate_baiz145_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """白泽 AGDC2-145 视频生成专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_baiz_agdc2_145")
+        for r in ran
+    ):
+        return None
+    from tests.test_baiz_agdc2_145 import _BAIZ145_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = getattr(config.option, "alluredir", None) or "allure-results"
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)), "baiz_agdc2_145_records.json")
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_BAIZ145_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.baiz_agdc2_145_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    return generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "")
 
 
 def _generate_jywl99_reports(terminalreporter, config, cfg, chip_name,
@@ -4187,6 +4231,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"深空数能 AGDC2-211 套件报告生成失败: {e}")
 
+    baiz145_report = None
+    try:
+        baiz145_report = _generate_baiz145_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"白泽 AGDC2-145 套件报告生成失败: {e}")
+
     jywl99_report = None
     try:
         jywl99_report = _generate_jywl99_reports(
@@ -4575,6 +4626,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "深空数能 AGDC2-211 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if baiz145_report:
+            html_path, md_path = baiz145_report
+            terminalreporter.write_sep("=", "白泽 AGDC2-145 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if jywl99_report:
             html_path, md_path = jywl99_report
             terminalreporter.write_sep(
@@ -4841,7 +4897,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             terminalreporter.write_sep("=", "VM 类视频理解核验套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
-        if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn211_report or jywl99_report or jywl207_report or jywl220_report or sksn112_report
+        if (lexin_report or zjxm_report or sksn_report or sksn171_report or sksn211_report or baiz145_report or jywl99_report or jywl207_report or jywl220_report or sksn112_report
                 or yqzl_report or cxkj_report or cyb165_report
                 or fszs160_xmjy161_report or lty177_report or lxy158_report or longh188_report or chxi196_report or zj183_report or zj185_report or altx186_report or xyg184_report or xyg204_report or ymkj156_report
                 or ylkj155_report or zxwl205_report or zgyf199_report or huos218_report or cyts_report or cyts_154_report or cyts_178_report or gjkj93_report or gjkj_151_report

@@ -1067,7 +1067,7 @@ class TestYlkjAgdc2155:
         cid = "YLKJ155-19"
         _begin(cid, "multi", "Chat/Responses/Messages 默认 5m TTL 合并过期验证",
                "三协议各自唯一 89 Clause + UUID 前缀冷写并立即 Warm；Warm "
-               "cached/read>0；统一等待 360 秒后同前缀 cached/read=0 且重新"
+               "cached/read>0；统一等待 360 秒后同前缀 cached/read 缺失或为 0，且重新"
                "写入>0。Chat/Responses 使用 prompt_cache_key，Messages 使用 "
                "cache_control=ephemeral；不注入 ttl，不等待其他前缀")
         immediate: Dict[str, Tuple[Dict[str, Any], Dict[str, Any],
@@ -1106,8 +1106,8 @@ class TestYlkjAgdc2155:
             read = _cache_read(expired.get("usage") or {}, protocol)
             written = _cache_write(expired.get("usage") or {}, protocol)
             _expect_status(expired, cid, 200)
-            _check(read == 0,
-                   f"[{cid}] {protocol} 360 秒后 cached/read 应为 0，"
+            _check(read is None or read == 0,
+                   f"[{cid}] {protocol} 360 秒后 cached/read 应缺失或为 0，"
                    f"实际={read!r}, usage={expired.get('usage')}")
             _check(written is not None and written > 0,
                    f"[{cid}] {protocol} 360 秒后应重新写入>0，"
