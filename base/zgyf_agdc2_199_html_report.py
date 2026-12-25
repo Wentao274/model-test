@@ -22,12 +22,14 @@ _BATCH = "中工宇飞 AGDC2-199（tests/test_zgyf_agdc2_199.py）"
 _EXPECTED_CASE_COUNT = 6
 _EXPECTED_ROUND_COUNT = 12
 _SCOPE_NOTE = (
-    "Chat 5m/1h 各执行非流式冷写/热读与流式冷写/热读，要求 Ttl-Seconds 对应、"
-    "Template-Cached 存在、冷写>0、热读 cached>0，并比较同模式双形态 Msh 头"
-    "名称集合。Messages 另覆盖 1h/5m 非流式冷写；按 2026-12-23 官方当前行为，"
-    "两种请求均写 5m 桶且 1h=0，头与 body 写入量必须一致，实际量动态读取。"
-    "Chat/Responses 顶层 prompt_cache_options 1h 另各冷写一次，按截图口径要求"
-    "实际写入量进入 1h 桶且 5m=0，不与 Messages 的 cache_control 场景混用。"
+    "Chat 5m/1h 各执行非流式冷写/热读与流式冷写/热读；按 2026-12-25 官方"
+    "当前行为，text 块 cache_control 两种 TTL 冷写均写 5m 桶且 1h=0，热读"
+    "双桶写入均为 0、body cached_tokens>0，头体实际写入量一致。官方未返回的"
+    "Cached/Prompt/Ttl/Template 头及生产额外扩展头不作门禁；过滤上述扩展头后，"
+    "仍比较同模式双形态其余 Msh 头名称集合。Messages 另覆盖 1h/5m 非流式冷写；"
+    "按 2026-12-23 官方行为均写 5m 桶且头体一致。"
+    "Chat/Responses 顶层 prompt_cache_options 1h 各冷写一次，实际写入量进入"
+    "1h 桶且 5m=0；Chat cached_tokens 缺失或为 0，Responses 显式为 0。"
 )
 
 

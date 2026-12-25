@@ -1494,7 +1494,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "zgyf_agdc2_199: 中工宇飞 AGDC2-199 Chat/Messages/Responses TTL 缓存复验 6 用例 12 轮（Chat 5m/1h各非流式冷写热读+流式冷写热读；Messages 1h/5m按官方当前均写5m桶且头体一致；Chat/Responses prompt_cache_options 1h按截图均写1h桶；Chat Ttl-Seconds=300/3600、Template-Cached、冷写>0/热读cached>0、同模式Msh头名称集合一致；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+        "zgyf_agdc2_199: 中工宇飞 AGDC2-199 Chat/Messages/Responses TTL 缓存复验 6 用例 12 轮（Chat 5m/1h各非流式冷写热读+流式冷写热读；Chat/Messages text cache_control两种TTL按官方均写5m桶且头体一致，Chat热读双桶写0且body cached>0；官方未返回的Cached/Prompt/Ttl/Template头不作门禁；Chat/Responses prompt_cache_options 1h均写1h桶，Chat cached缺失或0、Responses=0；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -5052,8 +5052,9 @@ def _run_connectivity_check(session) -> None:
     """在测试运行前执行模型 API 连通性检查
 
     检查项：
-      1. GET {base_url}/models
-      2. POST {base_url}/chat/completions (messages=[hello])
+      - 普通模型：POST {base_url}/{api_version}/chat/completions
+      - MiniMax-H3 纯视频模型：GET {base_url}/{api_version}/videos，
+        仅查询任务列表，空列表同样通过，不创建视频任务。
 
     api_key 为空时不传 Authorization 头，否则自动添加 Bearer 鉴权。
     检查失败直接退出进程（exit code 2），避免无效用例执行。
@@ -5097,7 +5098,28 @@ def _run_connectivity_check(session) -> None:
     #     )
     # print(f"  [OK] /models 连通性检查通过, HTTP状态码: {resp.status_code}")
 
-    # 2. 检查 /chat/completions
+    # MiniMax-H3 为纯视频生成模型，使用只读任务列表检查服务与鉴权连通性。
+    if model_name.strip().lower() == "minimax-h3":
+        videos_url = f"{base_url}/{api_version}/videos"
+        try:
+            resp = requests.get(videos_url, headers=headers, timeout=30)
+        except requests.exceptions.RequestException as e:
+            _fail_and_exit(
+                f"ERROR: Videos 接口检查失败, 无法访问 {videos_url}: {e}"
+            )
+
+        if resp.status_code != 200:
+            _fail_and_exit(
+                f"ERROR: Videos 接口检查失败, HTTP状态码: {resp.status_code}, "
+                f"URL: {videos_url}\n"
+                f"响应内容: {resp.text[:500]}"
+            )
+        print(f"  [OK] /{api_version}/videos 连通性检查通过, "
+              f"HTTP状态码: {resp.status_code}")
+        print("=== API 连通性检查完成 ===\n")
+        return
+
+    # 其他模型继续检查 /chat/completions
     chat_url = f"{base_url}/{api_version}/chat/completions"
     payload = {
         "model": model_name,

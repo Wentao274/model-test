@@ -291,10 +291,12 @@ pytest -m slow -v                           # 慢速测试
 
 ### 连通性检查
 
-测试启动前，`conftest.py` 会自动向 `{base_url}/v1/chat/completions` 发送一个最小请求（`hello`，`max_tokens=10`）验证连通性：
+测试启动前，`conftest.py` 会按模型能力自动检查对应接口：
 
-- **通过**：继续执行用例
-- **失败**：直接退出进程（exit code 2），不执行任何用例
+- **普通模型**：向 `{base_url}/v1/chat/completions` 发送最小请求（`hello`，`max_tokens=10`）。
+- **MiniMax-H3 纯视频生成模型**：向 `{base_url}/v1/videos` 发送 GET 任务列表查询；HTTP 200 即通过，空任务列表同样有效，不会为连通性检查创建视频任务，也不再请求不受支持的 Chat 接口。
+
+两种检查均为：**通过则继续执行用例；失败则直接退出进程（exit code 2），不执行任何用例**。若 `BASE_URL` 使用其他版本号段，则沿用归一化后的实际版本段，避免重复拼接 `/v1`。
 
 `api_key` 为空时不携带 `Authorization` 头。Jenkins 构建中，失败原因会写入标记文件并在邮件中提示（详见 [Jenkins 章节](#连通性检查失败处理)）。
 

@@ -2,11 +2,16 @@
 
 Chat 条目：原始流式 request=2026121817072549587060750790153 缺
 Msh-Usage-Cache-Write-Ttl-Seconds 与 Msh-Usage-Template-Cached-Tokens；
-非流式 request=2026121817063247160137035190712 的 TTL 秒数正常。
-每个 TTL 档位执行非流式独立前缀冷写/同请求热读，以及另一独立前缀的
-流式冷写/同请求热读。每轮要求 TTL 秒数 5m=300/1h=3600、Template 头存在，
-冷写对应桶>0、热读 cached>0；分别比较同模式双形态 Msh 头名称集合，
-不比较冷写与热读头集合（热读可增加 Context-Cache-Token-Saved）。
+非流式 request=2026121817063247160137035190712 曾返回这两个扩展头。
+2026-12-25 Moonshot 官方 /v1/chat/completions 使用 kimi-k3.1-pro 按本套件
+原请求复核：text 块 cache_control 无论 ttl=5m/1h，冷写均写 5m 桶且 1h=0，
+热读双桶写入均为 0、body cached_tokens>0；实际写入量由 body 动态读取。
+官方 5m 冷写 request=24eaed2d-0046-11f2-9b84-8abf811259e4，1h 冷写
+request=2d0ca6ef-0046-11f2-9ead-428f55f2d9d4。官方流式/非流式均不返回
+Msh-Usage-Cached-Tokens、Msh-Usage-Prompt-Tokens、Ttl-Seconds、
+Template-Cached-Tokens，因此这些头及生产额外扩展头均不作为门禁；
+过滤上述扩展头后，仍比较同模式流式/非流式的其余 Msh 头名称集合；
+必须校验 Request-Id、双 Write 头、body 写入量及热读命中。
 
 Messages 条目：按客户原始 /v1/messages 非流式冷写，max_tokens=64，
 cache_control 保留在 text 块内，240 条同构记录，分别覆盖 ttl=1h/5m。
@@ -21,7 +26,10 @@ Msh-Usage-Cache-Write-Tokens-5m=5120、1h=0，body cache_creation_input_tokens=
 产品经理截图补充场景：Chat 与 Responses 顶层 prompt_cache_options=
 {mode:implicit,ttl:1h}，官方与供应商均写 1h 桶。各执行一次独立前缀冷写，
 按 body 实际 cache_write_tokens 断言 Msh 1h 写入头相等且 5m=0；不写死截图
-中的 7168 或其他样本值，不与 Messages 的 text 块 cache_control 降档混用。
+中的 7168 或其他样本值，不与 text 块 cache_control 降档混用。2026-12-25
+官方 Chat 冷写 request=32d82dbc-0046-11f2-ab06-c6ecf66f5e3f 未返回
+cached_tokens，故 Chat 允许该字段缺失或为 0；Responses 仍要求显式为 0。
+官方流式 usage 位于 choices[0].usage，解析时兼容该位置和 frame.usage。
 
 模型名由运行配置注入，不注入 temperature/top_p/seed。默认收集排除，不添加
 P0/P1，不进 SPECIFIC_TEST；全轮次生成 CYTS 风格 HTML+Markdown。
@@ -46,28 +54,33 @@ _CURRENT_LOGGER = None
 _CHAT_PATH = "/v1/chat/completions"
 _MESSAGES_PATH = "/v1/messages"
 _RESPONSES_PATH = "/v1/responses"
-_TTL_SECONDS = {"5m": 300, "1h": 3600}
 _REQUIRED_MSH_HEADERS = (
     "Msh-Request-Id",
     "Msh-Usage-Cache-Write-Tokens-1h",
     "Msh-Usage-Cache-Write-Tokens-5m",
-    "Msh-Usage-Cached-Tokens",
-    "Msh-Usage-Prompt-Tokens",
-    "Msh-Usage-Cache-Write-Ttl-Seconds",
-    "Msh-Usage-Template-Cached-Tokens",
 )
-_OFFICIAL = "Moonshot 官方 2026-12-23 Chat 头集合及 Messages 桶行为复核"
+_HEADER_SET_IGNORE = frozenset({
+    "msh-usage-cached-tokens",
+    "msh-usage-prompt-tokens",
+    "msh-usage-cache-write-ttl-seconds",
+    "msh-usage-template-cached-tokens",
+})
+_OFFICIAL = (
+    "Moonshot 官方 2026-12-25 Chat cache_control/prompt_cache_options 复核；"
+    "2026-12-23 Messages 桶行为复核"
+)
 
 
 def _case(ttl: str) -> Dict[str, Any]:
-    seconds = _TTL_SECONDS[ttl]
     return {
         "cid": f"CHAT-TTL-{ttl}",
-        "title": f"Chat {ttl} 流式/非流式写入与命中响应头一致",
+        "title": f"Chat {ttl} cache_control 流式/非流式官方缓存行为",
         "expect": (
-            f"非流式/流式冷写及热读均 HTTP 200；四轮 Ttl-Seconds={seconds}，"
-            "Template-Cached-Tokens 存在且为非负整数；冷写对应桶>0、热读cached>0；"
-            "同模式双形态 Msh 头名称集合一致"),
+            "非流式/流式冷写及热读均 HTTP 200；按 2026-12-25 官方行为，"
+            "请求 5m/1h 的冷写均写 5m 桶且 1h=0，热读双桶写入均为 0；"
+            "body 实际写入量与响应头一致，热读 cached_tokens>0；"
+            "官方未返回的 Cached/Prompt/Ttl/Template 头不作门禁；"
+            "过滤上述扩展头后，同模式双形态其余 Msh 头名称集合一致"),
         "expected_rounds": 4,
         "ttl": ttl,
         "endpoint": "chat",
@@ -140,8 +153,9 @@ def _cache_options_case(protocol: str) -> Dict[str, Any]:
         "cid": f"{protocol.upper()}-PCO-1h",
         "title": f"{protocol.capitalize()} prompt_cache_options 1h 冷写入 1h 桶",
         "expect": (
-            "HTTP 200；body cache_write_tokens>0且cached_tokens=0；"
-            "Msh 1h写入头等于body实际写入量、5m=0；实际写入量动态读取"),
+            "HTTP 200；body cache_write_tokens>0；Chat cached_tokens 缺失或为 0，"
+            "Responses cached_tokens=0；Msh 1h写入头等于body实际写入量、5m=0；"
+            "实际写入量动态读取"),
         "expected_rounds": 1,
         "ttl": "1h",
         "endpoint": protocol,
@@ -247,6 +261,9 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
                     if not choices:
                         continue
                     choice = choices[0] or {}
+                    choice_usage = choice.get("usage")
+                    if isinstance(choice_usage, dict) and choice_usage:
+                        out["usage"].update(choice_usage)
                     delta = choice.get("delta") or {}
                     out["content"] += str(delta.get("content") or "")
                     out["reasoning"] += str(delta.get("reasoning_content") or "")
@@ -484,32 +501,49 @@ def _validate_round(result: Dict[str, Any], label: str, ttl: str, mode: str,
             failures.append(f"[{label}] 缺少响应头 {name}")
     if not str(_header_value(headers, "Msh-Request-Id") or "").strip():
         failures.append(f"[{label}] Msh-Request-Id 应为非空")
-    has_ttl, seconds = _header_int(headers, "Msh-Usage-Cache-Write-Ttl-Seconds")
-    if has_ttl and seconds != _TTL_SECONDS[ttl]:
+
+    usage = result.get("usage")
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    if not isinstance(details, dict):
+        failures.append(f"[{label}] 缺少 usage.prompt_tokens_details 对象")
+        return
+    write = details.get("cache_write_tokens")
+    if isinstance(write, bool) or not isinstance(write, int) or write < 0:
         failures.append(
-            f"[{label}] Ttl-Seconds={seconds!r}，{ttl} 应为 {_TTL_SECONDS[ttl]}")
-    has_template, template = _header_int(headers, "Msh-Usage-Template-Cached-Tokens")
-    if has_template and (template is None or template < 0):
-        failures.append(
-            f"[{label}] Template-Cached-Tokens 应为非负整数，实际={template!r}")
-    has_cached, cached = _header_int(headers, "Msh-Usage-Cached-Tokens")
-    if has_cached and (cached is None or cached < 0):
-        failures.append(f"[{label}] Cached-Tokens 应为非负整数，实际={cached!r}")
-    if mode == "hit" and has_cached and not cached:
-        failures.append(f"[{label}] 热读 Msh-Usage-Cached-Tokens 应大于 0")
-    has_prompt, prompt = _header_int(headers, "Msh-Usage-Prompt-Tokens")
-    if has_prompt and (prompt is None or prompt <= 0):
-        failures.append(f"[{label}] Prompt-Tokens 应为正整数，实际={prompt!r}")
-    for bucket in ("5m", "1h"):
-        has_write, write = _header_int(
-            headers, f"Msh-Usage-Cache-Write-Tokens-{bucket}")
-        if has_write and (write is None or write < 0):
-            failures.append(f"[{label}] {bucket} 写入头应为非负整数，实际={write!r}")
+            f"[{label}] cache_write_tokens 应为非负整数，实际={write!r}")
+        return
+    cached_present = "cached_tokens" in details or "cached_tokens" in usage
+    cached = (details.get("cached_tokens") if "cached_tokens" in details
+              else usage.get("cached_tokens"))
     if mode == "cold":
-        has_active, active = _header_int(
-            headers, f"Msh-Usage-Cache-Write-Tokens-{ttl}")
-        if has_active and not active:
-            failures.append(f"[{label}] 冷写 {ttl} 桶写入应大于 0，实际={active!r}")
+        if write <= 0:
+            failures.append(f"[{label}] 冷写 cache_write_tokens 应大于 0")
+        if cached_present and (
+                isinstance(cached, bool) or not isinstance(cached, int) or cached != 0):
+            failures.append(
+                f"[{label}] 冷写 cached_tokens 应缺失或为 0，实际={cached!r}")
+        expected_headers = {"5m": write, "1h": 0}
+    else:
+        if write != 0:
+            failures.append(f"[{label}] 热读 cache_write_tokens 应为 0，实际={write!r}")
+        if (not cached_present or isinstance(cached, bool)
+                or not isinstance(cached, int) or cached <= 0):
+            failures.append(
+                f"[{label}] 热读 body cached_tokens 应为正整数，实际={cached!r}")
+        expected_headers = {"5m": 0, "1h": 0}
+
+    for bucket, expected in expected_headers.items():
+        name = f"Msh-Usage-Cache-Write-Tokens-{bucket}"
+        has_write, header_write = _header_int(headers, name)
+        if not has_write:
+            continue
+        if header_write is None or header_write < 0:
+            failures.append(
+                f"[{label}] {bucket} 写入头应为非负整数，实际={header_write!r}")
+        elif header_write != expected:
+            failures.append(
+                f"[{label}] 按官方行为 {bucket} 写入头应为 {expected}，"
+                f"实际={header_write!r}")
 
 
 def _validate_messages_write(result: Dict[str, Any], label: str,
@@ -581,10 +615,18 @@ def _validate_cache_options_write(result: Dict[str, Any], label: str,
             f"[{label}] usage.{detail_key}.cache_write_tokens 应为正整数，"
             f"实际={write!r}")
         return
-    if details.get("cached_tokens") != 0:
+    cached_present = "cached_tokens" in details
+    cached = details.get("cached_tokens")
+    if protocol == "chat":
+        if cached_present and (
+                isinstance(cached, bool) or not isinstance(cached, int) or cached != 0):
+            failures.append(
+                f"[{label}] 独立前缀冷写 cached_tokens 应缺失或为 0，"
+                f"实际={cached!r}")
+    elif (not cached_present or isinstance(cached, bool)
+            or not isinstance(cached, int) or cached != 0):
         failures.append(
-            f"[{label}] 独立前缀冷写 cached_tokens 应为 0，"
-            f"实际={details.get('cached_tokens')!r}")
+            f"[{label}] 独立前缀冷写 cached_tokens 应为 0，实际={cached!r}")
     headers = result.get("headers") or {}
     has_5m, header_5m = _header_int(headers, "Msh-Usage-Cache-Write-Tokens-5m")
     has_1h, header_1h = _header_int(headers, "Msh-Usage-Cache-Write-Tokens-1h")
@@ -604,14 +646,20 @@ def _compare_header_sets(results: Dict[Tuple[bool, str], Dict[str, Any]],
     for mode in ("cold", "hit"):
         nonstream = results[(False, mode)]
         stream = results[(True, mode)]
-        nonstream_names = {name.lower() for name in _msh_names(nonstream.get("headers") or {})}
-        stream_names = {name.lower() for name in _msh_names(stream.get("headers") or {})}
+        nonstream_names = {
+            name.lower() for name in _msh_names(nonstream.get("headers") or {})
+            if name.lower() not in _HEADER_SET_IGNORE
+        }
+        stream_names = {
+            name.lower() for name in _msh_names(stream.get("headers") or {})
+            if name.lower() not in _HEADER_SET_IGNORE
+        }
         missing = sorted(nonstream_names - stream_names)
         extra = sorted(stream_names - nonstream_names)
         if missing or extra:
             failure = (
-                f"[{ttl} {mode}] 流式与非流式 Msh 头名称集合不一致；"
-                f"流式缺少={missing}，流式多出={extra}")
+                f"[{ttl} {mode}] 过滤非官方必需扩展头后，流式与非流式其余 "
+                f"Msh 头名称集合不一致；流式缺少={missing}，流式多出={extra}")
             failures.append(failure)
             round_map[(True, mode)]["failures"].append(failure)
             round_map[(True, mode)]["verdict"] = "FAIL"
