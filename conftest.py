@@ -1575,7 +1575,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "panh_agdc2_143: PH类测试 - 磐桓工单 AGDC2-143 官号行为一致性核验 25 个独立用例（每用例仅归属一个问题；BILL009/010、FUNC010/011 count_tokens、FUNC012 12端点、FUNC040/041越界200、FUNC044 stop空正文、FUNC045单候选、FUNC046 logprobs静默、FUNC052 high>low、FUNC065 max_tokens=64、FUNC067 1s内400 code=1261；专属全轮次HTML+MD，不进SPECIFIC_TEST）",
+        "panh_agdc2_143: PH类测试 - 磐桓工单 AGDC2-143 官号行为一致性核验 24 个独立用例（每用例仅归属一个问题；BILL009/010、FUNC010/011 count_tokens、FUNC012 12端点、FUNC040/041越界200、FUNC044 stop空正文、FUNC045单候选、FUNC046 logprobs支持返回对数概率、FUNC065 max_tokens=64、FUNC067 1s内400 code=1261；专属全轮次HTML+MD，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

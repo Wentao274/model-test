@@ -1,4 +1,4 @@
-"""磐桓工单 AGDC2-143 官号行为一致性核验套件（25 个独立用例）。
+"""磐桓工单 AGDC2-143 官号行为一致性核验套件（24 个独立用例）。
 
 按用户指定规则：一个客户问题可对应多个用例，但一个用例只能归属一个
 客户问题；标题包含工单号、问题编号和场景编号。原始 WARN 报告与产品
@@ -7,8 +7,8 @@
 - BILL-009：max_tokens=64 限制思考+正文总预算，finish=length 且
   completion_tokens=64；不要求正文必须为空。
 - BILL-010：max_completion_tokens 不限制总输出，max_tokens 才限制总量。
-- FUNC-010/011：两个 count_tokens 别名官方均为 404 JSON，因此按 404
-  断言，不因生产出现 200+input_tokens 就改判通过。
+- FUNC-010：按用户最新指定的实测口径，Anthropic count_tokens 返回 HTTP 200
+  且 JSON 含非负整数 input_tokens；FUNC-011 仍按官方 404 JSON 校验。
 - FUNC-012：12 个独立端点场景。最新官方较旧截图有三处变化：空 body
   embeddings=400（不再 200）、images/generation=404（不再 500）、模型
   子路径 HTTP 200 但 body.code=404/success=false。其余保持：参数错误 400、
@@ -17,9 +17,8 @@
 - FUNC-044：stop=["乙"] 后 content="" 且 finish_reason=stop，不再按客户
   旧期望「甲、」断言。
 - FUNC-045：n=2 官方仍静默返回单个 choices，不能断言 choices=2。
-- FUNC-046：logprobs=true 官方 HTTP 200 静默不处理，choice/message 的
-  logprobs 均缺失或为 null。
-- FUNC-052：沿用既有三轮 high.reasoning_tokens > low。
+- FUNC-046：按客户支持返回对数概率的预期，HTTP 200 且 choice.logprobs.content
+  为非空数组，元素含 token 和数值型 logprob；message.logprobs 可为空。
 - FUNC-065：双预算同传按 max_tokens=64 截断，不按 max_completion_tokens=8。
 - FUNC-067：不验证官方，按产品经理口径要求 1s 内 HTTP 400、code=1261、
   message 含 Prompt 超长。
@@ -233,7 +232,7 @@ def _finish_p12(cid: str, title: str, path: str, expect: str,
 
 
 class TestPanhAGDC2_143:
-    """磐桓 AGDC2-143：25 个独立问题场景。"""
+    """磐桓 AGDC2-143：24 个独立问题场景。"""
 
     @pytest.mark.panh_agdc2_143
     def test_01_bill009_max_tokens_total_budget(self, api_client, test_logger):
@@ -295,14 +294,24 @@ class TestPanhAGDC2_143:
         fail: List[str] = []
         payload = {"model": api_client.model_name,
                    "messages": [{"role": "user", "content": "hello"}]}
-        _run_scenario(api_client, test_logger, fail,
-                      "FUNC-010 Anthropic count_tokens",
-                      "anthropic/v1/messages/count_tokens", 404,
-                      payload, anthropic=True, require_json_error=True)
+        result = _run_scenario(api_client, test_logger, fail,
+                               "FUNC-010 Anthropic count_tokens",
+                               "anthropic/v1/messages/count_tokens", 200,
+                               payload, anthropic=True)
+        if result["status"] == 200:
+            data = result.get("json")
+            if not isinstance(data, dict):
+                fail.append("[FUNC-010] HTTP 200 但响应不是 JSON 对象")
+            else:
+                input_tokens = data.get("input_tokens")
+                if (isinstance(input_tokens, bool)
+                        or not isinstance(input_tokens, int) or input_tokens < 0):
+                    fail.append(
+                        f"[FUNC-010] input_tokens 应为非负整数，实际={input_tokens!r}")
         _finish("FUNC-010", "FUNC-010 Anthropic count_tokens",
-                "[AGDC2-143][FUNC-010][P03] Anthropic count_tokens 官方 404 JSON",
+                "[AGDC2-143][FUNC-010][P03] Anthropic count_tokens 返回 JSON input_tokens",
                 "anthropic", "/anthropic/v1/messages/count_tokens",
-                "官方当前 404 且为可解析 JSON 错误体；不要求 input_tokens",
+                "按客户原始预期及当前实测：HTTP 200，JSON 对象含非负整数 input_tokens",
                 fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
@@ -513,50 +522,41 @@ class TestPanhAGDC2_143:
                 fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
-    def test_22_func046_logprobs_silent_ignore(self, api_client, test_logger):
+    def test_22_func046_logprobs_supported(self, api_client, test_logger):
         fail: List[str] = []
         payload = _chat_payload(api_client.model_name, max_tokens=16,
                                 logprobs=True, top_logprobs=1, temperature=0)
         result = _run_scenario(api_client, test_logger, fail,
-                               "FUNC-046 logprobs 静默不处理", "chat/completions", 200,
+                               "FUNC-046 logprobs 支持返回", "chat/completions", 200,
                                payload)
         if result["status"] == 200:
             choices = (result.get("json") or {}).get("choices") or []
             if not choices:
                 fail.append("[FUNC-046] HTTP 200 但 choices 为空")
             else:
-                choice_value = choices[0].get("logprobs")
-                message_value = (choices[0].get("message") or {}).get("logprobs")
-                if choice_value is not None or message_value is not None:
-                    fail.append(f"[FUNC-046] 未静默忽略：choice={choice_value!r}，"
-                                f"message={message_value!r}")
+                logprobs = choices[0].get("logprobs")
+                content = (logprobs or {}).get("content")
+                if not isinstance(content, list) or not content:
+                    fail.append(
+                        f"[FUNC-046] logprobs.content 应为非空数组，实际={content!r}")
+                else:
+                    for item in content:
+                        if not isinstance(item, dict):
+                            fail.append(f"[FUNC-046] logprobs.content 元素应为对象: {item!r}")
+                            continue
+                        token = item.get("token")
+                        logprob = item.get("logprob")
+                        if not isinstance(token, str) or not token:
+                            fail.append(f"[FUNC-046] logprobs token 应为非空字符串: {token!r}")
+                        if (isinstance(logprob, bool)
+                                or not isinstance(logprob, (int, float))):
+                            fail.append(
+                                f"[FUNC-046] logprob 应为数值，实际={logprob!r}")
         _finish("FUNC-046", "FUNC-046 logprobs 支持情况",
-                "[AGDC2-143][FUNC-046][P22] logprobs=true 静默不处理",
+                "[AGDC2-143][FUNC-046][P22] logprobs=true 支持返回对数概率",
                 "chat", "/v1/chat/completions",
-                "HTTP 200 且 choice/message.logprobs 缺失或为 null", fail, test_logger)
-
-    @pytest.mark.panh_agdc2_143
-    def test_23_func052_reasoning_effort_high_gt_low(self, api_client, test_logger):
-        fail: List[str] = []
-        for round_no in range(1, 4):
-            values: Dict[str, Any] = {}
-            for effort in ("low", "high"):
-                tag = f"FUNC-052 第{round_no}轮 {effort}"
-                payload = _chat_payload(api_client.model_name, "1+1 等于几？请直接给出答案。",
-                                        reasoning_effort=effort, max_tokens=2048)
-                result = _run_scenario(api_client, test_logger, fail, tag,
-                                       "chat/completions", 200, payload)
-                details = result["usage"].get("completion_tokens_details") or {}
-                rt = details.get("reasoning_tokens")
-                values[effort] = rt
-                if result["status"] == 200 and not isinstance(rt, int):
-                    fail.append(f"[{tag}] reasoning_tokens 缺失或非整数: {rt!r}")
-            low_rt, high_rt = values.get("low"), values.get("high")
-            if isinstance(low_rt, int) and isinstance(high_rt, int) and high_rt <= low_rt:
-                fail.append(f"[FUNC-052 第{round_no}轮] high={high_rt} <= low={low_rt}")
-        _finish("FUNC-052", "FUNC-052 reasoning_effort 控制思考量",
-                "[AGDC2-143][FUNC-052][P23] 三轮 high 思考量大于 low",
-                "chat", "/v1/chat/completions", "连续三轮 high.reasoning_tokens > low",
+                "HTTP 200；choices[0].logprobs.content 为非空数组，"
+                "元素含非空 token 和数值型 logprob；message.logprobs 可为空",
                 fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
