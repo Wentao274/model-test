@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py", "test_zykj_agdc2_225.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -746,6 +746,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.baiz_agdc2_145)
         elif "test_jywl_agdc2_220" in item.nodeid:
             item.add_marker(pytest.mark.jywl_agdc2_220)
+        elif "test_zykj_agdc2_225" in item.nodeid:
+            item.add_marker(pytest.mark.zykj_agdc2_225)
         elif "test_jywl_agdc2_207" in item.nodeid:
             item.add_marker(pytest.mark.jywl_agdc2_207)
         elif "test_jywl_agdc2_99" in item.nodeid:
@@ -910,6 +912,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not jywl220_explicit:
         items[:] = [i for i in items if "test_jywl_agdc2_220" not in i.nodeid]
+
+    # 掌映科技 AGDC2-225 独立套件默认排除：仅显式 marker/文件/节点执行。
+    zykj225_explicit = "zykj_agdc2_225" in markexpr or any(
+        "test_zykj_agdc2_225" in str(a) for a in (config.args or [])
+    )
+    if not zykj225_explicit:
+        items[:] = [i for i in items if "test_zykj_agdc2_225" not in i.nodeid]
 
     # 界云网络 AGDC2-207 独立套件默认排除：仅显式 marker/文件/节点执行。
     jywl207_explicit = "jywl_agdc2_207" in markexpr or any(
@@ -1403,6 +1412,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "jywl_agdc2_220: JYWL220类测试 - 界云网络 AGDC2-220 三协议零写入缓存计量复验 3 用例 66 轮（每协议冷写1+热读20+短输入1；双Write头与正文写入量齐全，Messages双分档同步校验；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "zykj_agdc2_225: ZYKJ225类测试 - 掌映科技 AGDC2-225 Chat缓存写入响应头复验 2用例20轮（流式/非流式各5组首次写入+重复命中；max_tokens=128且流式include_usage；冷写5m=body实际写入、1h=0，热读cached>0且双Write头显式为0，缺头不得按0；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2203,6 +2216,43 @@ def _generate_jywl220_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_JYWL220_RECORDER, file, ensure_ascii=False, indent=1)
     from base.jywl_agdc2_220_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_zykj225_reports(terminalreporter, config, cfg, chip_name,
+                              model_name):
+    """掌映科技 AGDC2-225 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_zykj_agdc2_225")
+        for r in ran
+    ):
+        return None
+    from tests.test_zykj_agdc2_225 import _ZYKJ225_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "zykj_agdc2_225_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_ZYKJ225_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.zykj_agdc2_225_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -4262,6 +4312,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"界云网络 AGDC2-220 套件报告生成失败: {e}")
 
+    zykj225_report = None
+    try:
+        zykj225_report = _generate_zykj225_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"掌映科技 AGDC2-225 套件报告生成失败: {e}")
+
     sksn112_report = None
     try:
         sksn112_report = _generate_sksn112_reports(
@@ -4647,6 +4705,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             html_path, md_path = jywl220_report
             terminalreporter.write_sep(
                 "=", "界云网络 AGDC2-220 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if zykj225_report:
+            html_path, md_path = zykj225_report
+            terminalreporter.write_sep(
+                "=", "掌映科技 AGDC2-225 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if sksn112_report:
