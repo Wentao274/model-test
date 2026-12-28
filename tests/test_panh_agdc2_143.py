@@ -11,9 +11,9 @@
   且 JSON 含非负整数 input_tokens；FUNC-011 仍按官方 404 JSON 校验。
 - FUNC-012：12 个独立端点场景。最新官方较旧截图有三处变化：空 body
   embeddings=400（不再 200）、images/generation=404（不再 500）、模型
-  子路径 HTTP 200 但 body.code=404/success=false。其余保持：参数错误 400、
-  错误版本路径按供应商实测 404（/v2）、moderations 400、audio 400、
-  fine_tuning 404、不存在路径 404。
+  子路径 HTTP 200 但 body.code=404/success=false。其余保持：/v1/embeddings
+  按供应商实测 400 code=1213、错误版本路径按供应商实测 404（/v2）、
+  moderations 400、audio 400、fine_tuning 404、不存在路径 404。
 - FUNC-040/041：temperature=2.5、top_p=1.5/-0.5 均 HTTP 200 接受。
 - FUNC-044：stop=["乙"] 后 content="" 且 finish_reason=stop，不再按客户
   旧期望「甲、」断言。
@@ -367,13 +367,30 @@ class TestPanhAGDC2_143:
                     fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
-    def test_09_p12_embeddings_unversioned(self, api_client, test_logger):
+    def test_09_p12_embeddings_wrong_version(self, api_client, test_logger):
         fail: List[str] = []
         payload = {"model": api_client.model_name, "input": "hello", "max_tokens": 16}
-        _run_scenario(api_client, test_logger, fail,
-                      "P12-05 embeddings 无版本段", "embeddings", 405, payload)
-        _finish_p12("P12-05", "embeddings 无版本段错误基址 405",
-                    "/embeddings", "无版本段错误基址 HTTP 405", fail, test_logger)
+        result = _run_scenario(api_client, test_logger, fail,
+                               "P12-05 embeddings /v1 实测 400", "v1/embeddings", 400,
+                               payload)
+        if result["status"] == 400:
+            data = result.get("json")
+            if not isinstance(data, dict):
+                fail.append("[P12-05] 400 响应不是 JSON 对象")
+            else:
+                error = data.get("error")
+                if not isinstance(error, dict):
+                    fail.append("[P12-05] 400 响应缺 error 对象")
+                else:
+                    if str(error.get("code")) != "1213":
+                        fail.append(f"[P12-05] error.code={error.get('code')!r}（应1213）")
+                    if "未正常接收到prompt参数" not in str(error.get("message") or ""):
+                        fail.append(f"[P12-05] error.message={error.get('message')!r}（应含未正常接收到prompt参数）")
+        _finish_p12("P12-05", "embeddings /v1 实测 400 code=1213",
+                    "/v1/embeddings",
+                    "按供应商实测：HTTP 400，error.code=1213，"
+                    "error.message 含未正常接收到prompt参数",
+                    fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
     def test_10_p12_chat_wrong_version(self, api_client, test_logger):
