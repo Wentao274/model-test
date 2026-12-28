@@ -12,7 +12,8 @@
 - FUNC-012：12 个独立端点场景。最新官方较旧截图有三处变化：空 body
   embeddings=400（不再 200）、images/generation=404（不再 500）、模型
   子路径 HTTP 200 但 body.code=404/success=false。其余保持：参数错误 400、
-  无版本段 405、moderations 400、audio 400、fine_tuning 404、不存在路径 404。
+  错误版本路径按供应商实测 404（/v2）、moderations 400、audio 400、
+  fine_tuning 404、不存在路径 404。
 - FUNC-040/041：temperature=2.5、top_p=1.5/-0.5 均 HTTP 200 接受。
 - FUNC-044：stop=["乙"] 后 content="" 且 finish_reason=stop，不再按客户
   旧期望「甲、」断言。
@@ -375,13 +376,31 @@ class TestPanhAGDC2_143:
                     "/embeddings", "无版本段错误基址 HTTP 405", fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
-    def test_10_p12_chat_unversioned(self, api_client, test_logger):
+    def test_10_p12_chat_wrong_version(self, api_client, test_logger):
         fail: List[str] = []
-        _run_scenario(api_client, test_logger, fail,
-                      "P12-06 chat 无版本段", "chat/completions", 405,
-                      _chat_payload(api_client.model_name), unversioned=True)
-        _finish_p12("P12-06", "chat 无版本段错误基址 405",
-                    "/chat/completions", "无版本段错误基址 HTTP 405", fail, test_logger)
+        result = _run_scenario(api_client, test_logger, fail,
+                               "P12-06 chat 错误版本段 /v2", "v2/chat/completions", 404,
+                               _chat_payload(api_client.model_name),
+                               unversioned=True, require_json_error=True)
+        if result["status"] == 404:
+            data = result.get("json")
+            if not isinstance(data, dict):
+                fail.append("[P12-06] 404 响应不是 JSON 对象")
+            else:
+                error = data.get("error")
+                if not isinstance(error, dict):
+                    fail.append("[P12-06] 404 响应缺 error 对象")
+                else:
+                    if error.get("type") != "invalid_request_error":
+                        fail.append(f"[P12-06] error.type={error.get('type')!r}（应 invalid_request_error）")
+                    message = str(error.get("message") or "")
+                    if "Invalid URL" not in message or "/v2/chat/completions" not in message:
+                        fail.append(f"[P12-06] error.message={message!r}（应含 Invalid URL 和 /v2/chat/completions）")
+        _finish_p12("P12-06", "chat 错误版本段 /v2 实测 404 JSON",
+                    "/v2/chat/completions",
+                    "按供应商实测：HTTP 404 JSON，error.type=invalid_request_error，"
+                    "message 含 Invalid URL 和 /v2/chat/completions",
+                    fail, test_logger)
 
     @pytest.mark.panh_agdc2_143
     def test_11_p12_moderations(self, api_client, test_logger):
