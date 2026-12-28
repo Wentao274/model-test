@@ -26,6 +26,7 @@ import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin
 
 import pytest
 import requests
@@ -127,6 +128,16 @@ def _v2_url(api_client, path: str) -> str:
     return f"{api_client.base_url.rstrip('/')}{path}"
 
 
+def _absolute_task_url(api_client, value: Any) -> str:
+    """将任务返回的绝对或相对内容地址转换为可请求 URL。"""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    value = value.strip()
+    if value.lower().startswith(("http://", "https://")):
+        return value
+    return urljoin(f"{api_client.base_url.rstrip('/')}/", value)
+
+
 def _v1_videos_url(api_client) -> str:
     return f"{api_client.api_prefix}/videos"
 
@@ -223,12 +234,11 @@ def _wait_succeeded(api_client, task_id: str) -> Dict[str, Any]:
     return latest
 
 
-def _require_task_running(create_status: Optional[int], body: Any) -> Optional[str]:
+def _require_task_id(create_status: Optional[int], body: Any) -> Optional[str]:
+    """通用建单只校验 HTTP 200 和任务 id；状态枚举由问题6独立校验。"""
     _check(create_status == 200, f"V2 建单应 HTTP 200，实际={create_status}, body={body!r}")
     if create_status != 200:
         return None
-    _check(_status(body) in {"running", "queued"},
-           f"V2 建单进行态应为 running/queued，实际={_status(body)!r}")
     task_id = _task_id(body)
     _check(bool(task_id), f"V2 建单缺少任务 id：{body!r}")
     return task_id
@@ -338,9 +348,9 @@ def _image_payload(api_client, frame_indices: Optional[List[int]] = None) -> Dic
 
 
 def _successful_generation(api_client, payload: Dict[str, Any]) -> Optional[str]:
-    """仅验证 V2 建单与成功终态；usage 由问题2独立用例断言。"""
+    """仅验证 V2 建单 id 与成功终态；建单状态枚举归问题6，usage 归问题2。"""
     status, body = _create_v2(api_client, payload)
-    task_id = _require_task_running(status, body)
+    task_id = _require_task_id(status, body)
     if not task_id:
         return None
     latest = _wait_succeeded(api_client, task_id)
@@ -547,9 +557,9 @@ def _wait_status_enum(api_client, task_id: str, protocol: str,
 class TestBaizAGDC2_145:
     def test_01_p1_v2_text_video_lifecycle(self, api_client):
         _begin("P1-01", "[AGDC2-145][问题1][P1-01] V2 文生视频全链路与 content.url",
-               "建单 running/queued→succeeded；task.content.url 可取视频；"
-               "无 object/progress/seconds/size；video_regenration 替代 remix；"
-               "本用例不断言问题2的 usage")
+               "建单 HTTP 200 且返回任务 id；查询到 succeeded；task.content.url 的绝对或"
+               "相对地址可取视频；无 object/progress/seconds/size；video_regenration 替代 remix；"
+               "本用例不断言问题2的 usage或问题6的建单状态枚举")
         task_id = _successful_generation(api_client, _base_v2_payload(api_client))
         if not task_id:
             _finish()
@@ -558,17 +568,28 @@ class TestBaizAGDC2_145:
         status, body = _query_v2(api_client, task_id)
         task = _task(body)
         url = ((task.get("content") or {}).get("url") if isinstance(task, dict) else None)
-        _check(isinstance(url, str) and url.startswith("http"),
-               f"成功视频地址必须位于 task.content.url：{task!r}")
+        _check(isinstance(url, str) and bool(url.strip()),
+               f"成功视频地址必须为 task.content.url 的非空绝对或相对路径：{task!r}")
         for field in ("object", "progress", "seconds", "size", "remix"):
             _check(field not in task, f"官方无 {field}，任务不应新增该字段：{task!r}")
         _check("video_regenration" in task, f"应有 video_regenration 字段：{task!r}")
-        if url:
-            response = requests.get(url, headers={"Range": "bytes=0-0"}, timeout=60)
-            _record("GET", url, {}, response)
-            _check(response.status_code in {200, 206},
-                   f"task.content.url 应可下载，实际 HTTP {response.status_code}")
-            response.close()
+        if isinstance(url, str) and url.strip():
+            response = None
+            download_url = url.strip()
+            try:
+                download_url = _absolute_task_url(api_client, download_url)
+                headers = _headers(api_client)
+                headers["Range"] = "bytes=0-0"
+                response = requests.get(download_url, headers=headers, timeout=60)
+                _record("GET", download_url, {}, response)
+                _check(response.status_code in {200, 206},
+                       f"task.content.url 应可下载，实际 HTTP {response.status_code}")
+            except (requests.RequestException, ValueError) as exc:
+                _record("GET", download_url, {}, None, str(exc))
+                _check(False, f"task.content.url 下载异常：{exc}")
+            finally:
+                if response is not None:
+                    response.close()
         _finish()
 
     def test_02_p3_v1_generate_audio_false_supported(self, api_client):
