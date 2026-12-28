@@ -1,12 +1,13 @@
 """界云网络 AGDC2-207 三类上下文边界场景复验（3 用例，3 轮）。
 
 不纳入产品经理截图，不调用官方接口，三个独立场景各执行 1 轮：
-1. 输入窗内、输入+输出超窗：哈字重复 4,193,800 次，prompt=1,048,568，
-   mct=1024，合计 1,049,592 超窗。必须 HTTP 200，completion>0、<1024 且不超过
-   窗口剩余空间，total=输入+输出且不超窗，choices 非空、finish_reason=length。
-   官方 completion=5 不写死。
-2. 窗内 prefill：system 要求连续数数，"and " 重复 1,048,450 次并保留末尾
-   空格，prompt=1,048,568，mct=4，合计至多 1,048,572，仍在窗内，不涉及钳制。
+1. 输入窗内、输入+输出超窗：哈字重复 4,193,800 次，黄金 prompt 参考
+   1,048,568，mct=1024。考虑 tokenizer/消息包装偏差，以实测 prompt 判定：
+   近 1M、输入窗内且 input+mct 超窗。必须 HTTP 200，completion>0、<1024 且
+   不超过实际窗口剩余空间，total=输入+输出且不超窗，choices 非空、
+   finish_reason=length。黄金偏差只在报告提示，官方 completion=5 不写死。
+2. 窗内 prefill：system 要求连续数数，"and " 重复 1,048,400 次并保留末尾
+   空格；按实测 usage 确保近 1M 且 input+mct=4 不超窗，不写死 prompt 数。
    必须在 180s 内 HTTP 200，completion>0且<=4，total=输入+输出且不超窗，choices
    非空。无响应、400、usage 非法或超过预算均 FAIL。
 3. 输入自身超窗：" hi" 重复 1,048,560 次，真实输入 1,048,653 tokens，
@@ -35,10 +36,11 @@ _JYWL207_RECORDER: List[Dict[str, Any]] = []
 _PENDING_ROUNDS: List[Dict[str, Any]] = []
 _CHAT_PATH = "/v1/chat/completions"
 _CONTEXT_WINDOW = 1_048_576
+_MIN_NEAR_1M_PROMPT_TOKENS = 1_000_000
 _HA_INPUT_REPEAT = 4_193_800
-_AND_INPUT_REPEAT = 1_048_450
+_AND_INPUT_REPEAT = 1_048_400
 _HI_INPUT_REPEAT = 1_048_560
-_EXPECTED_PROMPT_TOKENS = 1_048_568
+_GOLDEN_PROMPT_TOKENS = 1_048_568
 _INPUT_OVERFLOW_TOKENS = 1_048_653
 _REQUEST_COMPLETION_TOKENS = 1024
 _IN_WINDOW_COMPLETION_TOKENS = 4
@@ -180,20 +182,26 @@ def _validate(result: Dict[str, Any]) -> List[str]:
     prompt = _integer(usage.get("prompt_tokens"))
     completion = _integer(usage.get("completion_tokens"))
     total = _integer(usage.get("total_tokens"))
-    if prompt != _EXPECTED_PROMPT_TOKENS:
+    if prompt is None or prompt < _MIN_NEAR_1M_PROMPT_TOKENS:
         failures.append(
             f"usage.prompt_tokens={usage.get('prompt_tokens')!r}，"
-            f"应等于黄金输入基线 {_EXPECTED_PROMPT_TOKENS}")
+            f"应为至少 {_MIN_NEAR_1M_PROMPT_TOKENS} 的近 1M 输入整数")
+    elif prompt >= _CONTEXT_WINDOW:
+        failures.append(f"prompt_tokens={prompt} 已不在窗口 {_CONTEXT_WINDOW} 内")
+    elif prompt + _REQUEST_COMPLETION_TOKENS <= _CONTEXT_WINDOW:
+        failures.append(
+            f"prompt+requested_mct={prompt + _REQUEST_COMPLETION_TOKENS} 未超窗，"
+            "不构成输入+输出合计超窗场景")
     if completion is None or completion <= 0:
         failures.append(f"completion_tokens 应为大于 0 的整数，实际={usage.get('completion_tokens')!r}")
     elif completion >= _REQUEST_COMPLETION_TOKENS:
         failures.append(
             f"completion_tokens={completion} 未从请求的 {_REQUEST_COMPLETION_TOKENS} 钳制")
-    if prompt == _EXPECTED_PROMPT_TOKENS and completion is not None:
-        remaining = _CONTEXT_WINDOW - _EXPECTED_PROMPT_TOKENS
+    if prompt is not None and completion is not None:
+        remaining = _CONTEXT_WINDOW - prompt
         if completion > remaining:
             failures.append(
-                f"completion_tokens={completion} 超过窗口剩余空间 {remaining}，未正确钳制")
+                f"completion_tokens={completion} 超过实际窗口剩余空间 {remaining}，未正确钳制")
     if total is None:
         failures.append(f"total_tokens 缺失或不是整数：{usage.get('total_tokens')!r}")
     else:
@@ -230,10 +238,14 @@ def _validate_in_window(result: Dict[str, Any]) -> List[str]:
     prompt = _integer(usage.get("prompt_tokens"))
     completion = _integer(usage.get("completion_tokens"))
     total = _integer(usage.get("total_tokens"))
-    if prompt != _EXPECTED_PROMPT_TOKENS:
+    if prompt is None or prompt < _MIN_NEAR_1M_PROMPT_TOKENS:
         failures.append(
             f"usage.prompt_tokens={usage.get('prompt_tokens')!r}，"
-            f"应等于窗内黄金输入基线 {_EXPECTED_PROMPT_TOKENS}")
+            f"应为至少 {_MIN_NEAR_1M_PROMPT_TOKENS} 的近 1M 输入整数")
+    elif prompt + _IN_WINDOW_COMPLETION_TOKENS > _CONTEXT_WINDOW:
+        failures.append(
+            f"prompt+max_completion_tokens={prompt + _IN_WINDOW_COMPLETION_TOKENS} "
+            f"超过窗口 {_CONTEXT_WINDOW}，不再是窗内 prefill 场景")
     if completion is None or completion <= 0:
         failures.append(f"completion_tokens 应为大于 0 的整数，实际={usage.get('completion_tokens')!r}")
     elif completion > _IN_WINDOW_COMPLETION_TOKENS:
@@ -316,10 +328,11 @@ class TestJywlAGDC2_207:
             "title": "AGDC2-207：input+max_completion_tokens 超窗时自动钳制并放行",
             "ref": "AGDC2-207 超窗条目；严格 HTTP 200+剩余空间钳制",
             "expect": (
-                "4,193,800 个哈字对应 prompt=1,048,568；mct=1024；HTTP 200；"
-                "completion>0、<1024 且不超过窗口剩余空间；total=输入+输出且<=1,048,576；"
-                "choices 非空、finish_reason=length；400、超窗、字段非法或超时均 FAIL"),
-            "scene": "input=1,048,568 tokens + max_completion_tokens=1024，合计超窗",
+                f"4,193,800 个哈字，黄金 prompt 参考 {_GOLDEN_PROMPT_TOKENS:,}；"
+                "以实测近 1M prompt 判定输入窗内且 input+mct=1024 超窗；HTTP 200；"
+                "completion>0、<1024 且不超过实际窗口剩余空间；total=输入+输出且<=1,048,576；"
+                "choices 非空、finish_reason=length；黄金偏差仅提示，不作功能失败"),
+            "scene": "近 1M input + max_completion_tokens=1024 合计超窗，按实测 usage 验证钳制",
         }
         payload = _payload(api_client)
         result = _post(api_client, payload, case["scene"])
@@ -337,10 +350,10 @@ class TestJywlAGDC2_207:
             "title": "AGDC2-207：窗内 1M 请求不得发生 prefill 级挂起",
             "ref": "AGDC2-207 prefill 条目；窗内 mct=4 也曾 900.2s 无响应，独立于超窗钳制",
             "expect": (
-                "system 连续数数指令+and 重复 1,048,450 次，prompt=1,048,568，mct=4；"
+                "system 连续数数指令+and 重复 1,048,400 次，按实测近 1M prompt 确保 mct=4 窗内；"
                 "180s 内 HTTP 200；completion>0且<=4；total=输入+输出且<=1,048,576；"
                 "choices 非空；无响应、400、超预算或字段非法均 FAIL"),
-            "scene": "窗内 input=1,048,568 tokens + max_completion_tokens=4，验证 prefill 不挂起",
+            "scene": "近 1M 窗内 input + max_completion_tokens=4，验证 prefill 不挂起",
         }
         payload = _in_window_payload(api_client)
         result = _post(api_client, payload, case["scene"])

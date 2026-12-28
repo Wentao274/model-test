@@ -15,10 +15,13 @@ _TITLE = "界云网络 AGDC2-207 上下文边界场景复验报告"
 _BATCH = "界云网络 AGDC2-207（tests/test_jywl_agdc2_207.py）"
 _EXPECTED_CASE_COUNT = 3
 _EXPECTED_ROUND_COUNT = 3
+_GOLDEN_PROMPT_TOKENS = 1_048_568
 _SCOPE_NOTE = (
-    "不纳入产品经理截图，不调用官方。场景1：输入窗内、输入+输出超窗，必须200并"
-    "钳制至剩余空间，finish=length。场景2：窗内mct4，必须180s内200且不得prefill挂起。"
-    "场景3：输入自身1,048,653 tokens已超窗，必须400+error.type=invalid_request_error，"
+    "不纳入产品经理截图，不调用官方。场景1：按实测近1M prompt确认输入窗内、"
+    "输入+输出超窗，必须200并钳制至实际剩余空间，finish=length；黄金prompt"
+    "参考1,048,568，偏差仅提示不作功能失败。场景2：近1M窗内mct4，必须180s内200"
+    "且不得prefill挂起，不写死prompt数。场景3：输入自身1,048,653 tokens已超窗，"
+    "必须400+error.type=invalid_request_error，"
     "不得生成choices；错误文案需表达长度超限，但不强制1,048,570/1,048,576数字差异。"
 )
 
@@ -51,6 +54,7 @@ def _actual_summary(round_data: dict) -> str:
     prompt = usage.get("prompt_tokens")
     if isinstance(prompt, int) and not isinstance(prompt, bool):
         parts.append(f"窗口剩余={1_048_576 - prompt}")
+        parts.append(f"黄金参考偏差={prompt - _GOLDEN_PROMPT_TOKENS:+d}")
     if response.get("request_id"):
         parts.append(f"rid={response['request_id']}")
     if round_data.get("verdict"):
