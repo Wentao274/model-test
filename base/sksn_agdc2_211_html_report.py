@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""深空数能 AGDC2-211 四问题专属 HTML+Markdown 报告。"""
+"""深空数能 AGDC2-211 客户原始框架专属 HTML+Markdown 报告。"""
 
 import argparse
 import io
@@ -11,14 +11,16 @@ from typing import List, Optional, Tuple
 from base.cyts_agdc2_154_html_report import _CSS, _esc, _fmt_body, load_records
 from base.raw_response_report import full_response_html, full_response_markdown
 
-_TITLE = "深空数能 AGDC2-211 流式字段与工具分帧复验报告"
+_TITLE = "深空数能 AGDC2-211 客户原始框架复验报告"
 _BATCH = "深空数能 AGDC2-211（tests/test_sksn_agdc2_211.py）"
-_EXPECTED_CASE_COUNT = 5
-_EXPECTED_ROUND_COUNT = 37
+_EXPECTED_CASE_COUNT = 10
+_EXPECTED_ROUND_COUNT = 54
 _SCOPE_NOTE = (
-    "L20 正文恰好 4 帧且结束帧含 top20；TN/TF 的 4016 字符 HTML 分别至少覆盖 "
-    "349/342 帧且无异常正文帧；original/auto/low/high 图片均正常；disabled "
-    "effort=high 与 keep=all 各 15 轮不得出现 reasoning_content。"
+    "按客户原始请求与验收口径覆盖 L20/TN/IO/S6/K6 五个反馈项及 "
+    "L0/TF/IA/IL/IH 五个对照项。L20 正文帧和结束帧均含 top20 logprobs；"
+    "TN/TF 原始 HTML 完整且 contents 至少覆盖 2 帧；四种图片 detail 仅验证"
+    "HTTP 200 和有效流式结果，不评估颜色；disabled 两变体各 15 轮，"
+    "reasoning_content 仅允许缺失、null 或空字符串。其余八项各 3 轮，共 54 轮。"
 )
 
 
@@ -47,8 +49,11 @@ def _actual_summary(round_data: dict) -> str:
         parts.append(
             f"contents覆盖帧={response['contents_hit_frames']}"
             f"/最低{response.get('minimum_hit_frames')}")
-    if response.get("abnormal_content_frames"):
-        parts.append(f"异常正文帧={response['abnormal_content_frames']}")
+    if response.get("nonempty_content_frames"):
+        parts.append(f"非空正文帧（仅观察）={response['nonempty_content_frames']}")
+    if response.get("reasoning_content_nonempty_count") is not None:
+        parts.append(
+            f"非空reasoning_content={response['reasoning_content_nonempty_count']}")
     if response.get("error"):
         parts.append(f"error={response['error']}")
     if round_data.get("verdict"):

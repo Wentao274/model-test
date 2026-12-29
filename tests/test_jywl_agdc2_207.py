@@ -12,9 +12,9 @@
    非空。无响应、400、usage 非法或超过预算均 FAIL。
 3. 输入自身超窗：" hi" 重复 1,048,560 次，真实输入 1,048,653 tokens，
    已大于 1,048,576 窗口。必须 HTTP 400 且 error.type=invalid_request_error，
-   不得生成 choices；错误文案须表达 token/context 长度超限含义，但不写死
-   1,048,570 与 1,048,576 的数字差异，也不把 decode_worker_failed_to_start
-   当作目标 error.type。
+   不得生成 choices；错误消息必须包含实际输入量 1,048,653 和官方总窗
+   1,048,576，不得继续把旧输入帽 1,048,570 作为上限；code 可以是
+   decode_worker_failed_to_start，但不能替代 error.type。
 
 三个场景分别对应输出钳制、prefill 可用性和输入超限拒绝，不得混用判据。
 模型名由运行配置注入，不注入 stream 或采样参数。默认收集排除，不添加 P0/P1，
@@ -23,6 +23,7 @@
 
 import copy
 import json
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -42,6 +43,7 @@ _AND_INPUT_REPEAT = 1_048_400
 _HI_INPUT_REPEAT = 1_048_560
 _GOLDEN_PROMPT_TOKENS = 1_048_568
 _INPUT_OVERFLOW_TOKENS = 1_048_653
+_LEGACY_INPUT_LIMIT = 1_048_570
 _REQUEST_COMPLETION_TOKENS = 1024
 _IN_WINDOW_COMPLETION_TOKENS = 4
 _REQUEST_TIMEOUT = 180
@@ -285,9 +287,21 @@ def _validate_input_overflow(result: Dict[str, Any]) -> List[str]:
     lowered = str(message or "").lower()
     if not message or "token" not in lowered or not any(
             marker in lowered for marker in ("length", "limit", "context", "maximum", "requested")):
+        failures.append(f"error.message 未明确表达 token/context 长度超限：{message!r}")
+    normalized = str(message or "").replace(",", "")
+
+    def has_number(number: int) -> bool:
+        return re.search(rf"(?<!\d){number}(?!\d)", normalized) is not None
+
+    if not has_number(_INPUT_OVERFLOW_TOKENS):
         failures.append(
-            f"error.message 未明确表达 token/context 长度超限：{message!r}；"
-            "不强制 1,048,570 或 1,048,576 的具体文案数字")
+            f"error.message 应包含实际输入量 {_INPUT_OVERFLOW_TOKENS}，实际={message!r}")
+    if not has_number(_CONTEXT_WINDOW):
+        failures.append(
+            f"error.message 应与官方一致包含模型总窗 {_CONTEXT_WINDOW}，实际={message!r}")
+    if has_number(_LEGACY_INPUT_LIMIT):
+        failures.append(
+            f"error.message 不得继续把旧输入帽 {_LEGACY_INPUT_LIMIT} 作为上限，实际={message!r}")
     if result.get("choices"):
         failures.append(f"输入自身超窗仍返回生成 choices：{result['choices']!r}")
     return failures
@@ -372,8 +386,9 @@ class TestJywlAGDC2_207:
             "ref": "AGDC2-207 输入超限条目；输入 1,048,653 tokens 本身已超窗，区别于输入+输出超窗钳制",
             "expect": (
                 "hi 重复 1,048,560 次，输入自身 1,048,653 tokens；HTTP 400；"
-                "error.type=invalid_request_error；error.message 表达 token/context 长度超限；"
-                "不得返回生成 choices；不强制 1,048,570/1,048,576 的文案数字"),
+                "error.type=invalid_request_error；error.message 必须包含实际输入量 "
+                "1,048,653 和官方总窗 1,048,576，不得继续报旧输入帽 1,048,570；"
+                "不得返回生成 choices；decode_worker_failed_to_start 仅可作为 code"),
             "scene": "输入自身=1,048,653 tokens 超过窗口，max_completion_tokens=1024，应 400",
         }
         payload = _input_overflow_payload(api_client)

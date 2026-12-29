@@ -1412,7 +1412,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "sksn_agdc2_211: SKSN211类测试 - 深空数能 AGDC2-211 流式字段与工具分帧复验 5 用例 37 轮（L20正文4帧及结束帧top20、TN/TF长串349/342帧且无异常正文、original及标准图片枚举200、disabled两变体30轮无reasoning_content；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+        "sksn_agdc2_211: SKSN211类测试 - 深空数能 AGDC2-211 客户原始框架复验 10用例54轮（L20 top20、TN/TF原始HTML完整且contents至少2帧、IO/IA/IL/IH仅协议不评颜色、S6/K6各15轮disabled仅允许reasoning_content缺失/null/空串、L0对照；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -1432,7 +1432,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "jywl_agdc2_207: JYWL207类测试 - 界云网络 AGDC2-207 上下文边界复验 3 用例 3 轮（输入窗内但输入+输出超窗须200钳制；窗内mct4须180s内200不得prefill挂起；输入自身1048653 tokens超窗须400+invalid_request_error且无choices，不强制1048570/1048576文案数字；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+        "jywl_agdc2_207: JYWL207类测试 - 界云网络 AGDC2-207 上下文边界复验 3 用例 3 轮（输入窗内但输入+输出超窗须200钳制；窗内mct4须180s内200不得prefill挂起；输入自身1048653 tokens超窗须400+invalid_request_error且无choices，错误须含输入1048653及总窗1048576且不得再报输入帽1048570；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",

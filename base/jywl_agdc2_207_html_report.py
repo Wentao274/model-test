@@ -21,8 +21,8 @@ _SCOPE_NOTE = (
     "输入+输出超窗，必须200并钳制至实际剩余空间，finish=length；黄金prompt"
     "参考1,048,568，偏差仅提示不作功能失败。场景2：近1M窗内mct4，必须180s内200"
     "且不得prefill挂起，不写死prompt数。场景3：输入自身1,048,653 tokens已超窗，"
-    "必须400+error.type=invalid_request_error，"
-    "不得生成choices；错误文案需表达长度超限，但不强制1,048,570/1,048,576数字差异。"
+    "必须400+error.type=invalid_request_error且不得生成choices；错误消息必须包含"
+    "实际输入量1,048,653和官方总窗1,048,576，不得继续把旧输入帽1,048,570作为上限。"
 )
 
 
