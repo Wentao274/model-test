@@ -361,7 +361,7 @@ class TestJywlAGDC2_207:
         _CURRENT_LOGGER = test_logger
         case = {
             "cid": "JY207-PREFILL",
-            "title": "AGDC2-207：窗内 1M 请求不得发生 prefill 级挂起",
+            "title": "AGDC2-208：窗内 1M 请求不得发生 prefill 级挂起",
             "ref": "AGDC2-207 prefill 条目；窗内 mct=4 也曾 900.2s 无响应，独立于超窗钳制",
             "expect": (
                 "system 连续数数指令+and 重复 1,048,400 次，按实测近 1M prompt 确保 mct=4 窗内；"
@@ -382,7 +382,7 @@ class TestJywlAGDC2_207:
         _CURRENT_LOGGER = test_logger
         case = {
             "cid": "JY207-INPUT-OVERFLOW",
-            "title": "AGDC2-207：输入自身超过上下文窗口时返回 invalid_request_error",
+            "title": "AGDC2-210：输入自身超过上下文窗口时返回 invalid_request_error",
             "ref": "AGDC2-207 输入超限条目；输入 1,048,653 tokens 本身已超窗，区别于输入+输出超窗钳制",
             "expect": (
                 "hi 重复 1,048,560 次，输入自身 1,048,653 tokens；HTTP 400；"

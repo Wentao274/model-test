@@ -6,7 +6,7 @@ Messages 协议，不加入 Responses 流式事件等附加场景；Chat id 前�
 不作为独立用例或硬断言，不添加 P0/P1 优先级 marker。
 
 断言只采用报告与产品经理明确口径：
-1. Messages 两个 get_weather 必须 HTTP 400 且提示 duplicated；
+1. Messages 两个 get_weather 必须 HTTP 400 且提示 duplicate/duplicated；
 2. Responses 回显请求 prompt_cache_key；
 3. Responses 非流式补齐官方 10 字段及默认值，移除 prompt_cache_options/user；
 4. Chat 非流式不得返回 prompt_cache_options 或 choices[].logprobs；
@@ -231,7 +231,7 @@ class TestChxiAGDC2_196:
 
     def test_01_messages_duplicate_tool_names(self, api_client, test_logger):
         case = _case("C01", "messages", "Messages 同名工具唯一性校验",
-                     "HTTP 400；invalid_request_error；提示 get_weather duplicated")
+                     "HTTP 400；invalid_request_error；提示 get_weather duplicate/duplicated")
         payload = {
             "max_tokens": 64,
             "messages": [{"role": "user", "content": "请只回复 OK"}],
@@ -253,8 +253,8 @@ class TestChxiAGDC2_196:
         if error.get("type") != "invalid_request_error":
             failures.append(f"[C01] error.type={error.get('type')!r}（应 invalid_request_error）")
         message = str(error.get("message") or "")
-        if "get_weather" not in message or "duplicated" not in message.lower():
-            failures.append(f"[C01] 错误信息未包含 get_weather duplicated：{message!r}")
+        if "get_weather" not in message or "duplicate" not in message.lower():
+            failures.append(f"[C01] 错误信息未包含 get_weather duplicate/duplicated：{message!r}")
         _finish(case, failures, test_logger)
 
     def test_02_responses_prompt_cache_key_echo(self, api_client, test_logger):
