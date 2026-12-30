@@ -76,7 +76,8 @@ def selectedMarkerList() {
         ['MARKER_JYWL_AGDC2_220', 'jywl_agdc2_220'],
         ['MARKER_SHUS_AGDC2_224', 'shus_agdc2_224'],
         ['MARKER_ZYKJ_AGDC2_225', 'zykj_agdc2_225'],
-        ['MARKER_QINGA_AGDC2_229', 'qinga_agdc2_229']
+        ['MARKER_QINGA_AGDC2_229', 'qinga_agdc2_229'],
+        ['MARKER_PIOY_AGDC2_230', 'pioy_agdc2_230']
     ]
     def selected = []
     for (entry in markerEntries) {
@@ -196,6 +197,7 @@ pipeline {
         booleanParam(name: 'MARKER_SHUS_AGDC2_224', defaultValue: false, description: 'SHUS224类测试 - 数式 AGDC2-224 GLM-5.4五类客户问题复验 30用例（P1三协议七格式+file_id/file_url+错误码1214/1215/1210、P2 assistant content=[]/空串/null/缺字段、P3 Messages工单/中文json_schema+json_object+stream+无参数基线、P4 48万token缓存、P5指定get_weather+Chat auto+required/none；file_url需配置否则SKIP；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_ZYKJ_AGDC2_225', defaultValue: false, description: 'ZYKJ225类测试 - 掌映科技 AGDC2-225 Chat缓存写入响应头复验 2用例20轮（流式/非流式各5组首次写入+重复命中；max_tokens=128且流式include_usage；冷写5m=body实际写入、1h=0，热读cached>0且双Write头显式为0，缺头不得按0；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_QINGA_AGDC2_229', defaultValue: false, description: 'QINGA229类测试 - 清昴 AGDC2-229 GLM-5.3渠道验收复验 26用例112轮（11条目独立场景；max_tokens/mct/max_output官方拒绝与宽容、clear_thinking相对token计量、audio参数级1214、大写模型三面200、file_data拒收、top_p/temperature放行；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
+        booleanParam(name: 'MARKER_PIOY_AGDC2_230', defaultValue: false, description: 'PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 1用例5轮（R1-R4 cached=0/write>800；R5尾部零头扰动必须cached>=800且write=0，拒绝读写双零及错误重写；TTL=5m，R4→R5等待9秒；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         choice(name: 'SPECIFIC_TEST', choices: [
             'none',
             'tests/test_a_basic_reasoning.py::TestBasicReasoning::test_single_turn_conversation',
