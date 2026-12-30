@@ -23,6 +23,7 @@ def selectedMarkerList() {
         ['MARKER_SLOW', 'slow'],
         ['MARKER_SMOKE', 'smoke'],
         ['MARKER_SKSN_AGDC2_57', 'sksn_agdc2_57'],
+        ['MARKER_JSCM_AGDC2_59', 'jscm_agdc2_59'],
         ['MARKER_ZJXM_AGDC2_61', 'zjxm_agdc2_61'],
         ['MARKER_LEXIN_AGDC2_65', 'lexin_agdc2_65'],
         ['MARKER_AIYI_AGDC2_74', 'aiyi_agdc2_74'],
@@ -143,6 +144,7 @@ pipeline {
         booleanParam(name: 'MARKER_SLOW', defaultValue: false, description: '慢速测试')
         booleanParam(name: 'MARKER_SMOKE', defaultValue: false, description: '冒烟测试 - 核心功能快速验证')
         booleanParam(name: 'MARKER_SKSN_AGDC2_57', defaultValue: false, description: 'S类测试 - 深空数能工单 AGDC2-57 kimi-k3 能力确认 38 用例（缓存写入/TTL/usage/响应头/OpenAI/Anthropic 六域；协议层硬断言 FAIL、能力层软断言记录差异；#17 TTL 过期验证为 slow_ttl 慢速用例约 5.5 分钟；不进 SPECIFIC_TEST，用户指定 2026-11-17）')
+        booleanParam(name: 'MARKER_JSCM_AGDC2_59', defaultValue: false, description: 'JSCM59类测试 - 京视传媒 AGDC2-59 原始失败场景复验 53用例83轮（45个原请求状态场景+8个语义场景；top_p收敛、seed复现、长文本错误类型、非法采样、消息结构、内置工具、集群信息防泄露及request_id精确回显；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_ZJXM_AGDC2_61', defaultValue: false, description: 'Z类测试 - 浙江讯盟工单 AGDC2-61 glm-5.3 功能对比报告失败场景 45 用例复现（42 失败场景预期遵循智谱官方行为；3 条官方基线异常守护预期遵循九章复测基线，20261116 复测报告补入；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_LEXIN_AGDC2_65', defaultValue: false, description: 'L类测试 - 河南乐信工单 AGDC2-62/65 glm-5.3 客户卷子 72 用例复现')
         booleanParam(name: 'MARKER_AIYI_AGDC2_74', defaultValue: false, description: 'AY类测试 - API易工单 AGDC2-74 minimax-h3 视频生成接口 11 用例（multipart 提交/任务轮询/400 非法矩阵修复验证/并发限流 429/直链行为与过期；T11 直链过期慢用例经 AGDC2_74_LINK_EXPIRY 参数开启；生成任务成本约 8 个、典型时长 25-45 分钟）')
@@ -197,7 +199,7 @@ pipeline {
         booleanParam(name: 'MARKER_SHUS_AGDC2_224', defaultValue: false, description: 'SHUS224类测试 - 数式 AGDC2-224 GLM-5.4五类客户问题复验 30用例（P1三协议七格式+file_id/file_url+错误码1214/1215/1210、P2 assistant content=[]/空串/null/缺字段、P3 Messages工单/中文json_schema+json_object+stream+无参数基线、P4 48万token缓存、P5指定get_weather+Chat auto+required/none；file_url需配置否则SKIP；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_ZYKJ_AGDC2_225', defaultValue: false, description: 'ZYKJ225类测试 - 掌映科技 AGDC2-225 Chat缓存写入响应头复验 2用例20轮（流式/非流式各5组首次写入+重复命中；max_tokens=128且流式include_usage；冷写5m=body实际写入、1h=0，热读cached>0且双Write头显式为0，缺头不得按0；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         booleanParam(name: 'MARKER_QINGA_AGDC2_229', defaultValue: false, description: 'QINGA229类测试 - 清昴 AGDC2-229 GLM-5.3渠道验收复验 26用例112轮（11条目独立场景；max_tokens/mct/max_output官方拒绝与宽容、clear_thinking相对token计量、audio参数级1214、大写模型三面200、file_data拒收、top_p/temperature放行；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
-        booleanParam(name: 'MARKER_PIOY_AGDC2_230', defaultValue: false, description: 'PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 1用例5轮（R1-R4 cached=0/write>800；R5尾部零头扰动必须cached>=800且write=0，拒绝读写双零及错误重写；TTL=5m，R4→R5等待9秒；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
+        booleanParam(name: 'MARKER_PIOY_AGDC2_230', defaultValue: false, description: 'PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 4用例158轮（主矩阵30组150轮+日志序列5轮+1768大前缀2轮+短输入1轮（每组R1-R4 cached=0/write>800，R5尾部零头扰动必须cached>=800且write=0；完整哈希前缀首字符/首个词/正文均不重复，失败继续后续组并统计失败率；小于256 token为正常双零对照；日志R2→R3间隔2.33秒、R3→R5间隔9.39秒、R5→R6间隔8.71秒、R6→1768第二例间隔5秒；TTL=5m，R1→R2间隔0.8秒、R4→R5等待9秒且组间sleep60；专属全轮次HTML+MD邮件附件，默认收集排除，仅显式marker/文件/节点执行；不进SPECIFIC_TEST）')
         choice(name: 'SPECIFIC_TEST', choices: [
             'none',
             'tests/test_a_basic_reasoning.py::TestBasicReasoning::test_single_turn_conversation',

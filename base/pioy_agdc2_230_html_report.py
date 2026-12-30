@@ -13,13 +13,17 @@ from base.raw_response_report import full_response_html, full_response_markdown
 
 _TITLE = "派欧云 AGDC2-230 缓存键构成矩阵复验报告"
 _BATCH = "派欧云 AGDC2-230（tests/test_pioy_agdc2_230.py）"
-_EXPECTED_CASE_COUNT = 1
-_EXPECTED_ROUND_COUNT = 5
+_EXPECTED_CASE_COUNT = 4
+_EXPECTED_ROUND_COUNT = 158
+_EXPECTED_MATRIX_COUNT = 30
 _SCOPE_NOTE = (
-    "一个用例连续执行R1-R5：R1基线写入、R2 reasoning_effort low→high、"
-    "R3 tools 1→2个、R4已缓存前缀中部扰动、R5尾部未缓存零头扰动。"
-    "R1-R4均要求cached=0、write>800；R5必须cached>=800且write=0，"
-    "拒绝读写双零及错误重写。TTL=300s映射为5m，R4→R5等待9秒。"
+    "主矩阵为单用例30个独立矩阵组M01-M30，共150轮；每组使用新的cache_key、nonce和完整哈希前缀，"
+    "首字符、首个词和整个前缀均不重复，组间不得复用缓存。R1-R4均要求cached=0、write>800；"
+    "R5必须cached>=800且write=0，拒绝读写双零及错误重写。任一组失败仍继续后续组并统计失败率。"
+    "另含日志序列独立用例（R1冷写、R2重写、R3与R5均正常命中、R6 miss→rewrite），"
+    "按原报告间隔执行R2→R3 2.33s、R3→R5 9.39s、R5→R6 8.71s及R6→1768第二例5s；"
+    "约1,768 token大前缀交叉样本，以及小于256 token的正常双零对照。全套4用例158轮；"
+    "R1→R2额外间隔0.8秒，组间sleep60，TTL=300s映射为5m，每组R4→R5等待9秒。"
 )
 
 
@@ -51,6 +55,28 @@ def _actual_summary(round_data: dict) -> str:
     if round_data.get("verdict"):
         parts.append(f"本轮={round_data['verdict']}")
     return "；".join(str(part) for part in parts)
+
+
+def _matrix_summary(record: dict) -> str:
+    stats = record.get("matrix_stats") or {}
+    return (f"通过 {stats.get('passed', 0)}/{stats.get('total', 0)} 组，"
+            f"失败 {stats.get('failed', 0)} 组，失败率 {stats.get('failure_rate', 0)}%")
+
+
+def _matrix_table(record: dict) -> str:
+    results = record.get("matrix_results") or []
+    if not results:
+        return ""
+    rows = []
+    for item in results:
+        verdict = item.get("verdict")
+        mark = "PASS" if verdict == "PASS" else "FAIL"
+        rows.append(
+            f"<tr><td>{_esc(item.get('matrix_id'))}</td><td>{_esc(item.get('cache_key'))}</td>"
+            f"<td><span class='badge {mark}'>{'通过' if mark == 'PASS' else '未通过'}</span></td>"
+            f"<td>{_esc('；'.join(item.get('failures') or []))}</td></tr>")
+    return ("<h3>矩阵组结果</h3><table><tr><th>矩阵组</th><th>cache_key</th>"
+            "<th>判定</th><th>失败原因</th></tr>" + "".join(rows) + "</table>")
 
 
 def build_html(records: List[dict], model_name: str, base_url: str,
@@ -112,11 +138,16 @@ def build_html(records: List[dict], model_name: str, base_url: str,
         if record.get("failures"):
             failure_html = ("<h3>失败原因</h3><pre>"
                             + _esc("\n".join(record["failures"])) + "</pre>")
+        matrix_summary_html = (
+            f"<p class='expect'><b>矩阵组统计：</b>{_esc(_matrix_summary(record))}</p>"
+            if record.get("matrix_stats") else "")
+        matrix_table_html = _matrix_table(record)
         sections.append(
             f"<section id='case-{index}'><h2>{_esc(title)} "
             f"<span class='badge {mark}'>{badge_text}</span></h2>"
             f"<p class='muted'>追溯：{_esc(record.get('ref', ''))}</p>"
-            f"{''.join(rounds_html)}{actual_html}{expect_html}{failure_html}</section>")
+            f"{matrix_summary_html}{''.join(rounds_html)}{actual_html}{matrix_table_html}"
+            f"{expect_html}{failure_html}</section>")
     overall = "全部通过" if failed == 0 else "未全部通过"
     toc_html = ("<nav class='toc'><div class='toc-title'>用例导航</div>"
                 + "".join(toc) + "</nav>")
@@ -152,6 +183,7 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
         f"- 套件规模：{_EXPECTED_CASE_COUNT} 用例，{_EXPECTED_ROUND_COUNT} 轮",
         f"- 测试状态：{'全部通过' if failed == 0 else '未全部通过'}",
         f"- 实测轮次：{passed_rounds}/{total_rounds} 通过",
+        f"- 矩阵组统计：{_matrix_summary(records[0]) if records else '无记录'}",
         f"- 测试模型：{model_name}", f"- 芯片平台：{chip_name}",
         f"- 推理框架：{engine}", f"- 接入点：{base_url}", "",
         f"**{_SCOPE_NOTE}**", "", "## 未通过用例", "",
@@ -192,6 +224,15 @@ def build_markdown(records: List[dict], model_name: str, base_url: str,
                 "  " + _curl_for_round(round_data, base_url).replace("\n", "\n  "),
                 "  ```", "", "  </details>", "",
             ])
+        if record.get("matrix_results"):
+            lines.append("**矩阵组结果：**")
+            for item in record["matrix_results"]:
+                verdict = item.get("verdict")
+                mark = "通过" if verdict == "PASS" else "未通过"
+                failure_text = "；".join(item.get("failures") or [])
+                lines.append(
+                    f"- {item.get('matrix_id')}：{mark}；cache_key={item.get('cache_key')}"
+                    + (f"；{failure_text}" if failure_text else ""))
         if record.get("expect"):
             lines.append(f"**期望结果：** {record['expect']}")
         if record.get("failures"):

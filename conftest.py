@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py", "test_zykj_agdc2_225.py", "agdc_shus_agdc2_224.py", "test_qinga_agdc2_229.py", "test_pioy_agdc2_230.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_jscm_agdc2_59.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py", "test_zykj_agdc2_225.py", "agdc_shus_agdc2_224.py", "test_qinga_agdc2_229.py", "test_pioy_agdc2_230.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -764,6 +764,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.sksn_agdc2_171)
         elif "test_sksn_" in item.nodeid:
             item.add_marker(pytest.mark.sksn_agdc2_57)
+        elif "test_jscm_agdc2_59" in item.nodeid:
+            item.add_marker(pytest.mark.jscm_agdc2_59)
         elif "test_yqzl_" in item.nodeid:
             item.add_marker(pytest.mark.yqzl_agdc2_75)
         elif "test_shjb_k3_" in item.nodeid:
@@ -889,6 +891,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not sksn_explicit:
         items[:] = [i for i in items if "test_sksn_agdc2_57" not in i.nodeid]
+
+    # 京视传媒 AGDC2-59 独立套件默认排除：仅显式 marker/文件/节点执行。
+    jscm59_explicit = "jscm_agdc2_59" in markexpr or any(
+        "test_jscm_agdc2_59" in str(a) for a in (config.args or [])
+    )
+    if not jscm59_explicit:
+        items[:] = [i for i in items if "test_jscm_agdc2_59" not in i.nodeid]
 
     # AGDC2-171 独立套件默认排除：仅显式 marker/文件/节点执行；与
     # test_sksn_agdc2_57 分别识别，避免互相误标或误纳入 MARKER_ALL。
@@ -1426,6 +1435,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "jscm_agdc2_59: JSCM59类测试 - 京视传媒 AGDC2-59 原始失败场景复验 53用例83轮（45个原请求状态场景+8个语义场景；top_p收敛、seed复现、长文本错误类型、非法采样、消息结构、内置工具、集群信息防泄露及request_id精确回显；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
         "sksn_agdc2_171: S171类测试 - 深空数能工单 AGDC2-171 prediction 参数校验 17 用例（11 个整改场景 + 6 个官 key 实测补充：null/未知字段 200、模型不存在 404、合法 prediction 与对照 200 无预测计量；专属 HTML+MD，不进 SPECIFIC_TEST）",
     )
     config.addinivalue_line(
@@ -1450,7 +1463,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "pioy_agdc2_230: PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 1用例5轮（R1-R4 cached=0/write>800；R5尾部零头扰动必须cached>=800且write=0，拒绝读写双零及错误重写；TTL=5m，R4→R5等待9秒；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+        "pioy_agdc2_230: PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 4用例158轮（主矩阵30组150轮+日志序列5轮+1768大前缀2轮+短输入1轮；R1-R4 cached=0/write>800，R3/R5正常命中cached>=800/write=0；完整哈希前缀唯一，失败继续后续组并统计失败率；小于256 token为正常双零对照；日志R2→R3间隔2.33秒、R3→R5间隔9.39秒、R5→R6间隔8.71秒、R6→1768第二例间隔5秒；TTL=5m，R1→R2间隔0.8秒、R4→R5等待9秒且组间sleep60；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2076,6 +2089,43 @@ def _generate_sksn171_reports(terminalreporter, config, cfg, chip_name,
     with open(records_path, "w", encoding="utf-8") as file:
         json.dump(_SKSN171_RECORDER, file, ensure_ascii=False, indent=1)
     from base.sksn_agdc2_171_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    html_path, md_path = generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
+    return html_path, md_path
+
+
+def _generate_jscm59_reports(terminalreporter, config, cfg, chip_name,
+                             model_name):
+    """京视传媒 AGDC2-59 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_jscm_agdc2_59")
+        for r in ran
+    ):
+        return None
+    from tests.test_jscm_agdc2_59 import _JSCM59_RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = (
+        getattr(config.option, "alluredir", None) or "allure-results"
+    )
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "jscm_agdc2_59_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_JSCM59_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.jscm_agdc2_59_html_report import generate_reports
     base_url = config.getoption("--base-url", default=None) or ""
     html_path, md_path = generate_reports(
         alluredir, records_path, summary_report_dir,
@@ -4423,6 +4473,14 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"深空数能 AGDC2-171 套件报告生成失败: {e}")
 
+    jscm59_report = None
+    try:
+        jscm59_report = _generate_jscm59_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(
+            f"京视传媒 AGDC2-59 套件报告生成失败: {e}")
+
     sksn211_report = None
     try:
         sksn211_report = _generate_sksn211_reports(
@@ -4850,6 +4908,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             html_path, md_path = sksn171_report
             terminalreporter.write_sep(
                 "=", "深空数能 AGDC2-171 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if jscm59_report:
+            html_path, md_path = jscm59_report
+            terminalreporter.write_sep(
+                "=", "京视传媒 AGDC2-59 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if sksn211_report:
