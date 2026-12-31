@@ -12,6 +12,7 @@ def selectedMarkerList() {
         ['MARKER_CACHE_TTL', 'cache_ttl'],
         ['MARKER_QUICK_TTL', 'quick_ttl'],
         ['MARKER_VIDEO_UNDERSTANDING_K31', 'video_understanding_k31'],
+        ['MARKER_K31_FILES_UPLOAD', 'k31_files_upload'],
         ['MARKER_GLM52', 'GLM52'],
         ['MARKER_GLM53', 'GLM53'],
         ['MARKER_KIMIK3', 'KimiK3'],
@@ -92,7 +93,7 @@ def selectedMarkerList() {
 def markerDisplayText() {
     def selected = selectedMarkerList()
     if (params.MARKER_ALL || selected.isEmpty()) {
-        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、S171 类 sksn_agdc2_171、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CYB 类 cyb_agdc2_165、FSZS160/XMJY161 类 fszs_agdc2_160_xmjy_agdc2_161、LXY158 类 lxy_agdc2_158、YMKJ156 类 ymkj_agdc2_156、YLKJ155 类 ylkj_agdc2_155、CY 类 cyts_agdc2_98/cyts_agdc2_154/cyts_agdc2_178、ZXWL205 类 zxwl_agdc2_205、ZGYF199 类 zgyf_agdc2_199、HUOS218 类 huos_agdc2_218、JTZS198 类 jtzs_agdc2_198、WEIY216 类 weiy_agdc2_216、HXCT182 类 hxct_agdc2_182、GJ93 类 gjkj_agdc2_93、GJ 类 gjkj_agdc2_151、CX 类 cxkj_agdc2_101、SKSN211 类 sksn_agdc2_211、BAIZ145 类 baiz_agdc2_145、JYWL99 类 jywl_agdc2_99、JYWL207 类 jywl_agdc2_207、JYWL220 类 jywl_agdc2_220、ZYKJ225 类 zykj_agdc2_225、SHUS224 类 agdc_shus_agdc2_224、SKSN112 类 sksn_agdc2_112、SJ 类 sjtw_agdc2_97、VM 类 video_understanding_k31、JW 类 jywl_agdc2_123、WHAF 类 whaf_agdc2_175、LTY177 类 lty_agdc2_177、Z183 类 zjxm_agdc2_183、XYG184 类 xygf_agdc2_184、W187 类 weiy_agdc2_187、LH188 类 longh_agdc2_188、CHXI196 类 chxi_agdc2_196、XYG204 类 xygf_agdc2_204、Z185 类 zjxm_agdc2_185、ALTX186 类 altx_agdc2_186、W169 类 weiy_agdc2_169、WY 类 weiy_agdc2_141、PH 类 panh_agdc2_143、PO 类 pioy_agdc2_148、XMJH 类 xmjh_agdc2_174、XG 类 xgyj_agdc2_140、SH 类 shsh_agdc2_139 、PO209 类 pioy_agdc2_209 与 CT 类 cache_ttl)'
+        return 'all (全部测试，不含 L 类 lexin_agdc2_65、Z 类 zjxm_agdc2_61、S 类 sksn_agdc2_57、S171 类 sksn_agdc2_171、Y 类 yqzl_agdc2_75、AY 类 aiyi_agdc2_74、JB 类 shjb_k31_agdc2_87/shjb_k3_agdc2_87、CYB 类 cyb_agdc2_165、FSZS160/XMJY161 类 fszs_agdc2_160_xmjy_agdc2_161、LXY158 类 lxy_agdc2_158、YMKJ156 类 ymkj_agdc2_156、YLKJ155 类 ylkj_agdc2_155、CY 类 cyts_agdc2_98/cyts_agdc2_154/cyts_agdc2_178、ZXWL205 类 zxwl_agdc2_205、ZGYF199 类 zgyf_agdc2_199、HUOS218 类 huos_agdc2_218、JTZS198 类 jtzs_agdc2_198、WEIY216 类 weiy_agdc2_216、HXCT182 类 hxct_agdc2_182、GJ93 类 gjkj_agdc2_93、GJ 类 gjkj_agdc2_151、CX 类 cxkj_agdc2_101、SKSN211 类 sksn_agdc2_211、BAIZ145 类 baiz_agdc2_145、JYWL99 类 jywl_agdc2_99、JYWL207 类 jywl_agdc2_207、JYWL220 类 jywl_agdc2_220、ZYKJ225 类 zykj_agdc2_225、SHUS224 类 agdc_shus_agdc2_224、K31FILES 类 test_k31_files_upload、SKSN112 类 sksn_agdc2_112、SJ 类 sjtw_agdc2_97、VM 类 video_understanding_k31、JW 类 jywl_agdc2_123、WHAF 类 whaf_agdc2_175、LTY177 类 lty_agdc2_177、Z183 类 zjxm_agdc2_183、XYG184 类 xygf_agdc2_184、W187 类 weiy_agdc2_187、LH188 类 longh_agdc2_188、CHXI196 类 chxi_agdc2_196、XYG204 类 xygf_agdc2_204、Z185 类 zjxm_agdc2_185、ALTX186 类 altx_agdc2_186、W169 类 weiy_agdc2_169、WY 类 weiy_agdc2_141、PH 类 panh_agdc2_143、PO 类 pioy_agdc2_148、XMJH 类 xmjh_agdc2_174、XG 类 xgyj_agdc2_140、SH 类 shsh_agdc2_139 、PO209 类 pioy_agdc2_209 与 CT 类 cache_ttl)'
     }
     return selected.join(', ')
 }
@@ -112,6 +113,8 @@ pipeline {
         password(name: 'API_KEY', defaultValue: '', description: 'API Key (可选，无需认证时留空)')
         password(name: 'TTL_API_KEY', defaultValue: '', description: '缓存 TTL 多用户隔离 key2，仅 test_cache_ttl.py 多用户隔离场景读取，其他用例不得使用；调用方须保证各 Key 属于不同租户，缺失或与 API_KEY 相同时相关场景跳过')
         password(name: 'TTL_API_KEY_3', defaultValue: '', description: '缓存 TTL 三用户隔离 key3，仅 test_cache_ttl.py 第 17 场景读取；调用方须保证三把 Key 属于不同租户且互不相同，缺失或重复时该场景跳过')
+        password(name: 'K31_FILES_SECONDARY_API_KEY', defaultValue: '', description: 'K31 Files API test07 第二账号 Key（必须是同一 BASE_URL 下与 API_KEY 不同账号/租户的有效 Key；仅选择该套件时注入同名环境变量；留空则跨账号场景 SKIP）')
+        password(name: 'K31_FILES_QUOTA_API_KEY', defaultValue: '', description: 'K31 Files API 配额/并发/上传超时场景专用空账号 Key（同一 BASE_URL，须与主账号/第二账号/限流账号隔离且不得有存量文件；仅选择该套件时注入；留空则这些场景 SKIP）')
         booleanParam(name: 'THINKING_MODE', defaultValue: true, description: '启用思考模式')
         choice(name: 'REASONING_EFFORT', choices: ['', 'max', 'high', 'low'], description: '全局 reasoning_effort 参数（空值表示不传该参数；选择 max/high/low 时所有对话请求均携带该参数）')
         string(name: 'REF_MODEL_NAME', defaultValue: 'minimax-h3-ref2va', description: '参考图工作流（ref2va）模型名称（AGDC2-74 T9 用例透传；留空回退 minimax-h3-ref2va；设为 none/skip/- 跳过 T9 用例）')
@@ -119,8 +122,11 @@ pipeline {
         booleanParam(name: 'XYGF204_DFKV_L3_INTEGRATION', defaultValue: false, description: '开启 AGDC2-204 A07 独立 DFKV L3 集成场景（HTTP POST /flush_cache 仅清 L1，非200/非JSON判FAIL，模糊JSON判REVIEW，验证单节点 L3 读取与连续变尾自愈；会影响共享 L1 缓存，默认关闭并仅记 REVIEW，不宣称物理清除或跨节点验收）')
         string(name: 'JYWL99_MEDIA_BASE_URL', defaultValue: '', description: 'AGDC2-99 可控图片服务根地址（必须由被测模型服务可达，提供 /fast.png、/slow-body-4.png、/slow-body-7.png、/trickle-7.png、/slow-connect-7.png、/slow-headers-7.png、/status-404.png、/status-500.png、/reset.png；透传 JYWL_AGDC2_99_MEDIA_BASE_URL；留空则可控场景 SKIP，真实境外 URL 仍执行）')
         string(name: 'SHUS224_FILE_URL', defaultValue: '', description: 'AGDC2-224 file_url 正向样本文档 URL（必须由被测模型服务可达，内容含 TANK WARS 的 PDF；透传 SHUS_AGDC2_224_FILE_URL；留空则 file_url 正向场景 SKIP，其余 file_data/file_id/错误码场景照常执行）')
+        booleanParam(name: 'K31_FILES_RUN_LIMIT', defaultValue: false, description: '启用 Files API 30次/分钟功能边界（需执行节点安全注入独立账号 K31_FILES_RATE_API_KEY；只验证第31次429，不做压力/性能测试；未配置独立Key仍SKIP）')
+        booleanParam(name: 'K31_FILES_RUN_LONG_TESTS', defaultValue: false, description: '启用 Files API 单次上传总时长290秒边界（需 K31_FILES_QUOTA_API_KEY；持续分块约300秒、块间10秒，预期408；默认关闭并SKIP，不是性能压测）')
+        string(name: 'K31_FILES_EXPIRED_FILE_ID', defaultValue: '', description: 'K31 Files API 自然过期文件 ID（由平台预先构造且确已过期，用于查询404及引用400 file_not_found；仅选择该套件时透传；留空则过期场景SKIP，不伪造30天等待）')
         string(name: 'SAMPLING_PARAMS', defaultValue: '{"temperature": "", "top_p": "", "seed": ""}', description: '全局采样参数(JSON)。三字段默认均为空——不覆盖（用例未显式指定则请求不带采样参数）；字段设为数值即全局覆盖；null/空串表示不覆盖该字段；整体留空表示全部不覆盖。参数行为用例(A6/A7/A10/E3/G2)与 test_k 全部用例（K1-K56，整套件保持原始测试参数——工单/原始请求含采样参数的原样保留，未含参数的不注入）、test_lexin_agdc2_65 全部 72 用例（run-432「测试结果报文详情」全量导出的请求体原样发送，不注入采样参数）、test_zjxm_agdc2_61 全部 45 用例（九章功能对比报告 20261110「实际传参」原始报文 + 20261116 复测报告补入 3 条，原样发送，不注入采样参数）、test_sksn_agdc2_57 全部 38 用例（kimi-k3 能力确认请求含缓存/TTL 参数原样发送，不注入采样参数）、test_yqzl_agdc2_75 全部 239 用例（九章 kimi-k3 测试报告「实际请求参数」原样重放，不注入采样参数）、test_aiyi_agdc2_74 全部 11 用例（minimax-h3 视频生成接口，无采样参数概念，不注入）始终按自身参数执行；其余 a-h 用例设值时走全局参数值')
-        booleanParam(name: 'MARKER_ALL', defaultValue: false, description: '执行全部测试（勾选后忽略下方具体标记；不勾选任何标记时同样执行全部测试；当SPECIFIC_TEST不为none时所有标记均被忽略；全部测试不含 L 类 test_lexin_agdc2_65、Z 类 test_zjxm_agdc2_61、S 类 test_sksn_agdc2_57、S171 类 test_sksn_agdc2_171、SKSN211 类 test_sksn_agdc2_211、BAIZ145 类 test_baiz_agdc2_145、JYWL99 类 test_jywl_agdc2_99、JYWL207 类 test_jywl_agdc2_207、JYWL220 类 test_jywl_agdc2_220、ZYKJ225 类 test_zykj_agdc2_225、SHUS224 类 agdc_shus_agdc2_224、SKSN112 类 test_sksn_agdc2_112、Y 类 test_yqzl_agdc2_75、AY 类 test_aiyi_agdc2_74、CYB 类 test_cyb_agdc2_165、FSZS160/XMJY161 类 test_fszs_agdc2_160_xmjy_agdc2_161、LXY158 类 test_lxy_agdc2_158、YMKJ156 类 test_ymkj_agdc2_156、YLKJ155 类 test_ylkj_agdc2_155、CY 类 test_cyts_agdc2_98/test_cyts_agdc2_154/test_cyts_agdc2_178、ZXWL205 类 test_zxwl_agdc2_205、ZGYF199 类 test_zgyf_agdc2_199、HUOS218 类 test_huos_agdc2_218、JTZS198 类 test_jtzs_agdc2_198、WEIY216 类 test_weiy_agdc2_216、HXCT182 类 test_hxct_agdc2_182、GJ93 类 test_gjkj_agdc2_93、GJ 类 test_gjkj_agdc2_151、SJ 类 test_sjtw_agdc2_97、JW 类 test_jywl_agdc2_123、WHAF 类 test_whaf_agdc2_175、LTY177 类 test_lty_agdc2_177、Z183 类 test_zjxm_agdc2_183、XYG184 类 test_xygf_agdc2_184、W187 类 test_weiy_agdc2_187、LH188 类 test_longh_agdc2_188、CHXI196 类 test_chxi_agdc2_196、XYG204 类 test_xygf_agdc2_204、Z185 类 test_zjxm_agdc2_185、ALTX186 类 test_altx_agdc2_186、W169 类 test_weiy_agdc2_169、WY 类 test_weiy_agdc2_141、PH 类 test_panh_agdc2_143、PO 类 test_pioy_agdc2_148、XMJH 类 test_xmjh_agdc2_174、XG 类 test_xgyj_agdc2_140、SH 类 test_shsh_agdc2_139 与 PO209 类 test_pioy_agdc2_209 与 CT 类 test_cache_ttl——L/Z/S/S171/SKSN211/BAIZ145/JYWL99/JYWL207/JYWL220/ZYKJ225/SHUS224/SKSN112/Y/AY/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/ZXWL205/ZGYF199/HUOS218/JTZS198/WEIY216/HXCT182/GJ93/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH/CT 类仅勾选对应 MARKER 或 SPECIFIC_TEST 点名（Z/S/S171/SKSN211/BAIZ145/JYWL99/JYWL207/JYWL220/ZYKJ225/SHUS224/SKSN112/Y/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/ZXWL205/ZGYF199/HUOS218/JTZS198/WEIY216/HXCT182/GJ93/GJ/SJ/JW/WHAF/LTY177/Z183/XYG184/W187/LH188/CHXI196/XYG204/Z185/ALTX186/W169/WY/PH/PO/PO209/XMJH/XG/SH 类暂不进 SPECIFIC_TEST；CT 类 3 个 AGDC2-108 分类、27 个专项及 2 个热读回放节点支持 SPECIFIC_TEST，87 个报告检查项仅 MARKER_CACHE_TTL）时执行）')
+        booleanParam(name: 'MARKER_ALL', defaultValue: false, description: '执行全部测试（勾选后忽略下方具体标记；不勾选任何标记时同样执行全部测试；当SPECIFIC_TEST不为none时所有标记均被忽略；全部测试不含 L 类 test_lexin_agdc2_65、Z 类 test_zjxm_agdc2_61、S 类 test_sksn_agdc2_57、S171 类 test_sksn_agdc2_171、SKSN211 类 test_sksn_agdc2_211、BAIZ145 类 test_baiz_agdc2_145、JYWL99 类 test_jywl_agdc2_99、JYWL207 类 test_jywl_agdc2_207、JYWL220 类 test_jywl_agdc2_220、ZYKJ225 类 test_zykj_agdc2_225、SHUS224 类 agdc_shus_agdc2_224、K31FILES 类 test_k31_files_upload、SKSN112 类 test_sksn_agdc2_112、Y 类 test_yqzl_agdc2_75、AY 类 test_aiyi_agdc2_74、CYB 类 test_cyb_agdc2_165、FSZS160/XMJY161 类 test_fszs_agdc2_160_xmjy_agdc2_161、LXY158 类 test_lxy_agdc2_158、YMKJ156 类 test_ymkj_agdc2_156、YLKJ155 类 test_ylkj_agdc2_155、CY 类 test_cyts_agdc2_98/test_cyts_agdc2_154/test_cyts_agdc2_178、ZXWL205 类 test_zxwl_agdc2_205、ZGYF199 类 test_zgyf_agdc2_199、HUOS218 类 test_huos_agdc2_218、JTZS198 类 test_jtzs_agdc2_198、WEIY216 类 test_weiy_agdc2_216、HXCT182 类 test_hxct_agdc2_182、GJ93 类 test_gjkj_agdc2_93、GJ 类 test_gjkj_agdc2_151、SJ 类 test_sjtw_agdc2_97、JW 类 test_jywl_agdc2_123、WHAF 类 test_whaf_agdc2_175、LTY177 类 test_lty_agdc2_177、Z183 类 test_zjxm_agdc2_183、XYG184 类 test_xygf_agdc2_184、W187 类 test_weiy_agdc2_187、LH188 类 test_longh_agdc2_188、CHXI196 类 test_chxi_agdc2_196、XYG204 类 test_xygf_agdc2_204、Z185 类 test_zjxm_agdc2_185、ALTX186 类 test_altx_agdc2_186、W169 类 test_weiy_agdc2_169、WY 类 test_weiy_agdc2_141、PH 类 test_panh_agdc2_143、PO 类 test_pioy_agdc2_148、XMJH 类 test_xmjh_agdc2_174、XG 类 test_xgyj_agdc2_140、SH 类 test_shsh_agdc2_139 与 PO209 类 test_pioy_agdc2_209 与 CT 类 test_cache_ttl——L/Z/S/S171/SKSN211/BAIZ145/JYWL99/JYWL207/JYWL220/ZYKJ225/SHUS224/K31FILES/SKSN112/Y/AY/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/ZXWL205/ZGYF199/HUOS218/JTZS198/WEIY216/HXCT182/GJ93/GJ/SJ/JW/WHAF/W169/WY/PH/PO/XMJH/XG/SH/CT 类仅勾选对应 MARKER 或 SPECIFIC_TEST 点名（Z/S/S171/SKSN211/BAIZ145/JYWL99/JYWL207/JYWL220/ZYKJ225/SHUS224/K31FILES/SKSN112/Y/CYB/FSZS160/XMJY161/LXY158/YMKJ156/YLKJ155/CY/CY178/ZXWL205/ZGYF199/HUOS218/JTZS198/WEIY216/HXCT182/GJ93/GJ/SJ/JW/WHAF/LTY177/Z183/XYG184/W187/LH188/CHXI196/XYG204/Z185/ALTX186/W169/WY/PH/PO/PO209/XMJH/XG/SH 类暂不进 SPECIFIC_TEST；CT 类 3 个 AGDC2-108 分类、27 个专项及 2 个热读回放节点支持 SPECIFIC_TEST，87 个报告检查项仅 MARKER_CACHE_TTL）时执行）')
         booleanParam(name: 'MARKER_A_BASIC', defaultValue: false, description: 'A类测试 - 基础推理能力')
         booleanParam(name: 'MARKER_B_ADVANCED', defaultValue: false, description: 'B类测试 - 高级生成功能')
         booleanParam(name: 'MARKER_C_MULTIMODAL', defaultValue: false, description: 'C类测试 - 多模态能力')
@@ -132,6 +138,7 @@ pipeline {
         booleanParam(name: 'MARKER_K_CUSTOMER_ISSUE', defaultValue: false, description: 'K类测试 - 反馈问题验证')
         booleanParam(name: 'MARKER_CACHE_TTL', defaultValue: false, description: 'CT类测试 - 缓存 TTL 专项套件（3 个 AGDC2-108 请求体分类 + 87 个 AGDC2-75 报告检查项 + 2 个热读响应头回放 + 27 个计时/隔离场景，共 119 个 pytest 节点：AGDC2-108 每类原请求体 5 轮校验 cache_creation 双分档字段；5m 存活期命中、恰好 300s 过期不命中、301s 过期不命中、310s/420s 失效、Responses/Messages 360s 过期、Responses 非法 mode/ttl 400、多用户 311s TTL 隔离、180s/360s/540s 三次续期命中后再空闲 310s 过期、1h 超 5m 命中、续期后 3611s 超期失效、3630s 冷写绝对过期（30s 抖动缓冲）、双/三 Key 租户隔离（独立 TTL、反向写入、部分前缀、并发、流式、无效 Key、跨协议）及同 Key Chat/Responses/Messages 跨协议命中、跨会话共享续期（1h 直接读不重复写入，311s 仍命中）、同会话切锁禁止、续期后 1h+10s 过期、省略 ttl 默认 5m（命中后 320s 过期）、空 ttl="" 默认 5m（命中后 320s 过期）、热读双 Msh 写入头=0 且正文写入=0；CYTS 同款专属 HTML+MD 邮件附件；TTL_API_KEY/TTL_API_KEY_3 仅供多用户隔离场景使用；27 个专项及 2 个热读回放节点支持 SPECIFIC_TEST 单独执行，3 个 AGDC2-108 分类与 87 个报告检查项仅经本 MARKER 全量回放，用户指定）')
         booleanParam(name: 'MARKER_QUICK_TTL', defaultValue: false, description: 'QT类测试 - 快速缓存 TTL 选择器（仅执行 cache_ttl 中不含 ttl=1h 的节点；所有纯 1h 及 5m/1h 混合场景均排除；不改变 MARKER_CACHE_TTL 全量 119 节点口径；沿用 cache_ttl 专属 HTML+MD 报告与 TTL_API_KEY/TTL_API_KEY_3 隔离参数）')
+        booleanParam(name: 'MARKER_K31_FILES_UPLOAD', defaultValue: false, description: 'K31 Files API 功能验收 48 用例（独立媒体/上传校验/大小/时长/引用安全场景；基础117轮，配额/限流/长时/过期场景全启用最多430轮；含错误体/type/param/code、SSE、配额与删除释放、2并发及290秒上传超时；专属全轮次HTML+MD邮件附件，默认收集排除，不进SPECIFIC_TEST；可选账号/长时/过期文件未配置时分别SKIP）')
         booleanParam(name: 'MARKER_VIDEO_UNDERSTANDING_K31', defaultValue: false, description: 'VM类测试 - kimi-k3.1 视频理解能力核验 41 用例（按自部署视频理解开发文档：V1 base64/V2 公网 URL/V3 单请求双视频/V6 流式理解正向断言（200+正文非空+无不支持自述）；V4 文件上传/V5 非法内容负向 4xx；V7-V17 共 11 种视频格式逐一真实文件校验（mp4/mpeg/mov/avi/x-flv/mpg/webm/wmv/3gpp/x-matroska/ogg）；V19-V24 mountain 30s 与 V25-V30 water-15 5.2s 各 6 格式校验；V31 抽帧定量口径/V32 超预算全片减采样/V33 观测指标探测（第四五章覆盖）；V34-V37 H.265 MP4/MKV、VP9 WebM、H.265 MOV 编码组合正向扩展（官方不支持项亦按应支持判定，以失败暴露）；V38/V39 单请求16/17条视频数量边界；V40/V41 water-15恰好100MiB/100MiB+1视频理解边界（400错误体逐项校验）；cyts 四要素报告；不进 SPECIFIC_TEST，用户指定）')
         booleanParam(name: 'MARKER_GLM52', defaultValue: false, description: 'GLM-5.2 模型缺陷相关用例（K套件按模型分组标记）')
         booleanParam(name: 'MARKER_GLM53', defaultValue: false, description: 'GLM-5.3 模型缺陷相关用例（K套件按模型分组标记）')
@@ -499,6 +506,10 @@ ENDSSH"""
                     def selectedMarkers = selectedMarkerList()
                     def ttlApiKey = params.TTL_API_KEY ? params.TTL_API_KEY.toString().trim() : ''
                     def ttlApiKey3 = params.TTL_API_KEY_3 ? params.TTL_API_KEY_3.toString().trim() : ''
+                    def k31FilesSelected = selectedMarkers.contains('k31_files_upload') || params.SPECIFIC_TEST.contains('test_k31_files_upload.py')
+                    def k31SecondaryApiKey = params.K31_FILES_SECONDARY_API_KEY ? params.K31_FILES_SECONDARY_API_KEY.toString().trim() : ''
+                    def k31QuotaApiKey = params.K31_FILES_QUOTA_API_KEY ? params.K31_FILES_QUOTA_API_KEY.toString().trim() : ''
+                    def k31ExpiredFileId = params.K31_FILES_EXPIRED_FILE_ID ? params.K31_FILES_EXPIRED_FILE_ID.toString().trim() : ''
                     def cacheTtlSelected = selectedMarkers.contains('cache_ttl') || selectedMarkers.contains('quick_ttl') || params.SPECIFIC_TEST.contains('test_cache_ttl.py')
                     def markerFlag = (params.MARKER_ALL || selectedMarkers.isEmpty()) ? "-m 'not lexin_agdc2_65'" : "-m '${selectedMarkers.join(' or ')}'"
                     sshagent(credentials: ["${SSH_CREDENTIALS}"]) {
@@ -534,6 +545,29 @@ fi
 if [ -n "${params.SHUS224_FILE_URL}" ]; then
     # 仅 AGDC2-224 file_url 正向场景读取；不打印 URL 或认证信息
     export SHUS_AGDC2_224_FILE_URL='${params.SHUS224_FILE_URL}'
+fi
+
+if [ "${params.K31_FILES_RUN_LIMIT}" = "true" ]; then
+    # 独立账号 Key 仅由执行节点环境注入；不打印、不写入报告
+    export K31_FILES_RUN_LIMIT_TESTS=1
+fi
+
+if [ "${k31FilesSelected}" = "true" ] && [ -n "${k31SecondaryApiKey}" ]; then
+    # 仅 K31 Files 套件使用第二账号 Key；不打印、不写入报告
+    export K31_FILES_SECONDARY_API_KEY='${k31SecondaryApiKey}'
+fi
+
+if [ "${k31FilesSelected}" = "true" ] && [ -n "${k31QuotaApiKey}" ]; then
+    # 配额/并发/长上传仅使用独立空账号 Key；不打印、不写入报告
+    export K31_FILES_QUOTA_API_KEY='${k31QuotaApiKey}'
+fi
+
+if [ "${k31FilesSelected}" = "true" ] && [ "${params.K31_FILES_RUN_LONG_TESTS}" = "true" ]; then
+    export K31_FILES_RUN_LONG_TESTS=1
+fi
+
+if [ "${k31FilesSelected}" = "true" ] && [ -n "${k31ExpiredFileId}" ]; then
+    export K31_FILES_EXPIRED_FILE_ID='${k31ExpiredFileId}'
 fi
 
 if [ -n "${params.SPECIFIC_TEST}" ] && [ "${params.SPECIFIC_TEST}" != "none" ]; then

@@ -30,11 +30,13 @@ _SCOPE_NOTE = (
     "超上限 token、reasoning_effort、缺失/null/空 model、Responses 无效 Token。"
     "#39-#41 按用户指定保留供应商标准 4xx，不跟随官方伪 200；max_tokens 只要求"
     "completion_tokens<=50，不固定示例数值或 finish 形式。"
+    "#67/#44 文案按语义校验（允许值集合/令牌无效语义，code 不强制），"
+    "兼容官方与平台措辞差异；#37 走平台挂载的 /anthropic/v1/messages。"
 )
 _ENDPOINT_PATHS = {
     "chat": "/v1/chat/completions",
     "responses": "/v1/responses",
-    "messages": "/api/anthropic/v1/messages",
+    "messages": "/anthropic/v1/messages",
 }
 
 

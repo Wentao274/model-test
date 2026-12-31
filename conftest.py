@@ -102,7 +102,7 @@ RAW_SAMPLING_PARAM_TESTS = {
 # 永沐科技 AGDC2-156 同样整模块豁免：Messages tools 与 cache 命中率
 # 原始请求不覆盖、不注入采样参数。
 # 云岭科技 AGDC2-155 同样整模块豁免：20 用例原始请求不覆盖、不注入采样参数。
-RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_jscm_agdc2_59.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py", "test_zykj_agdc2_225.py", "agdc_shus_agdc2_224.py", "test_qinga_agdc2_229.py", "test_pioy_agdc2_230.py"}
+RAW_SAMPLING_EXEMPT_FILES = {"test_k_customer_issue.py", "test_lexin_agdc2_65.py", "test_zjxm_agdc2_61.py", "test_sksn_agdc2_57.py", "test_jscm_agdc2_59.py", "test_sksn_agdc2_171.py", "test_sksn_agdc2_112.py", "test_xmjh_agdc2_174.py", "test_whaf_agdc2_175.py", "test_weiy_agdc2_169.py", "test_weiy_agdc2_187.py", "test_lty_agdc2_177.py", "test_cyb_agdc2_165.py", "test_fszs_agdc2_160_xmjy_agdc2_161.py", "test_yqzl_agdc2_75.py", "test_aiyi_agdc2_74.py", "test_lxy_agdc2_158.py", "test_ymkj_agdc2_156.py", "test_ylkj_agdc2_155.py", "test_longh_agdc2_188.py", "test_chxi_agdc2_196.py", "test_zjxm_agdc2_183.py", "test_zjxm_agdc2_185.py", "test_altx_agdc2_186.py", "test_xygf_agdc2_184.py", "test_xygf_agdc2_204.py", "test_pioy_agdc2_209.py", "test_cyts_agdc2_178.py", "test_hxct_agdc2_182.py", "test_weiy_agdc2_216.py", "test_jtzs_agdc2_198.py", "test_huos_agdc2_218.py", "test_zgyf_agdc2_199.py", "test_zxwl_agdc2_205.py", "test_sksn_agdc2_211.py", "test_jywl_agdc2_220.py", "test_jywl_agdc2_207.py", "test_jywl_agdc2_99.py", "test_gjkj_agdc2_93.py", "test_baiz_agdc2_145.py", "test_zykj_agdc2_225.py", "agdc_shus_agdc2_224.py", "test_qinga_agdc2_229.py", "test_pioy_agdc2_230.py", "test_k31_files_upload.py"}
 
 
 def _parse_sampling_params(raw: str) -> Optional[Dict[str, Any]]:
@@ -734,6 +734,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.h_clear_thinking)
         elif "test_k_customer_" in item.nodeid:
             item.add_marker(pytest.mark.k_customer_issue)
+        elif "test_k31_files_upload" in item.nodeid:
+            item.add_marker(pytest.mark.k31_files_upload)
         elif "test_lexin_" in item.nodeid:
             item.add_marker(pytest.mark.lexin_agdc2_65)
         elif "test_zjxm_agdc2_183" in item.nodeid:
@@ -948,6 +950,13 @@ def pytest_collection_modifyitems(config, items):
     )
     if not pioy230_explicit:
         items[:] = [i for i in items if "test_pioy_agdc2_230" not in i.nodeid]
+
+    # Kimi Files API 独立套件默认排除：仅显式 marker/文件/节点执行。
+    k31_files_explicit = "k31_files_upload" in markexpr or any(
+        "test_k31_files_upload" in str(a) for a in (config.args or [])
+    )
+    if not k31_files_explicit:
+        items[:] = [i for i in items if "test_k31_files_upload" not in i.nodeid]
 
     # 数式 AGDC2-224 独立套件默认排除：仅显式 marker/文件/节点执行。
     shus224_explicit = "shus_agdc2_224" in markexpr or any(
@@ -1464,6 +1473,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "pioy_agdc2_230: PIOY230类测试 - 派欧云 AGDC2-230 缓存键构成矩阵复验 4用例158轮（主矩阵30组150轮+日志序列5轮+1768大前缀2轮+短输入1轮；R1-R4 cached=0/write>800，R3/R5正常命中cached>=800/write=0；完整哈希前缀唯一，失败继续后续组并统计失败率；小于256 token为正常双零对照；日志R2→R3间隔2.33秒、R3→R5间隔9.39秒、R5→R6间隔8.71秒、R6→1768第二例间隔5秒；TTL=5m，R1→R2间隔0.8秒、R4→R5等待9秒且组间sleep60；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
+    )
+    config.addinivalue_line(
+        "markers",
+        "k31_files_upload: Kimi Files API 功能验收 48 用例（独立媒体/上传校验/大小/时长/引用安全场景；基础117轮，配额/限流/长时/过期场景全启用最多430轮；含错误体/type/param/code校验、SSE、配额与删除释放、2并发及290秒上传超时；专属全轮次HTML+MD，默认收集排除，不进SPECIFIC_TEST）",
     )
     config.addinivalue_line(
         "markers",
@@ -2423,6 +2436,40 @@ def _generate_pioy230_reports(terminalreporter, config, cfg, chip_name,
         engine=config.getoption("--engine", default=None) or "",
     )
     return html_path, md_path
+
+
+def _generate_k31_files_reports(terminalreporter, config, cfg, chip_name,
+                                model_name):
+    """Kimi Files API 专属报告：仅实际运行该套件时生成 HTML+MD。"""
+    stats = getattr(terminalreporter, "stats", None) or {}
+    ran = []
+    for key in ("passed", "failed", "skipped", "error"):
+        ran.extend(stats.get(key) or [])
+    if not any(
+        getattr(r, "nodeid", "").startswith("tests/test_k31_files_upload")
+        for r in ran
+    ):
+        return None
+    from tests.test_k31_files_upload import _RECORDER
+    summary_report_dir = (
+        config.getoption("--summary-report-dir", default=None)
+        or "allure-report"
+    )
+    alluredir = getattr(config.option, "alluredir", None) or "allure-results"
+    os.makedirs(alluredir, exist_ok=True)
+    records_path = os.path.join(
+        os.path.dirname(os.path.abspath(alluredir)),
+        "k31_files_upload_records.json",
+    )
+    with open(records_path, "w", encoding="utf-8") as file:
+        json.dump(_RECORDER, file, ensure_ascii=False, indent=1)
+    from base.k31_files_upload_html_report import generate_reports
+    base_url = config.getoption("--base-url", default=None) or ""
+    return generate_reports(
+        alluredir, records_path, summary_report_dir,
+        model_name=model_name, base_url=base_url, chip_name=chip_name,
+        engine=config.getoption("--engine", default=None) or "",
+    )
 
 
 def _generate_shus224_reports(terminalreporter, config, cfg, chip_name,
@@ -4544,6 +4591,13 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(
             f"派欧云 AGDC2-230 套件报告生成失败: {e}")
 
+    k31_files_report = None
+    try:
+        k31_files_report = _generate_k31_files_reports(
+            terminalreporter, config, cfg, chip_name, model.get("name"))
+    except Exception as e:
+        terminalreporter.write_line(f"Kimi Files API 套件报告生成失败: {e}")
+
     shus224_report = None
     try:
         shus224_report = _generate_shus224_reports(
@@ -4963,6 +5017,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 "=", "派欧云 AGDC2-230 套件测试报告已生成")
             terminalreporter.write_line(f"HTML 报告路径: {html_path}")
             terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
+        if k31_files_report:
+            html_path, md_path = k31_files_report
+            terminalreporter.write_sep("=", "Kimi Files API 套件测试报告已生成")
+            terminalreporter.write_line(f"HTML 报告路径: {html_path}")
+            terminalreporter.write_line(f"Markdown 汇总路径: {md_path}")
         if shus224_report:
             html_path, md_path = shus224_report
             terminalreporter.write_sep(
@@ -5226,7 +5285,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
                 or cache_ttl_report or shjb_k31_report or shjb_k3_report
                 or kimi_thinking_report or sjtw_report or jywl_report
                 or whaf175_report or weiy187_report or weiy169_report or weiy_report
-                or panh_report or pioy_report):
+                or panh_report or pioy_report or k31_files_report):
             return
         # 非 lexin/zjxm/sksn/yqzl/cxkj/cyts/cyts_154/cyts_178/gjkj_151/xgyj/shsh/cache_ttl/shjb/kimi_thinking 且无采集
         # 结果（如空跑）——落到通用流程兜底

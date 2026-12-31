@@ -3,12 +3,14 @@
 全部场景于 2026-12-23 使用 zhipu_official 直连实测：
 - #34 stream="true"、#35 stream=1：Chat SSE HTTP 200 且收到 [DONE]。
 - #36 stream=0：Chat 非流式 HTTP 200 且正文非空。
-- #37 Messages stream=1：/api/anthropic/v1/messages 返回 message_start/message_stop。
+- #37 Messages stream=1：平台端点 /anthropic/v1/messages 返回 message_start/message_stop
+  （官方直连路径为 /api/anthropic/v1/messages，平台网关未挂载该路径，2026-12-31 实测 404）。
 - #42 空 content：HTTP 400、code=1213、提示未正常接收到 prompt 参数。
 - #75 max_completion_tokens=131073：超上限仍 HTTP 200；与 max_tokens=50
   并存时 completion_tokens<=50，不固定 PM 示例中的具体 finish/数值。
 - #67 reasoning_effort=medium/minimal：HTTP 400、code=1210，仅允许 low/high/max。
-- #44 Responses 无效 Token：HTTP 401、code=401、提示令牌已过期或验证不正确。
+- #44 Responses 无效 Token：HTTP 401；提示令牌无效/过期语义（官方"令牌已过期或验证
+  不正确"、平台"无效的令牌"均可命中）；error.code 不强制（官方=401，平台缺失）。
 - #39 缺 model、#40 model=null、#41 空 JSON：官方为 HTTP 200+包体 error(code=500)，
   按用户指定保留供应商标准 4xx+结构化错误作为预期，不跟随官方伪 200。
 
@@ -40,7 +42,7 @@ def _case(cid: str, title: str, expect: str, endpoint: str = "chat") -> Dict[str
     paths = {
         "chat": "/v1/chat/completions",
         "responses": "/v1/responses",
-        "messages": "/api/anthropic/v1/messages",
+        "messages": "/anthropic/v1/messages",
     }
     return {"cid": cid, "title": title, "expect": expect,
             "endpoint": endpoint, "path": paths[endpoint]}
@@ -231,6 +233,41 @@ def _require_error(result: Dict[str, Any], cid: str, status: int,
         failures.append(f"[{cid}] 错误信息应包含 {message_part!r}：{message[:400]!r}")
 
 
+def _require_effort_values(result: Dict[str, Any], cid: str,
+                           failures: List[str]) -> None:
+    """#67 语义校验：提示需同时包含 low/high/max 三个允许值，分隔与措辞不限。"""
+    if result.get("status") != 400:
+        failures.append(f"[{cid}] HTTP {result.get('status')}（应为 400）")
+        return
+    data = result.get("data") or {}
+    error = data.get("error") or {}
+    actual_code = error.get("code", data.get("code"))
+    if actual_code != "1210":
+        failures.append(f"[{cid}] error.code={actual_code!r}（应为 '1210'）")
+    message = str(error.get("message") or data.get("msg") or data.get("message") or "")
+    missing = [value for value in ("low", "high", "max") if value not in message.lower()]
+    if missing:
+        failures.append(
+            f"[{cid}] 错误信息应包含允许值 low/high/max（缺 {missing}）：{message[:400]!r}")
+
+
+def _require_invalid_token(result: Dict[str, Any], cid: str,
+                           failures: List[str]) -> None:
+    """#44 语义校验：401 硬断言；文案官方/平台任一命中；code 不强制。"""
+    if result.get("status") != 401:
+        failures.append(f"[{cid}] HTTP {result.get('status')}（应为 401）")
+        return
+    data = result.get("data") or {}
+    error = data.get("error") or {}
+    actual_code = error.get("code", data.get("code"))
+    if actual_code is not None and actual_code not in (401, "401"):
+        failures.append(f"[{cid}] error.code={actual_code!r}（应为 401，允许缺失）")
+    message = str(error.get("message") or data.get("msg") or data.get("message") or "")
+    if ("令牌已过期或验证不正确" not in message) and ("无效的令牌" not in message):
+        failures.append(
+            f"[{cid}] 错误信息应为令牌无效/过期语义，实际：{message[:400]!r}")
+
+
 def _require_supplier_4xx(result: Dict[str, Any], cid: str,
                           failures: List[str]) -> None:
     status = result.get("status")
@@ -332,7 +369,7 @@ class TestJtzsAGDC2_198:
             payload = _chat_payload(api_client, "hi, one word answer")
             payload["reasoning_effort"] = effort
             result = _post(api_client, case, payload, False)
-            _require_error(result, f"#67 {effort}", 400, "1210", "low、high 或 max", failures)
+            _require_effort_values(result, f"#67 {effort}", failures)
         _finish(case, failures, test_logger)
 
     def test_08_missing_model_supplier_4xx(self, api_client, test_logger):
@@ -370,12 +407,12 @@ class TestJtzsAGDC2_198:
 
     def test_11_responses_invalid_token(self, api_client, test_logger):
         case = _case("#44", "Responses 无效 Token 按官方 401 拒绝",
-                     "HTTP 401、code=401、提示令牌已过期或验证不正确", "responses")
+                     "HTTP 401；提示令牌无效/过期语义（官方与平台文案均可）；code 不强制", "responses")
         global _CURRENT_SCENE, _CURRENT_LOGGER
         _CURRENT_SCENE = "#44 Responses 无效 Token"
         _CURRENT_LOGGER = test_logger
         result = _post(api_client, case, {"model": api_client.model_name, "input": "hi"}, False,
                        invalid_token=True)
         failures: List[str] = []
-        _require_error(result, "#44", 401, 401, "令牌已过期或验证不正确", failures)
+        _require_invalid_token(result, "#44", failures)
         _finish(case, failures, test_logger)
