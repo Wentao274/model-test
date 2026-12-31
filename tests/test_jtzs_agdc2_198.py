@@ -4,11 +4,14 @@
 - #34 stream="true"、#35 stream=1：Chat SSE HTTP 200 且收到 [DONE]。
 - #36 stream=0：Chat 非流式 HTTP 200 且正文非空。
 - #37 Messages stream=1：平台端点 /anthropic/v1/messages 返回 message_start/message_stop
-  （官方直连路径为 /api/anthropic/v1/messages，平台网关未挂载该路径，2026-12-31 实测 404）。
+  （官方直连路径为 /api/anthropic/v1/messages，平台网关未挂载该路径，2026-12-31 实测 404；
+  同日平台复测 200 且 message_stop 正常，SSE 聚合补齐标准 text_delta/thinking_delta）。
 - #42 空 content：HTTP 400、code=1213、提示未正常接收到 prompt 参数。
 - #75 max_completion_tokens=131073：超上限仍 HTTP 200；与 max_tokens=50
   并存时 completion_tokens<=50，不固定 PM 示例中的具体 finish/数值。
-- #67 reasoning_effort=medium/minimal：HTTP 400、code=1210，仅允许 low/high/max。
+- #67 reasoning_effort=medium/minimal：官方 2026-12-31 复验均 HTTP 400、code=1210、
+  文案"该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"；按官方响应码断言，
+  文案语义校验兼容双方措辞；平台 minimal 实测 200 接受（与官方分歧，按 400 口径上报）。
 - #44 Responses 无效 Token：HTTP 401；提示令牌无效/过期语义（官方"令牌已过期或验证
   不正确"、平台"无效的令牌"均可命中）；error.code 不强制（官方=401，平台缺失）。
 - #39 缺 model、#40 model=null、#41 空 JSON：官方为 HTTP 200+包体 error(code=500)，
@@ -150,6 +153,11 @@ def _post(api_client: ModelAPIClient, case: Dict[str, Any],
                         out["content"] += str(block.get("text") or "")
                     elif block.get("type") == "thinking":
                         out["reasoning"] += str(block.get("thinking") or "")
+                    delta = frame.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        out["content"] += str(delta.get("text") or "")
+                    elif delta.get("type") == "thinking_delta":
+                        out["reasoning"] += str(delta.get("thinking") or "")
                 for choice in frame.get("choices") or []:
                     delta = choice.get("delta") or {}
                     out["content"] += str(delta.get("content") or "")
